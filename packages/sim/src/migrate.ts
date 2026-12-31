@@ -20,6 +20,8 @@ import { unzonedCells } from "./zoning/cells";
 import { createStops } from "./transit/stops";
 import { createLines } from "./transit/lines";
 import { LINE_OUTPUT_KEYS, createLinePaths, noLineOutput } from "./transit/line-paths";
+import { BUS_OUTPUT_KEYS, busOutputOf, createBusTrips } from "./transit/bus-trips";
+import { createLineCrowds } from "./transit/crowding";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -416,21 +418,56 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // flight, whose output a save stores, found none and lands none, so every
   // line keeps what it had.
   64: (old) => ({ ...old, version: 65, jobs: jobsWithLineOutput(old["jobs"]), linePaths: createLinePaths() }),
+  // Version 66 (M6-09, #1063) puts the bus in the split: each line's riders
+  // by hop and a day, and the trips by bus with each stop's riders, last. A
+  // city saved before has no riders until its first landing. An assignment
+  // in flight, whose output a save stores, found none: its lines land with
+  // no riders and its trips by bus are none.
+  65: (old) => ({ ...withoutKeys(old, ["busTrips"]), version: 66, jobs: jobsWithBusOutput(old["jobs"]), linePaths: linePathsWithRiders(old["linePaths"]), busTrips: createBusTrips() }),
+  // Version 67 (M6-10, #1064) fills a line: each line's crowding and the
+  // extra wait a full line gains, last. A city saved before has no full
+  // line until its first landing, and its jobs in flight need nothing: the
+  // landing works the crowding out from the riders their output holds.
+  66: (old) => ({ ...withoutKeys(old, ["lineCrowds"]), version: 67, lineCrowds: createLineCrowds() }),
 };
+
+/** Version 65 line figures with no riders on any hop or line (M6-09). */
+function linePathsWithRiders(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const paths = value as { from?: unknown; hopTime?: unknown };
+  const lines = paths.from instanceof Float64Array ? paths.from.length : 0;
+  const hopFigures = paths.hopTime instanceof Float64Array ? paths.hopTime.length : 0;
+  return { ...withoutKeys(value, ["hopRiders", "riders"]), hopRiders: new Float64Array(hopFigures), riders: new Float64Array(lines) };
+}
+
+/** Version 65 jobs with each assignment in flight's output given no riders and no trips by bus (M6-09). */
+export function jobsWithBusOutput(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    const o = j.output as Record<string, unknown>;
+    const lines = o["lineFrom"] instanceof Float64Array ? o["lineFrom"].length : 0;
+    const hopFigures = o["lineHopTime"] instanceof Float64Array ? o["lineHopTime"].length : 0;
+    return { ...j, output: { ...withoutKeys(o, [...Object.keys(BUS_OUTPUT_KEYS), "lineHopRiders", "lineRiders"]), lineHopRiders: new Float64Array(hopFigures), lineRiders: new Float64Array(lines), ...busOutputOf(createBusTrips()) } };
+  });
+  return { ...jobs, flight };
+}
 
 /** Version 63 roads with their node flags in 32 bits (M6-25). */
 function withWideNodeFlags(roads: RoadNetwork | undefined): { roads?: RoadNetwork } {
   return roads ? { roads: { ...roads, nodeFlags: Int32Array.from(roads.nodeFlags) } } : {};
 }
 
-/** Version 64 jobs with each assignment in flight's output given no line figures (M6-08): empty, which lands none. */
+/** Version 64 jobs with each assignment in flight's output given no line figures (M6-08): empty, which lands none. Without the riders version 66 adds. */
 export function jobsWithLineOutput(value: unknown): unknown {
   const jobs = value as { flight?: unknown } | null;
   if (!jobs || !Array.isArray(jobs.flight)) return value;
   const flight = jobs.flight.map((job: unknown) => {
     const j = job as { kind?: unknown; output?: unknown };
     if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
-    return { ...j, output: { ...withoutKeys(j.output, Object.keys(LINE_OUTPUT_KEYS)), ...noLineOutput() } };
+    return { ...j, output: { ...withoutKeys(j.output, Object.keys(LINE_OUTPUT_KEYS)), ...withoutKeys(noLineOutput(), ["lineHopRiders", "lineRiders"]) } };
   });
   return { ...jobs, flight };
 }

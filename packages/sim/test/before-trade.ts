@@ -210,7 +210,7 @@ export function withoutModeTrips<T extends object>(state: T, version?: number): 
  * `version`. Leaves a state that has none as it is.
  */
 export function withoutLinePaths<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withoutBusTrips(state) as Loose) };
   if (version !== undefined) out["version"] = version;
   delete out["linePaths"];
   const jobs = out["jobs"] as { flight?: unknown } | undefined;
@@ -223,6 +223,43 @@ export function withoutLinePaths<T extends object>(state: T, version?: number): 
     });
     out["jobs"] = { ...jobs, flight };
   }
+  return out as T;
+}
+
+/**
+ * `state` with what version 66 (M6-09, #1063) added taken out, at `version`:
+ * the bus trips, the riders on each line and hop, and both in an assignment's
+ * output in flight. Leaves a state that has none as it is.
+ */
+export function withoutBusTrips<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(withoutLineCrowds(state) as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["busTrips"];
+  const paths = out["linePaths"];
+  if (paths && typeof paths === "object") {
+    const p: Loose = { ...(paths as Loose) };
+    delete p["hopRiders"];
+    delete p["riders"];
+    out["linePaths"] = p;
+  }
+  const jobs = out["jobs"] as { flight?: unknown } | undefined;
+  if (jobs && Array.isArray(jobs.flight)) {
+    const flight = jobs.flight.map((job: unknown) => {
+      const j = job as { kind?: unknown; output?: unknown };
+      if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+      const o: Loose = Object.fromEntries(Object.entries(j.output as Loose).filter(([key]) => !key.startsWith("bus") && key !== "lineHopRiders" && key !== "lineRiders"));
+      return { ...j, output: o };
+    });
+    out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/** `state` without the lines' crowding version 67 (M6-10, #1064) added last, at `version`. Leaves a state that has none as it is. */
+export function withoutLineCrowds<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["lineCrowds"];
   return out as T;
 }
 

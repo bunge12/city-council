@@ -19,8 +19,8 @@ import fixture from "./fixtures/snapshots/v52-industry.json";
 describe("a version 52 save with industry (M5.7-05)", () => {
   const bytes = new Uint8Array(gunzipSync(Buffer.from(fixture.gzip, "base64")));
 
-  it("was written at version 52: plants needed no new version, the daily balance the next two (#948), the imports part of the industrial bar the one after (#956), the blend's age the next (#952), the junctions' factors the next (#953), the earlier passes' routes the next (#1001), the delay spilled back the next (#954), the junctions' coarser factors the next (#1031), the bus stops the next (#1057), the bus lines the next (#1058), the trips by mode the next (#1061), the wider node flags the next (#1098), and the lines' paths the next (#1062)", () => {
-    expect(SNAPSHOT_VERSION).toBe(65);
+  it("was written at version 52: plants needed no new version, the daily balance the next two (#948), the imports part of the industrial bar the one after (#956), the blend's age the next (#952), the junctions' factors the next (#953), the earlier passes' routes the next (#1001), the delay spilled back the next (#954), the junctions' coarser factors the next (#1031), the bus stops the next (#1057), the bus lines the next (#1058), the trips by mode the next (#1061), the wider node flags the next (#1098), the lines' paths the next (#1062), and the bus trips the next (#1063)", () => {
+    expect(SNAPSHOT_VERSION).toBe(67);
     expect(fixture.stateVersion).toBe(52);
   });
 

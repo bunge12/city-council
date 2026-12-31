@@ -2601,7 +2601,7 @@ State and commands came in #1057. The tool, the drawing and the bulldozer came i
 - **Not in a plan.** A plan holds no stops. With the Plan switch on the stop tool still places one at once, as the zone tool does, and the bulldozer refuses one and says to turn the switch off.
 - **Drawn.** A blue sign with a bus on it, and from Balanced up a shelter with a blue roof beside it, on the sidewalk to the right of the road as it was drawn. A two-way road has a matching sign on the other side. They show in the street and district bands, at a little over life size because the camera is never nearer than 60 m. All stops are two instanced meshes, one for signs and one for shelters.
 - **Where the pieces stand.** Each side slides up to 12 m along the road from the stop's own point to clear junctions, crossings, drives and street lights. Street trees and hydrants keep clear of them. This is only drawing: the stop's point in state does not move.
-- **The ground a stop serves.** With the stop tool on, the ground within 400 m of every stop is tinted blue with a line round the outside, and the ghost's own circle is drawn over it. With no tool on, a stop under the pointer shows its circle. Asked for by the project owner on 30 December 2026. The 400 m is a straight line, a quarter mile, the usual planning figure, and is only drawn for now. M6-09 brings the sim's own `modes.bus.accessMetres`, and the circle takes its size from that.
+- **The ground a stop serves.** With the stop tool on, the ground within 400 m of every stop is tinted blue with a line round the outside, and the ghost's own circle is drawn over it. With no tool on, a stop under the pointer shows its circle. Asked for by the project owner on 30 December 2026. The 400 m is a straight line, a quarter mile, the usual planning figure. Since M6-09 it is the sim's own `modes.bus.accessMetres`, the reach the bus search walks to a stop, and the circle takes its size from that.
 - **Reading one.** With no tool on, the pointer over a stop says the road it serves and its lines. Riders join in M6-17.
 
 #### A main road at a junction
@@ -2641,6 +2641,28 @@ A line's path, its ride times and its wait came in #1062.
 - **Landing.** The figures land in the landing's last part, into a table of line paths last in state (snapshot version 65, protocol version 60). A line made or changed since the job started keeps what it had, or nothing, until the next landing. A line that lost a stop is routed between the stops it has left by the next job.
 - **Kept paths.** Routing 64 lines of 32 stops every day took about 0.3 s on the 500,000 city. A line keeps its path, and only its times are worked out again, until its stops change or a road changes on its path or within `modes.bus.rerouteMetres`, 1 km, of the box round its stops. A broken line is routed again after any road changes. A new road further off is not looked at for a quicker way.
 
+#### Bus trips as built
+
+The bus joined the split in #1063.
+
+- **The network.** The job builds it from the paths it found: each line's hops in the order a bus drives them, round and round, so a rider can ride from any stop a line serves to any other. Riding a hop costs its morning ride time at the riding weight. Boarding costs half the line's wait at the waiting weight; changing to another line costs that line's whole wait, at a stop both call at or after a walk to a stop within `modes.bus.transferMetres`, 200 m. No station is needed. A trip rides at most `modes.bus.mostChanges` plus one lines, three.
+- **The search** runs once for each traffic zone with a stop within `modes.bus.accessMetres`, 400 m in a straight line, of its centre, in rounds, one a line ridden. It is a scan of the lines, not a search of the roads. A destination zone takes the stop and round that reach it for least, the walk from the stop included. A walk is the straight line times the detour factor at walking speed and weight, as walking's is.
+- **In the split** the bus is offered to every pair the search reaches, beside driving and walking, at its cost plus `modes.bus.fare`, one fare a trip however many changes, turned into seconds by the band's value of time. The fare is one in-game dollar until M6-12 puts the player's fare in state. Every line runs both ways, so a zone reaches another by bus exactly when it is reached from it, and a commute's bus is offered on its way out alone.
+- **Riders.** Each pair's people by bus go on every hop of each line they ride, by period, and on the stops where they board, change and leave, in whole thousandths of a person as the trip table holds them, so the hops and stops add up to the table exactly. A rider changing lines counts at the stop of the line they change onto. A line takes every rider, past its capacity too; a full line waits longer on the next pass (M6-10, below).
+- **In state.** The line paths gain the riders on each hop by period and each line's riders a day. `busTrips`, last in state, holds each stop's people boarding, leaving and changing by period, and the pairs by bus, sparse by origin, each with its people and the stops it boards first and leaves last (snapshot version 66, protocol version 61). The trips by mode and the statistics count the bus.
+- **The scale cities' network.** `generateScaleCity` places a stop about every 400 m along each avenue line at least 3 km long, one in every 700 m each way, and cuts them into lines of nine stops with six buses, each sharing its first stop with the line before. The three cities share their roads, so each gets the same 406 stops and 56 lines. After two landings 2.6% of the 50,000 city's trips go by bus, 1.7% of the 200,000's and 3.2% of the 500,000's.
+- **What it does in the commute town.** With bus lanes on its jammed avenue and a line down it, most commuters leave their cars within days and the avenue's morning cars fall by a third or more. The same line in a town zoned at density 1, whose avenue is empty, takes under a tenth of the riders. Parking at dense offices, ten minutes and more at its weight, is most of a car trip's cost there, so a line that serves both ends wins big. M6-21 sets the levels.
+
+#### A full line as built
+
+Capacity came in #1064.
+
+- **Capacity.** A hop's capacity in a period is the buses that pass a stop in it, the period's hours over the line's wait, times `modes.bus.capacity`, 70 riders. The buses pass at the same wait all day, so the hop and period where riders over capacity are most are those with the most riders an hour: the line's load.
+- **Blended as the roads are.** After each landing a line blends the pass's load into what it had, at the share the road volumes are blended at: a half for three passes, then halving down to a twenty-fifth. The line counts its own passes, from its last change of buses or stops. The issue asked for the extra wait to be blended. The load is blended instead, as a road blends its cars and works its time out from them, so a line given more buses has room for its riders at once and drops its extra wait at the next landing, where a blended wait took weeks to fall the last part of the way.
+- **Crowding and the extra wait.** A line's crowding is its load over the riders its buses carry an hour, at the buses it runs now. Over 1, it waits its wait times a factor from `modes.bus.crowding` more, at every boarding, the first and a change, on the next pass: no more at 1, one more wait at 1.5, two and a half at twice and forty past ten times. Nobody is left at the stop and no trip fails. The busiest period sets one extra wait for the whole day, because the split is made once a day, so a line full only in the morning peak costs its midday riders the same.
+- **In state.** `lineCrowds`, last in state, holds each line's load, crowding, extra wait, buses and passes counted (snapshot version 67, protocol version 62). A line changed while the job ran keeps what it had.
+- **What it does in the commute town.** Four buses down the jammed avenue carry about a tenth of the riders who want them. The first landing gives the line an extra wait of over three hours; the riders halve and swing for a few days, then settle at about half, with the line still about five times full, because a car there costs more than three hours of waiting at its weight. Forty buses there clear the extra wait at the next landing and every rider comes back. On the quiet avenue with buses of five seats the line settles just over its capacity, its riders moving by under a twentieth a day. The scale cities' lines run at under a twentieth of their capacity. M6-21 sets the levels.
+
 #### What the M6 spec decided and proposes
 
 [`docs/milestones/M6.md`](milestones/M6.md) was written on 30 December 2026, after M5.7 closed. Where the text above is silent or says two things, the spec gives an answer. The project owner settled the first five that day on the spec's pull request. The rest are the spec's proposals, and the close-out writes what M6 built into the sections above.
@@ -2657,7 +2679,7 @@ A line's path, its ride times and its wait came in #1062.
 - **A line's path is found in the job** and lands with the traffic figures, so a new line carries riders from the next landing.
 - **A pop's commute stays its drive** for job matching, the residential bar and satisfaction. Shop sales count customers by every mode.
 - **Buses are open from the start**, with no milestone to unlock them, and a bus adds nothing to a road's volume.
-- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
+- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. The bus in the split (#1063) took the longest path about 14% higher on the scale city of 500,000 with 56 lines, and the project owner raised the budget to 1,350 ms, leaving the Low class about 1.8 times the development container's time where it had 2. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
 
 #### Issues
 
@@ -2669,8 +2691,8 @@ A line's path, its ride times and its wait came in #1062.
 - [x] The line tool and the line panel
 - [ ] Mode choice in the trip table, with walking as the first new mode
 - [x] A line's path, its ride times and its wait, from the job
-- [ ] The bus in the split: the search over stops, riders by line and by stop
-- [ ] Capacity: a full line adds waiting
+- [x] The bus in the split: the search over stops, riders by line and by stop
+- [x] Capacity: a full line adds waiting
 - [ ] Cycling in the split, with riders by segment
 - [ ] Fares, operating cost and the fare control
 - [ ] Land value near a served stop
