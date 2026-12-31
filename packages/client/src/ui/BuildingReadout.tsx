@@ -1,7 +1,12 @@
-import { BUILDINGS_BALANCE, BUILDING_TYPES, LANDMARKS, ZONING_BALANCE, type BuildingGround, type BuildingInfo, type HomeCommute } from "@city-council/sim";
+import { BUILDINGS_BALANCE, BUILDING_TYPES, BUS_STATIONS, LANDMARKS, ZONING_BALANCE, type BuildingGround, type BuildingInfo, type HomeCommute } from "@city-council/sim";
 import { formatMoneyShort } from "./format";
 import { useBuildingHover } from "./store";
 import { TRADE_HINT, chainRole } from "./trade-lines";
+
+/** The kind a city-owned building is: its bus station's kind (M6-23) or its landmark. */
+function cityKind(b: Pick<BuildingInfo, "type" | "station">): { id: string; name: string; upkeepPerYear: number } | undefined {
+  return b.station ? BUS_STATIONS[b.type] : LANDMARKS[b.type];
+}
 
 /** Offset of the readout from the pointer, CSS pixels. */
 const OFFSET = 18;
@@ -48,7 +53,7 @@ export interface Stage {
  * A landmark pays no tax and is not for sale, so it gives its upkeep (M4-17).
  */
 export function moneyLine(b: BuildingInfo, occupants?: Occupants): string {
-  if (b.landmark) return `Upkeep ${formatMoneyShort(LANDMARKS[b.type]?.upkeepPerYear ?? 0)} a year`;
+  if (b.landmark) return `Upkeep ${formatMoneyShort(cityKind(b)?.upkeepPerYear ?? 0)} a year`;
   const value = `Value ${formatMoneyShort(b.value)}`;
   if (occupants?.tax === undefined) return value;
   const cut = occupants.importCut ?? 0;
@@ -98,7 +103,7 @@ export function buildingLines(b: BuildingInfo, occupants?: Occupants, stage?: St
   // A landmark has no zone, room or jobs (M4-13): its name, its stage and its lot (M4-17).
   if (b.landmark) {
     const parts = ["City-owned", ...(stage ? [`stage ${stage.stage} of ${stage.stages}`] : []), `${b.width} × ${b.depth} lot`];
-    return { title: LANDMARKS[b.type]?.name ?? "Landmark", detail: parts.join(" · "), state: null };
+    return { title: cityKind(b)?.name ?? "Landmark", detail: parts.join(" · "), state: null };
   }
   const type = BUILDING_TYPES[b.type];
   const zone = ZONING_BALANCE.zones[b.zone - 1];
@@ -211,10 +216,10 @@ export function BuildingReadout() {
       id="building-readout"
       role="status"
       data-building={String(b.id)}
-      data-type={b.landmark ? (LANDMARKS[b.type]?.id ?? "") : (BUILDING_TYPES[b.type]?.id ?? "")}
+      data-type={b.landmark ? (cityKind(b)?.id ?? "") : (BUILDING_TYPES[b.type]?.id ?? "")}
       data-landmark={String(b.landmark)}
       data-stage={hover.stage ? String(hover.stage.stage) : ""}
-      data-upkeep={b.landmark ? String(LANDMARKS[b.type]?.upkeepPerYear ?? 0) : ""}
+      data-upkeep={b.landmark ? String(cityKind(b)?.upkeepPerYear ?? 0) : ""}
       data-zone={String(b.zone)}
       data-makes={b.landmark ? "" : (BUILDING_TYPES[b.type]?.makes ?? "")}
       data-density={String(b.density)}
