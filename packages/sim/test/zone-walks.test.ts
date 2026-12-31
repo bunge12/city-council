@@ -2,6 +2,7 @@
 // `zoneWalks`, on the 50,000 scale city, which has a bus network.
 
 import { beforeAll, describe, expect, it } from "vitest";
+import { cloneState } from "../src/state";
 import { lotCentres } from "../src/buildings/where";
 import { NONE } from "../src/roads/network";
 import { PROTOCOL_VERSION, hashState, parseToSimMessage, prepareDerived, type SimState } from "../src/index";
@@ -119,6 +120,22 @@ describe("the people on foot in the zones asked about (M6-15)", () => {
       expect(Math.hypot((x[leave] ?? 0) - to.x, (z[leave] ?? 0) - to.z)).toBeLessThan(700);
     }
     expect(riders).toBeGreaterThan(20);
+  });
+
+  it("sends no one to a stop taken away since the last landing", () => {
+    const zones = busiest(0).slice(0, 12);
+    const now = cloneState(state);
+    const before = ask(zones, 0, 1000).board.filter((s) => s !== NONE);
+    const gone = before[0] ?? expect.fail("no one goes by bus");
+    // As RemoveStop leaves its row: free, at the corner of the map.
+    now.stops.flags[gone] = 0;
+    now.stops.x[gone] = 0;
+    now.stops.z[gone] = 0;
+    const answer = zoneWalks(now, zones, 0, 1000);
+    if (!answer.ok) return expect.fail(answer.reason);
+    const used = [...answer.board, ...answer.leave].filter((s) => s !== NONE);
+    expect(used.length).toBeGreaterThan(0);
+    expect(used).not.toContain(gone);
   });
 
   it("changes nothing, and gives the same answer twice", () => {

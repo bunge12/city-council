@@ -13,9 +13,9 @@
 // - Every commute, there and back, of a pop whose home or workplace is in
 //   the zones.
 // - The shopping trips from each home zone to each of its shop zones, a
-//   wealth band at a time, where either is in the zones: from the asked
-//   zones themselves and from the `SHOPPER_ORIGINS` home zones nearest them.
-//   A shopper from further off is left out.
+//   wealth band at a time, where either is in the zones: from the
+//   `SHOPPER_ORIGINS` home zones nearest them, the asked zones first. A
+//   shopper from further off is left out.
 //
 // It picks from the list at even steps of people, so each pick stands for
 // the same number of them, a zone is picked from in proportion to its
@@ -51,9 +51,8 @@ export const SHOPPER_ORIGINS = 300;
  * The people on foot in a period in and out of the zones asked about. By
  * pick, in no order that means anything: the pop, its trip (`TRIP_TO_WORK`,
  * `TRIP_HOME` or `TRIP_SHOPPING`), its size, its home building, its
- * workplace or shop (`NO_PLACE` where the shops have closed), and for a trip
- * by bus the stop it boards first and the one it leaves last, `NONE` (-1) for a
- * trip all on foot.
+ * workplace or shop, and for a trip by bus the stop it boards first and the
+ * one it leaves last, `NONE` (-1) for a trip all on foot.
  */
 export interface ZoneWalks {
   ok: true;
@@ -282,7 +281,7 @@ export function zoneWalks(state: SimState, zones: readonly number[], period: num
     out.home[k] = home[p] ?? NO_HOME;
     out.place[k] = place;
     if (how[i] === MODE_BUS && bus) {
-      const way = landedStops(state.busTrips, from, dest) ?? stopsOf(bus, from, dest);
+      const way = landedStops(state.busTrips, bus, from, dest) ?? stopsOf(bus, from, dest);
       out.board[k] = way[0];
       out.leave[k] = way[1];
     }
@@ -322,9 +321,23 @@ function pickBy(ids: readonly number[], weight: (id: number) => number, u: numbe
   return ids[ids.length - 1] ?? NO_PLACE;
 }
 
-/** `stopsOf` as the last landing kept it for its pairs, which costs no search; null for a pair it had no one on. */
-function landedStops(trips: BusTripState, from: number, dest: number): readonly [number, number] | null {
-  for (let k = trips.first[from] ?? 0; k < (trips.first[from + 1] ?? 0); k++) if (trips.to[k] === dest) return [trips.board[k] ?? NONE, trips.leave[k] ?? NONE];
+/**
+ * `stopsOf` as the last landing kept it for its pairs, which costs no
+ * search. Null for a pair it had no one on, and where either stop is no
+ * longer one a running line calls at in reach of its zone: a stop or line
+ * may have gone since, and a new stop may have taken an old one's id.
+ */
+function landedStops(trips: BusTripState, bus: BusSearch, from: number, dest: number): readonly [number, number] | null {
+  const { first, id } = bus.net.zoneStops;
+  const inReach = (zone: number, stop: number): boolean => {
+    for (let k = first[zone] ?? 0; k < (first[zone + 1] ?? 0); k++) if (id[k] === stop) return true;
+    return false;
+  };
+  for (let k = trips.first[from] ?? 0; k < (trips.first[from + 1] ?? 0); k++) {
+    if (trips.to[k] !== dest) continue;
+    const [board, leave] = [trips.board[k] ?? NONE, trips.leave[k] ?? NONE];
+    return inReach(from, board) && inReach(dest, leave) ? [board, leave] : null;
+  }
   return null;
 }
 
