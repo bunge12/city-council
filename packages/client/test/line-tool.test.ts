@@ -490,6 +490,11 @@ describe("the line panel", () => {
     expect(lineFigures(one)).toMatch(/^4 stops, loop · 880 m · 1 bus · wait \d+ min \d\d s$/);
     must(state, "SetLineBuses", { line: 0, buses: 2 });
     expect(Math.abs((figures().wait ?? 0) - (one.wait ?? 0) / 2)).toBeLessThanOrEqual(0.5);
+    // Other stops, another trip: the old wait would not be theirs.
+    must(state, "SetLineStops", { line: 0, stops: [0, 1] });
+    expect(figures()).toMatchObject({ running: true, wait: null });
+    must(state, "SetLineStops", { line: 0, stops: [0, 1, 2, 3, 0] });
+    expect(figures().wait).toBe(lineWait(state, 0));
     // Left with one stop, it does not run, and the wait it had goes at once.
     must(state, "RemoveStop", { stop: 1 });
     must(state, "RemoveStop", { stop: 2 });
@@ -527,17 +532,15 @@ describe("the line panel", () => {
     let version = 0;
     const routes = routesOf(state, () => version);
     const lengths = new Map();
-    const once = () => {
-      let left = 1;
-      return () => left-- > 0;
-    };
+    // Out of time from the start: one line still gets its turn, so a slow machine gets there too.
+    const late = () => false;
     const metres = (r: ReturnType<typeof lineEntries>) => r.entries.map((l) => Math.round(l.metres));
-    const first = lineEntries(state, routes, lengths, once());
+    const first = lineEntries(state, routes, lengths, late);
     expect([metres(first), first.whole]).toEqual([[220, 0], false]);
-    const second = lineEntries(state, routes, lengths, once());
+    const second = lineEntries(state, routes, lengths, late);
     expect([metres(second), second.whole]).toEqual([[220, 220], true]);
     version++;
-    const third = lineEntries(state, routes, lengths, () => false);
+    const third = lineEntries(state, routes, lengths, late);
     expect([metres(third), third.whole]).toEqual([[220, 220], false]);
   });
 

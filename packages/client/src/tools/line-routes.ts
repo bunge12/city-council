@@ -41,6 +41,8 @@ export interface LandedLine {
   broken: boolean;
   /** How many of its stops it serves, from the first: fewer than 2 when it drives nowhere. */
   served: number;
+  /** Seconds between its buses in the morning peak (`lineWait`), or null for a broken line. */
+  wait: number | null;
   /** Every hop its buses drive, as `LineRoutes.drive` orders them. */
   hops: DrivenHop[];
 }
@@ -155,7 +157,7 @@ export class LineRoutes {
     const lines = state.lines;
     const first = lines.first[id] ?? 0;
     const list = Array.from(lines.stops.slice(first, first + (lines.count[id] ?? 0)));
-    const key = `${this.roads()}|${lines.made[id]}|${list.map((s) => `${s},${state.stops.seg[s]},${state.stops.along[s]}`).join(";")}`;
+    const key = `${this.roads()}|${lines.made[id]}|${lines.buses[id]}|${list.map((s) => `${s},${state.stops.seg[s]},${state.stops.along[s]}`).join(";")}`;
     const last = this.read.get(id);
     if (last && last.paths === state.linePaths && last.key === key) return last.line;
     const line = landedLine(net, state as Pick<SimState, "lines" | "linePaths" | "stops">, id, list);
@@ -168,12 +170,6 @@ export class LineRoutes {
     const out = this.out(points, loop);
     return loop ? out : [...out, ...this.out([...points].reverse(), false)];
   }
-}
-
-/** Line `id`'s wait between buses in whole seconds, as the sim has it (M6-08), or null while none has landed or where the line is broken. */
-export function landedWait(state: LandedState, id: number): number | null {
-  const figures = state as unknown as Pick<SimState, "lines" | "linePaths">;
-  return lineBroken(figures, id) ? null : lineWait(figures, id);
 }
 
 /** `LineRoutes.landed`, read afresh for the line whose list is `list`. */
@@ -204,7 +200,8 @@ function landedLine(net: RoadNet, state: Pick<SimState, "lines" | "linePaths" | 
     }, 0);
     hops.push({ segments, forward, distance, start: { along: start }, end: { along: end } });
   }
-  return { from: row.from, broken: lineBroken(state, id), served: row.served, hops };
+  const broken = lineBroken(state, id);
+  return { from: row.from, broken, served: row.served, wait: broken ? null : lineWait(state, id), hops };
 }
 
 /** The points of line `stops`, a list as the sim holds it, with a loop's closing stop left off. Stops that are gone are skipped. */
