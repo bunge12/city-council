@@ -10,8 +10,8 @@ import { frames, openCity, settle } from "./helpers";
 // of shops and a quiet street of houses two blocks south of it
 // (packages/client/test/walkers-town.ts), its morning peak landed in Node.
 // The page holds the sim's clock, and the spec stands the motion clock and
-// drives it by hand, so the same people are at the same places on any
-// runner.
+// drives it by hand, so how far people have walked does not depend on
+// the runner.
 
 interface WalkerRow {
   id: number;

@@ -2,16 +2,15 @@
 // (M6-15): each stop's place along its road and the stretch of sidewalk its
 // shelter takes, with the stops of each road listed again when they change.
 
-import { isStop, type SimState } from "@city-council/sim";
-import type { ReadonlyDeep } from "../protocol/mirror";
+import { isStop, type StopState } from "@city-council/sim";
 import { BUS_STOPS } from "../render/config";
 import type { StopPlace } from "../render/bus-stops";
-import type { StopSpot, WalkersHost } from "./walkers";
+import type { StopSpot, WalkersHost, WalkersState } from "./walkers";
 
 const EMPTY: readonly StopSpot[] = [];
 
 /** `placeOf` is where the renderer draws a stop. */
-export function createStopSpots(state: () => ReadonlyDeep<SimState> | null, placeOf: (id: number) => StopPlace | null): Pick<WalkersHost, "stop" | "stopsOn"> {
+export function createStopSpots(state: () => Pick<WalkersState, "stops"> | null, placeOf: (id: number) => StopPlace | null): Pick<WalkersHost, "stop" | "stopsOn"> {
   let seen: unknown = null;
   const bySeg = new Map<number, number[]>();
 
@@ -24,7 +23,7 @@ export function createStopSpots(state: () => ReadonlyDeep<SimState> | null, plac
   return {
     stop,
     stopsOn(seg) {
-      const stops = state()?.stops as SimState["stops"] | undefined;
+      const stops = state()?.stops as StopState | undefined;
       if (!stops) return EMPTY;
       if (stops !== seen) {
         seen = stops;

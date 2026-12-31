@@ -162,6 +162,63 @@ describe("the people drawn", () => {
     expect(w.walkers().length).toBeLessThanOrEqual(target);
   });
 
+  it("stay when the camera moves on a little, and only the new ground fills", async () => {
+    const w = createWalkers(host());
+    await fill(w, { ...MIDDLE, frozen: true });
+    const first = new Map(w.walkers().map((p) => [p.id, { ...p.at }]));
+    const moved = { ...MIDDLE, x: MIDDLE.x + 120, pose: "b", frozen: true };
+    w.update(0.1, moved);
+    // Not the new view's people yet.
+    expect(w.report().filled).toBe(false);
+    await fill(w, moved);
+    const now = new Set(w.walkers().map((p) => p.id));
+    const still = [...first].filter(([, at]) => Math.hypot(at.x - moved.x, at.z - moved.z) <= WALKERS.viewRadius);
+    expect(still.length).toBeGreaterThan(5);
+    for (const [id] of still) expect(now.has(id)).toBe(true);
+    for (const p of w.walkers()) if (!first.has(p.id)) expect(Math.hypot(p.at.x - MIDDLE.x, p.at.z - MIDDLE.z)).toBeGreaterThan(WALKERS.viewRadius);
+  });
+
+  it("fill whole after a road edit cuts a fill short, even while paused", async () => {
+    const whole = createWalkers(host());
+    const paused = { ...MIDDLE, running: false };
+    await fill(whole, paused);
+    // One person a frame, so the edit lands part way.
+    (WALKERS as { spawnBudgetMs: number }).spawnBudgetMs = 0;
+    const w = createWalkers(host());
+    for (let k = 0; k < 200 && w.walkers().length < 3; k++) {
+      w.update(0.1, paused);
+      if (w.report().asking) await new Promise((done) => setTimeout(done, 0));
+    }
+    expect(w.report().filled).toBe(false);
+    w.roadsChanged();
+    expect(w.report().filled).toBe(false);
+    await fill(w, paused);
+    expect(w.walkers().length).toBeGreaterThan(0.5 * whole.walkers().length);
+  });
+
+  it("are no more than a few big pops may show, asked again or not", async () => {
+    const h = host(town, (r) => (r.ok ? { ...r, pop: r.pop.map((p) => p % 3) as never } : r));
+    const w = createWalkers(h);
+    await fill(w, MIDDLE);
+    w.roadsChanged();
+    for (let k = 0; k < 400; k++) {
+      w.update(0.1, MIDDLE);
+      if (w.report().asking) await new Promise((done) => setTimeout(done, 0));
+    }
+    expect(h.asked).toBe(2);
+    expect(w.report().target).toBeLessThanOrEqual(3 * WALKERS.mostPerPop);
+  });
+
+  it("no longer set out from or for a building once it is gone", async () => {
+    const h = host();
+    const w = createWalkers(h);
+    await fill(w, MIDDLE);
+    h.building = () => null;
+    const first = new Set(w.walkers().map((p) => p.id));
+    for (let t = 0; t < 100; t++) w.update(0.2, { ...MIDDLE, clock: 0.2 });
+    expect(w.walkers().every((p) => first.has(p.id))).toBe(true);
+  });
+
   it("keep the one followed until it arrives, then say so", async () => {
     const w = createWalkers(host());
     await fill(w, MIDDLE);

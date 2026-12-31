@@ -21,7 +21,7 @@
 // A way is found once for each walk (walk-path.ts), a few milliseconds of a
 // frame at most, and forgotten when the roads change.
 
-import { NO_PLACE, TRAFFIC_BALANCE, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, TRIP_HOME, WALK_ZONES_LIMIT, type BuildingInfo, type SimState, type Terrain, type TripQueryRefusal, type ZoneWalks } from "@city-council/sim";
+import { NO_PLACE, TRAFFIC_BALANCE, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, TRIP_HOME, WALK_ZONES_LIMIT, type BuildingInfo, type StopState, type Terrain, type TrafficState, type TripQueryRefusal, type ZoneWalks } from "@city-council/sim";
 import { zoomBand } from "../camera/zoom-band";
 import { distanceAt, placeAt, secondsAt, type CarPath, type CarPlace } from "../render/car-path";
 import { CARS, WALKERS, WALKER_COUNTS, type Preset } from "../render/config";
@@ -40,8 +40,15 @@ export interface StopSpot {
   stands: readonly Narrow[];
 }
 
+/** The parts of the mirror's copy the walkers read. */
+export interface WalkersState {
+  roads: RoadNet;
+  traffic: ReadonlyDeep<Pick<TrafficState, "periodFrom">>;
+  stops: ReadonlyDeep<StopState>;
+}
+
 export interface WalkersHost {
-  state(): ReadonlyDeep<SimState> | null;
+  state(): WalkersState | null;
   terrain(): Terrain | null;
   building(id: number): BuildingInfo | null;
   zoneWalks(zones: readonly number[], period: number, count: number): Promise<{ tick: number; result: ZoneWalks | TripQueryRefusal }>;
@@ -204,6 +211,12 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
   let toDraw = 0;
   let found = 0;
   let placing = false;
+  /** Of the people found for this view, how many of each pop, so their number is one the cap on a pop allows. */
+  const foundOf = new Map<number, number>();
+  /** The middle of the view last filled, whose people stay on when the camera moves on a little, or null: the next fill starts afresh. */
+  let covered: { x: number; z: number } | null = null;
+  /** The view filled before that one. No one is placed inside it: its own people walk on there. */
+  let before: { x: number; z: number } | null = null;
 
   let generation = 0;
   let asking = false;
@@ -219,6 +232,9 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
   let followedId: number | null = null;
   let keptId: number | null = null;
   let arrived: Walker | null = null;
+  let current: WalkersView | null = null;
+  /** Whether `view` is another than the one last asked about. */
+  const isNew = (view: WalkersView): boolean => askedAt === null || askedPreset !== view.preset || Math.hypot(view.x - askedAt.x, view.z - askedAt.z) > WALKERS.askAgainMetres;
   const held = (id: number): boolean => id === followedId || id === keptId;
 
   const junctionOf = (net: RoadNet, node: number): Junction | null => {
@@ -301,16 +317,26 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     asks++;
     answered = true;
     const result = answer.result;
-    sources = sourcesOf(state.roads as RoadNet, walksOf(result), result.each, WALKER_COUNTS[preset].share, x, z);
+    sources = sourcesOf(state.roads, walksOf(result), result.each, WALKER_COUNTS[preset].share, x, z);
     sums = new Float64Array(sources.length);
     let sum = 0;
     sources.forEach((s, i) => (sums[i] = sum += s.shows));
     people = result.people;
+    // A fill cut short is made again whole.
+    const cut = placing && toDraw > 0;
     // A part of a person is one by chance, so a quiet view is not always empty.
     toDraw = Math.floor(sum) + (random() < sum % 1 ? 1 : 0);
     found = 0;
-    placing = fresh;
-    if (fresh) list = list.filter((w) => held(w.id) || Math.hypot(w.at.x - x, w.at.z - z) > WALKERS.viewRadius);
+    foundOf.clear();
+    placing = fresh || cut;
+    if (!placing) return;
+    // The people of the last view stay where the two overlap, unless it was not filled whole or for this preset.
+    if (cut || !covered) {
+      covered = null;
+      list = list.filter((w) => held(w.id));
+    }
+    before = covered;
+    covered = { x, z };
   }
 
   /** `answer`, or null when the sim has not answered in time, so a lost answer does not stop the asking. */
@@ -322,6 +348,12 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
         resolve(a);
       });
     });
+  }
+
+  /** Whether the buildings and the stop at a walk's ends are still there: one may have gone since the answer. */
+  function stands(s: Source): boolean {
+    const { from, to } = walkEnds(s);
+    return (from < 0 || host.building(from) !== null) && (to < 0 || host.building(to) !== null) && (s.stop < 0 || host.stop(s.stop) !== null);
   }
 
   function routeOf(net: RoadNet, s: Source): WalkRoute | null {
@@ -365,8 +397,10 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       else hi = mid;
     }
     const s = sources[lo];
-    const route = s && routeOf(net, s);
-    if (!s || !route) return;
+    const n = s ? (foundOf.get(s.pop) ?? 0) : 0;
+    if (!s || n >= WALKERS.mostPerPop || !stands(s)) return;
+    const route = routeOf(net, s);
+    if (!route) return;
     const share = random();
     const about = roughlyAt(net, route, share);
     if (Math.hypot(about.x - view.x, about.z - view.z) > WALKERS.viewRadius + WALKERS.leaveMargin) return;
@@ -374,9 +408,10 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     const metres = share * path.length;
     placeAt(path, secondsAt(path, metres), spot);
     if (Math.hypot(spot.x - view.x, spot.z - view.z) > WALKERS.viewRadius) return;
-    if (placing && shownOf(s.pop) >= WALKERS.mostPerPop) return;
     found++;
-    if (placing) add(net, s, path, metres);
+    foundOf.set(s.pop, n + 1);
+    if (!placing || (before && Math.hypot(spot.x - before.x, spot.z - before.z) <= WALKERS.viewRadius) || shownOf(s.pop) >= WALKERS.mostPerPop) return;
+    add(net, s, path, metres);
   }
   const spot: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
 
@@ -384,8 +419,8 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
   function comeIn(net: RoadNet, terrain: Terrain, view: WalkersView): boolean {
     const i = Math.floor(random() * sources.length);
     const s = sources[i];
-    if (!s) return false;
-    const route = routeOf(net, s);
+    if (!s || shownOf(s.pop) >= WALKERS.mostPerPop) return false;
+    const route = stands(s) ? routeOf(net, s) : null;
     const path = route ? pathOf(net, terrain, s, route) : null;
     let enters = -1;
     for (let k = 0; path && k + 1 < path.x.length && enters < 0; k++) {
@@ -398,7 +433,6 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       sums = Float64Array.from(sources, (q) => (sum += q.shows));
       return false;
     }
-    if (shownOf(s.pop) >= WALKERS.mostPerPop) return false;
     add(net, s, path, enters);
     return true;
   }
@@ -430,6 +464,8 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     asking = false;
     answered = false;
     askedAt = null;
+    covered = null;
+    placing = false;
     sources = [];
     sums = new Float64Array(0);
     toDraw = 0;
@@ -442,10 +478,13 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       const state = host.state();
       const terrain = host.terrain();
       if (!state || !terrain) return;
-      const net = state.roads as RoadNet;
+      const net = state.roads;
       const moved = Math.min(view.clock, CARS.mostSecondsPerFrame);
       const out = WALKERS.viewRadius + WALKERS.leaveMargin;
       const { most } = WALKER_COUNTS[view.preset];
+      current = view;
+      // Until the new view is asked about, the last one's people are kept, in case the camera goes back to it.
+      const near = (w: Walker, at: { x: number; z: number } | null): boolean => at !== null && Math.hypot(w.at.x - at.x, w.at.z - at.z) <= out;
       const shown = most > 0 && zoomBand(view.height) === "street";
       list = list.filter((w) => {
         if (view.running) w.seconds += moved * w.pace;
@@ -454,7 +493,7 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
           leave(w);
           return false;
         }
-        return held(w.id) || (shown && Math.hypot(w.at.x - view.x, w.at.z - view.z) <= out);
+        return held(w.id) || (shown && (near(w, view) || near(w, covered)));
       });
       if (!shown) {
         if (answered || asking) forgetView();
@@ -469,9 +508,11 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       lastPose = view.pose;
       // Nothing walks before the first landing: the walking shares and the bus trips are the assignment's.
       const landing = state.traffic.periodFrom[period] ?? -1;
-      if (!asking && still >= WALKERS.settleSeconds && landing >= 0) {
-        const far = askedAt === null || Math.hypot(view.x - askedAt.x, view.z - askedAt.z) > WALKERS.askAgainMetres;
-        const fresh = far || askedPreset !== view.preset;
+      // Following someone moves the camera every frame, so it never settles: the street round them is asked about as they go.
+      const settled = still >= WALKERS.settleSeconds || (followedId !== null && sinceAsked >= WALKERS.settleSeconds);
+      if (!asking && settled && landing >= 0) {
+        const fresh = isNew(view);
+        if (askedPreset !== view.preset) covered = null;
         if (fresh || (landing !== askedLanding && sinceAsked >= WALKERS.askAgainSeconds)) void ask(view.x, view.z, view.preset, landing, fresh);
       }
 
@@ -518,8 +559,9 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       return best;
     },
     follow(id) {
+      // One taken off with its road since the last frame is still to be told of.
+      if (arrived?.id !== id) arrived = null;
       followedId = id;
-      arrived = null;
     },
     followed: () => followedId,
     keep(id) {
@@ -539,11 +581,16 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     roadsChanged() {
       finder.clear();
       junctions.clear();
-      const net = host.state()?.roads as RoadNet | undefined;
+      const net = host.state()?.roads;
       if (!net) return;
       // A road edited may have moved the ends too: the walks left are given up, and the view is asked about again without emptying it.
       sources = [];
       sums = new Float64Array(0);
+      // The fill it cuts short is asked for again as a new view.
+      if (placing && toDraw > 0) {
+        askedAt = null;
+        covered = null;
+      }
       toDraw = 0;
       askedLanding = -2;
       sinceAsked = Math.max(sinceAsked, WALKERS.askAgainSeconds - 2);
@@ -564,6 +611,6 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       keptId = null;
       arrived = null;
     },
-    report: () => ({ asking, asks, filled: answered && !asking && toDraw === 0, target, walks: sources.length, people, followed: followedId }),
+    report: () => ({ asking, asks, filled: answered && !asking && toDraw === 0 && current !== null && !isNew(current), target, walks: sources.length, people, followed: followedId }),
   };
 }
