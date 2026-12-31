@@ -575,6 +575,9 @@ function checkCount(count: unknown): string | null {
  * The bus search on the lines as they last landed (M6-09), for a question
  * that builds its own trip table: the stops and buses as they are now, so
  * the table splits as the job's did while the lines stay as it found them.
+ * A full line's extra wait (M6-10) is the one it has now, which the landing
+ * worked out from the job's riders: on a full line the question answers the
+ * next job's split, not the one that landed.
  * Null where no line runs.
  */
 function landedBusSearch(state: SimState, zones: TrafficZones): BusSearch | null {

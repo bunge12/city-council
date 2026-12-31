@@ -117,6 +117,15 @@ describe("a full line (M6-10)", () => {
     expect(lineExtraWait(state, 0)).toBe(0);
     expect(lineCrowding(state, 0)).toBeLessThan(1);
     expect(state.linePaths.riders[0] ?? 0).toBeGreaterThan(1.5 * fullRiders);
+    // As many as the same line takes where it was never full: forty buses' shorter wait alone does not bring them back.
+    const roomy = cloneState(jammed.state);
+    BUS.capacity.value = 1_000_000;
+    line(roomy, jammed.stops, 4);
+    days(roomy, 7);
+    send(roomy, "SetLineBuses", { line: 0, buses: 40 });
+    days(roomy, 2);
+    BUS.capacity.value = SEATS;
+    expect(Math.abs((state.linePaths.riders[0] ?? 0) - (roomy.linePaths.riders[0] ?? 0))).toBeLessThan(0.05 * (roomy.linePaths.riders[0] ?? 0));
   });
 
   it("adds the extra wait at every boarding of the full line, the first and a change", () => {
@@ -136,16 +145,23 @@ describe("a full line (M6-10)", () => {
     expect((crowded.fullWait[0] ?? 0) - (plain.fullWait[0] ?? 0)).toBeCloseTo(weight * extra, 9);
   });
 
-  it("keeps the crowding of a line whose stops changed while the job ran, and drops a deleted line's", () => {
+  it("keeps the crowding of a line whose stops changed while the job ran, counts its passes again from its new stops, and drops a deleted line's", () => {
     const state = cloneState(jammed.state);
     line(state, jammed.stops, 4);
-    days(state, 2);
+    days(state, 5);
+    expect(state.lineCrowds.age[0]).toBeGreaterThanOrEqual(3);
     const before = { crowding: lineCrowding(state, 0), extra: lineExtraWait(state, 0) };
     expect(before.extra).toBeGreaterThan(0);
     const input = assignmentInput(state);
     send(state, "SetLineStops", { line: 0, stops: jammed.stops.slice(0, -1) });
     applyAssignment(state, runAssignment(input));
     expect({ crowding: lineCrowding(state, 0), extra: lineExtraWait(state, 0) }).toEqual(before);
+    // The next landing routes the new stops: their riders are blended at the starting share, as a new line's are.
+    const age = state.lineCrowds.age[0] ?? 0;
+    for (let day = 0; day < 3 && state.linePaths.stopCount[0] !== jammed.stops.length - 1; day++) days(state, 1);
+    expect(state.linePaths.stopCount[0]).toBe(jammed.stops.length - 1);
+    expect(state.lineCrowds.age[0]).toBe(1);
+    expect(age).toBeGreaterThan(1);
     send(state, "DeleteLine", { line: 0 });
     days(state, 1);
     expect(state.lineCrowds.made.length).toBe(0);

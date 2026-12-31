@@ -1518,11 +1518,12 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     modeTrips: output.modeTrips.length > 0 ? output.modeTrips : old.modeTrips,
   };
   // Each line's path and hop times (M6-08), for the lines as they are now: one changed since the job started keeps what it had.
-  state.linePaths = landedLinePaths(state.lines, state.stops, state.linePaths, linePathsOfOutput(output));
+  const heldPaths = state.linePaths;
+  state.linePaths = landedLinePaths(state.lines, state.stops, heldPaths, linePathsOfOutput(output));
   // The trips by bus (M6-09), whole.
   state.busTrips = busTripsOfOutput(output, start);
   // Each line's crowding and extra wait (M6-10), from the riders that landed, last in state.
-  state.lineCrowds = landedCrowds(state.lines, state.linePaths, state.lineCrowds, start);
+  state.lineCrowds = landedCrowds(state.lines, state.linePaths, heldPaths, state.lineCrowds, start);
   // A junction the player has switched may have been the other type when the job started (M5.7-20).
   refactorJunctions(state, switchedJunctions(state.roads), false);
 }

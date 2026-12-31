@@ -9,7 +9,8 @@
 // with the most riders an hour: the line's load. After each landing, a line
 // whose figures came from that job blends the pass's load into what it had,
 // at the share the road volumes are blended at (`blendShareOf`), by the
-// line's own age: the landings since its buses last changed. Its crowding
+// line's own age: the landings since its buses or its stops last changed,
+// as a road change starts the roads' age again. Its crowding
 // is that load over the riders its buses carry an hour, at the buses it
 // runs now, and a line over 1 waits more: its wait times the factor at its
 // crowding on the curve `modes.bus.crowding`, 0 at 1 and below.
@@ -47,7 +48,7 @@ export interface LineCrowdState {
   made: Float64Array;
   /** The buses the line ran at the last landing that counted it: a change starts its age again. */
   buses: Uint16Array;
-  /** The landings blended into its load since its buses last changed, up to 255. */
+  /** The landings blended into its load since its buses or its stops last changed, up to 255. */
   age: Uint8Array;
   /** Its fullest hop's riders an hour in the busiest period, blended, in whole thousandths of a person. */
   load: Float64Array;
@@ -114,14 +115,27 @@ export function crowdingAt(load: number, wait: number): number {
   return Math.floor((load / capacity) * 1000 + 0.5);
 }
 
+/** Whether line `id` holds figures in both `p` and `q` for the same list of stops. */
+function sameStops(p: LinePathState, q: LinePathState, id: number): boolean {
+  if (id >= p.from.length || id >= q.from.length || (p.from[id] ?? -1) < 0 || (q.from[id] ?? -1) < 0 || p.made[id] !== q.made[id]) return false;
+  const n = p.stopCount[id] ?? 0;
+  if (n !== q.stopCount[id]) return false;
+  const a = p.stopFirst[id] ?? 0;
+  const b = q.stopFirst[id] ?? 0;
+  for (let i = 0; i < n; i++) if (p.stops[a + i] !== q.stops[b + i]) return false;
+  return true;
+}
+
 /**
  * Each line's load, crowding and extra wait once a job that started on
- * tick `start` has landed, `paths` the lines' figures as they landed. A
+ * tick `start` has landed, `paths` the lines' figures as they landed and
+ * `heldPaths` those they replaced. A line whose buses or stops changed since
+ * the landing before starts its age again. A
  * line that took the job's figures blends its load in and is counted
  * again, a line changed since keeps what it had, and a line deleted, or
  * made again under its id, has none.
  */
-export function landedCrowds(lines: LineState, paths: LinePathState, old: LineCrowdState, start: number): LineCrowdState {
+export function landedCrowds(lines: LineState, paths: LinePathState, heldPaths: LinePathState, old: LineCrowdState, start: number): LineCrowdState {
   const n = lines.flags.length;
   const out = lineCrowdsSized(n);
   let used = 0;
@@ -132,7 +146,7 @@ export function landedCrowds(lines: LineState, paths: LinePathState, old: LineCr
     const buses = lines.buses[id] ?? 0;
     if ((paths.from[id] ?? -1) === start && paths.made[id] === made) {
       const was = held ? (old.load[id] ?? 0) : 0;
-      const age = held && old.buses[id] === buses ? (old.age[id] ?? 0) : 0;
+      const age = held && old.buses[id] === buses && sameStops(paths, heldPaths, id) ? (old.age[id] ?? 0) : 0;
       const load = Math.floor(was + blendShareOf(age) * (loadOf(paths, id) - was) + 0.5);
       const wait = waitOf(paths, id, buses);
       const crowding = crowdingAt(load, wait);
