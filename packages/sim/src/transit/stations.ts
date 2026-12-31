@@ -31,12 +31,12 @@ import { NETWORK_ROAD, NONE, SEG_FIXED, isSegment } from "../roads/network";
 import type { SimState } from "../state";
 import { syncCells } from "../zoning/cell-index";
 import { CELL_LEFT, CELL_RIGHT, placesAlong } from "../zoning/cells";
-import { BUILDING_STATION, addLandmarkRow, buildingIdLimit, isBuilding, isStation, removeBuildings, type BuildingState, type LandmarkLot } from "../buildings/buildings";
+import { addLandmarkRow, buildingIdLimit, cityKindOf, isBuilding, isStation, removeBuildings, type BuildingState, type LandmarkLot } from "../buildings/buildings";
 import { seeBuilding, type BuildingSeen } from "../buildings/bulldoze";
 import { unzoneLot } from "../buildings/landmarks";
 import { lotColumns, lotProblem, lotShapeCorners, lotShapeOf, lotSlots, type LotShape } from "../buildings/where";
 import { dropStopsFromLines, isLine, lineStops, type LineState } from "./lines";
-import { STOPS_BALANCE, STOP_IN_USE, STOP_STATION, clearStop, copyStops, freeStopId, isStop, nearestStopRoad, stationStopOf, stopRoadProblem, writeStop, type StopState } from "./stops";
+import { STOPS_BALANCE, STOP_IN_USE, STOP_STATION, clearStop, copyStops, freeStopId, isStop, nearestStopRoad, stationStopOf, stopRoadProblem, writeStop, type StopRow, type StopState } from "./stops";
 
 /** The kinds of bus station, by their type. */
 export const BUS_STATIONS: readonly BusStationKind[] = ECONOMY.busStations;
@@ -185,17 +185,27 @@ export function removeStationStops(state: SimState, buildings: readonly number[]
 }
 
 /**
- * Removes every station whose stop a change of roads took, where its lot
- * still stands: a road under its stop changed to one a stop may not stand
- * on. After each command, once its stops followed their roads. Charged
- * nothing and gives nothing back, as the stop's going does.
+ * Removes the stations whose stops `lost` holds, the stops a change of
+ * roads took, where the building still stands: a road under its stop
+ * changed to one a stop may not stand on while its lot stood. After each
+ * command, once its stops followed their roads. A command that never
+ * priced clearing it gives its whole price back on the demolition line, as a
+ * landmark's does when a road takes its lot unpaid for.
  */
-export function removeStrandedStations(state: SimState): void {
+export function removeStrandedStations(state: SimState, lost: readonly StopRow[]): void {
   const b = state.buildings;
-  let stranded: number[] | null = null;
-  const limit = buildingIdLimit(b);
-  for (let id = 0; id < limit; id++) if (((b.flags[id] ?? 0) & BUILDING_STATION) !== 0 && stationStopOf(state.stops, id) < 0) (stranded ??= []).push(id);
-  if (stranded !== null) removeBuildings(state, stranded);
+  const stranded: number[] = [];
+  let refund = 0;
+  for (const row of lost) {
+    const id = row.building;
+    if (id === undefined || !isBuilding(b, id) || !isStation(b, id) || stationStopOf(state.stops, id) >= 0) continue;
+    stranded.push(id);
+    // One the command already paid to clear, as a building in its way, waits for nothing more.
+    if ((b.paid[id] ?? 0) === 0) refund += cityKindOf(b, id)?.price ?? 0;
+  }
+  if (stranded.length === 0) return;
+  removeBuildings(state, stranded.sort((p, q) => p - q));
+  if (refund !== 0) moveMoney(state, "demolition", -refund);
 }
 
 // ---- The cap on lines ----

@@ -853,9 +853,10 @@ export function applyPending(state: SimState): DroppedCommand[] {
     endTravelWatch(state, reason === null);
     refactorJunctions(state, endTrafficWatch(state, reason === null));
     // Every stop on a road the command removed or changed follows it, or goes with it (M6-03).
-    keepLostStops(state, command, followStops(state, reason === null));
-    // A station whose stop went with its road goes too (M6-23).
-    if (reason === null) removeStrandedStations(state);
+    const lost = followStops(state, reason === null);
+    keepLostStops(state, command, lost);
+    // A station whose stop went with its road, its lot still standing, goes too (M6-23).
+    if (lost.some((row) => row.building !== undefined)) removeStrandedStations(state, lost);
     if (reason !== null) {
       dropped.push({ seq: command.seq, playerId: command.playerId, type: command.type, reason });
     } else {

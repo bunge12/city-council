@@ -32,6 +32,8 @@ import {
 } from "../src/index";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
 import { buildingUpkeepPerYear } from "../src/economy/upkeep";
+import { removeStrandedStations } from "../src/transit/stations";
+import { clearStop, copyStops, createStops, readStop } from "../src/transit/stops";
 import { placesAlong } from "../src/zoning/cells";
 import { credited } from "./credited";
 import { funded } from "./funds";
@@ -276,6 +278,26 @@ describe("removing a station (#1079)", () => {
     expect(lineStops(state.lines, 1)).toEqual([a]);
     expect(refused(state, command("Undo", {}))).toMatch(/demolished a building/);
     expect(isStop(state.stops, stop)).toBe(false);
+  });
+});
+
+describe("a station whose stop its road took (#1079)", () => {
+  it("is removed with its whole price back where its lot still stands, and not where none of it is", () => {
+    const state = town();
+    const { building, stop } = station(state, FX - 300, FZ);
+    const kind = BUS_STATIONS[0];
+    if (!kind) return expect.fail("no station kinds");
+    // As followStops leaves it after a road under the stop became one a stop may not stand on.
+    const row = readStop(state.stops, stop);
+    const stops = copyStops(state.stops);
+    clearStop(stops, stop);
+    state.stops = stops;
+    const before = state.budget.treasury;
+    removeStrandedStations(state, [readStop(createStops(), 0), row]);
+    expect(isBuilding(state.buildings, building)).toBe(false);
+    expect(state.budget.treasury - before).toBe(kind.price);
+    removeStrandedStations(state, [row]);
+    expect(state.budget.treasury - before).toBe(kind.price);
   });
 });
 
