@@ -4,7 +4,7 @@ import { serialize } from "../packages/sim/src/index";
 import { HOUSE_STREET, SHOP_STREET, WALK_TOWN, walkersTown } from "../packages/client/test/walkers-town";
 import { WALKER_COUNTS } from "../packages/client/src/render/config";
 import { lookAt, setSpeed } from "./cars-steps";
-import { frames, openCity, settle } from "./helpers";
+import { frames, holdDrawing, openCity, settle } from "./helpers";
 
 // Issue M6-15 (#1069): people on foot on the sidewalks. A town with a street
 // of shops and a quiet street of houses two blocks south of it
@@ -40,8 +40,10 @@ const walkers = (page: Page) => page.evaluate(() => window.cityCouncil.walkers()
 async function shot(page: Page, testInfo: TestInfo, name: string, title: string): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
   await page.mouse.move(640, 20);
+  await holdDrawing(page, false);
   await frames(page, 2);
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
+  await holdDrawing(page, true);
   await testInfo.attach(title, { path: `${SHOTS}/${name}.png`, contentType: "image/png" });
 }
 
@@ -60,6 +62,8 @@ test("draws people on the sidewalks, more on a street of shops than on a quiet o
   await page.setViewportSize({ width: 320, height: 180 });
   await openCity(page, serialize(town), { query: "webgl&heldclock&preset=high", name: "Walkers" });
   await page.evaluate(() => window.cityCouncil.freezeClock());
+  // People are placed over many frames, and a frame at High takes a second or more in software. Who walks where and what a click picks need none drawn, so the map draws for the pictures only.
+  await holdDrawing(page, true);
   // Between the two streets, both well inside the circle people are drawn in.
   const middle = (SHOP_STREET.z + HOUSE_STREET.z) / 2;
 

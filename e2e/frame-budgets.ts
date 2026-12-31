@@ -1,6 +1,6 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { WAIT_VIEWPORT, attachCanvas, crowd, openTown, poseAndSettle, scaleCity, townWithStops, writeReport } from "./building-lod-helpers";
-import { frames, settle } from "./helpers";
+import { frames, holdDrawing, settle } from "./helpers";
 import { perfFigures } from "./measure";
 import { WALKER_COUNTS } from "../packages/client/src/render/config";
 import budgets from "../packages/client/src/render/frame-budgets.json" with { type: "json" };
@@ -87,9 +87,11 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
     await poseAndSettle(page, pose.position, pose.target);
     expect(await page.evaluate(() => document.body.dataset["zoomBand"])).toBe(band);
     if (band === "street" && preset !== "low") {
-      // Small, as the rest of the wait is: they come in a few a frame.
+      // Small, as the rest of the wait is, and with no frame drawn: they come in a few a frame.
       await page.setViewportSize(WAIT_VIEWPORT);
+      await holdDrawing(page, true);
       await page.waitForFunction(() => window.cityCouncil.walkers().filled, null, { timeout: 120_000 });
+      await holdDrawing(page, false);
     }
     measured[band] = await figuresAt1080p(page);
     drawnWalkers[band] = await page.evaluate(() => window.cityCouncil.walkers().drawn);
