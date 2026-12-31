@@ -27,7 +27,7 @@ import { createLinePaths, type LinePathState } from "./transit/line-paths";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 64;
+export const SNAPSHOT_VERSION = 65;
 
 /** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
 export type IndustryKind = "plant" | "factory";

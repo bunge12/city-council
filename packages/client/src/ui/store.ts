@@ -18,7 +18,7 @@ import { INITIAL_EDIT_TOOL, type EditPreview, type EditToolState } from "../tool
 import { INITIAL_GRID_TOOL, type GridToolState } from "../tools/grid-tool";
 import { INITIAL_INTERCHANGE_TOOL, type InterchangeHover, type InterchangeToolState } from "../tools/interchange-tool";
 import { INITIAL_ROUNDABOUT_TOOL, type RoundaboutHover, type RoundaboutToolState } from "../tools/roundabout-tool";
-import { INITIAL_JUNCTION_TOOL, type JunctionHover, type JunctionToolState } from "../tools/junction-tool";
+import { INITIAL_JUNCTION_TOOL, type JunctionHover, type JunctionOffer, type JunctionToolState } from "../tools/junction-tool";
 import { INITIAL_LANDMARK_TOOL, type LandmarkPreview, type LandmarkToolState } from "../tools/landmark-tool";
 import { INITIAL_STOP_TOOL, type StopPreview, type StopToolState } from "../tools/stop-tool";
 import { INITIAL_LINE_TOOL, type LinePreview, type LineToolState } from "../tools/line-tool";
@@ -53,7 +53,7 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
   lineSelected: number | null;
   /** The budget panel (issue M4-15). */
   budgetOpen: boolean;
-  /** The road builder (M5.6-07), and the row the player is filling, kept while the panel is closed. */
+  /** The road builder (M5.6-07), and the row and name the player is filling in. Closing the panel drops both. */
   builderOpen: boolean;
   builderDraft: BuilderDraft;
   builderName: string;
@@ -155,9 +155,10 @@ const OPEN_FLAG = {
   debug: "debugOpen",
 } as const satisfies Record<PanelId, keyof UiState>;
 
-/** Opens or closes panel `id`, keeping the order Escape closes them in. */
+/** Opens or closes panel `id`, keeping the order Escape closes them in. Closing the road builder, whichever way, drops the unsaved type in it. */
 export function setPanel(id: PanelId, open: boolean): void {
-  useUi.setState((s) => (s[OPEN_FLAG[id]] === open ? {} : { [OPEN_FLAG[id]]: open, windows: stacked(s.windows, id, open) }));
+  const dropped = id === "builder" && !open ? { builderDraft: emptyDraft(), builderName: "" } : {};
+  useUi.setState((s) => (s[OPEN_FLAG[id]] === open ? {} : { [OPEN_FLAG[id]]: open, windows: stacked(s.windows, id, open), ...dropped }));
 }
 
 export function togglePanel(id: PanelId): void {
@@ -460,7 +461,7 @@ export function setRoundaboutHover(hover: RoundaboutHoverReadout | null): void {
   useRoundaboutHover.setState({ hover });
 }
 
-/** What the traffic light tool shows by the pointer (M5.7-20): the junction there and what each choice costs. */
+/** What the road signs tool shows by the pointer (M5.7-20): the junction there and what it costs. */
 export interface JunctionHoverReadout {
   x: number;
   y: number;
@@ -474,6 +475,22 @@ export function setJunctionHover(hover: JunctionHoverReadout | null): void {
   if (current === hover) return;
   if (current && hover && current.x === hover.x && current.y === hover.y && current.hover === hover.hover) return;
   useJunctionHover.setState({ hover });
+}
+
+/** The road signs tool's open card (M6-25): its junction, and where on the page its top left corner goes. */
+export interface JunctionCardAt {
+  x: number;
+  y: number;
+  offer: JunctionOffer;
+}
+
+export const useJunctionCard = create<{ card: JunctionCardAt | null }>(() => ({ card: null }));
+
+export function setJunctionCard(card: JunctionCardAt | null): void {
+  const current = useJunctionCard.getState().card;
+  if (current === card) return;
+  if (current && card && current.x === card.x && current.y === card.y && current.offer === card.offer) return;
+  useJunctionCard.setState({ card });
 }
 
 export const useLandmarkHover = create<{ hover: LandmarkHoverReadout | null }>(() => ({ hover: null }));

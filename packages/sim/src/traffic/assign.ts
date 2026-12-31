@@ -73,6 +73,7 @@
 // rule 6).
 
 import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
+import { mainRoadOf } from "../roads/main-road";
 import { LEVEL_GROUND, NETWORK_ROAD, NODE_ALIVE, NODE_SWITCHED, NONE, SEG_ALIVE, SEG_FIXED, nodeIdLimit, segmentIdLimit, type RoadNetwork } from "../roads/network";
 import { carriagewaysOf } from "../roads/carriageways";
 import { SPLIT_NONE, roadTypeFlags, roadTypesOf, type HasRoadTypes } from "../roads/types";
@@ -86,7 +87,7 @@ import { FORWARD, MORNING_PEAK, ROUTED_PASSES, SPILL_STEPS, blendShareOf, carsWo
 import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, noTrips, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
-import { addJunctionLoad, factorAt, junctionLoadOf, loadFactor, packFactor, refactorJunctions, writeJunctionFactors, type JunctionRoads } from "./junction-load";
+import { addJunctionLoad, addMainRoads, factorAt, junctionFactorOf, packFactor, refactorJunctions, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 import { spillBack, type SpillRoads } from "./spill-back";
 import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
 import { MODES, MODE_DRIVING, MODE_WALKING } from "./modes";
@@ -398,7 +399,7 @@ export interface Router {
   /** The roads as the search walks them. */
   rows: RouteRows;
   zones: TrafficZones;
-  /** By node of `rows`, a carriageway's second node included: the delay of the junction there. */
+  /** By way of `rows`: the delay at no load of the junction it drives into, 0 where it does on the main road there (M6-25). */
   delay: Float64Array;
   /**
    * By turn of `rows` (`RouteRows.turnFirst`), the seconds it adds at no
@@ -417,9 +418,10 @@ export interface Router {
 /**
  * A router over `graph`, whose zones are `zones`, junction delays `delay`
  * and junction types `types` (`junctionTypeCodes`), both by the network's
- * node. With no types every turn is free, as before M5.7-13.
+ * node, and whose main roads are `onMain` (`mainRoadEdges`). With no types
+ * every turn is free, as before M5.7-13.
  */
-export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64Array, types: Uint8Array = NO_TYPES): Router {
+export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64Array, types: Uint8Array = NO_TYPES, onMain: Uint8Array = NO_EDGES): Router {
   const rows = routeRowsOf(graph);
   const { real } = rows;
   // A carriageway's second node is on its node's piece of road and has its junction.
@@ -429,8 +431,8 @@ export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64A
     graph,
     rows,
     zones,
-    delay: Float64Array.from(real, (node) => delay[node] ?? 0),
-    turnSeconds: turnSecondsOf(graph, rows, delay, types),
+    delay: Float64Array.from(rows.to, (n, w) => (onMain[rows.edge[w] ?? 0] === 1 ? 0 : (delay[real[n] ?? 0] ?? 0))),
+    turnSeconds: turnSecondsOf(graph, rows, delay, types, onMain),
     connectionZone: Int32Array.from(graph.connections, (node) => (node >= 0 ? trafficZoneAt(graph.nodeX[node] ?? 0, graph.nodeZ[node] ?? 0) : NO_ZONE)),
     search: new ZoneSearch(real, piece),
     local: new ZoneSearch(real, piece),
@@ -500,6 +502,8 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
 
   // A segment that is not a live road keeps 0 everywhere; `assignPeriod` writes the rest.
   const n = input.periods.length;
+  // By way, 1 where it drives into a junction on its main road (M6-25): the cars' router and the lines' ride times both cost it no delay there.
+  const onMain = mainRoadEdges(input as unknown as RoadNetwork, types);
   const output: AssignmentOutput = {
     start: input.start.slice(),
     periods: input.periods.slice(),
@@ -517,10 +521,10 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     spill: new Uint16Array(input.volume.length),
     modeTrips: new Float64Array(TRAFFIC_ZONES * MODES.length),
     // Each line's path, hop times and wait (M6-08), found once where the work is prepared from state's copy: a part on another worker has none to find.
-    ...lineOutputOf(!built && "heldTime" in given ? routeLines(given as AssignmentInput, delay) : createLinePaths()),
+    ...lineOutputOf(!built && "heldTime" in given ? routeLines(given as AssignmentInput, delay, onMain) : createLinePaths()),
   };
   return {
-    ...routerOf(input, zones, delay, types),
+    ...routerOf(input, zones, delay, types, onMain),
     input,
     table,
     trade,
@@ -538,6 +542,26 @@ export function junctionTypeCodes(net: RoadNetwork): Uint8Array {
   const types = new Uint8Array(nodes);
   for (let node = 0; node < nodes; node++) if (((net.nodeFlags[node] ?? 0) & NODE_ALIVE) !== 0) types[node] = JUNCTION_TYPES.indexOf(junctionTypeOf(net, node));
   return types;
+}
+
+/** No edge on a main road. */
+const NO_EDGES = new Uint8Array(0);
+
+/**
+ * By edge of `net`, `2 * seg` into its node B and one more into its node A:
+ * 1 where the segment is on the main road of the junction there (M6-25),
+ * whichever way it is driven. `types` is `junctionTypeCodes` of it. Empty
+ * where no junction has a main road, as in most cities.
+ */
+export function mainRoadEdges(net: RoadNetwork, types: Uint8Array): Uint8Array {
+  const code = JUNCTION_TYPES.indexOf("mainRoad");
+  let edges = NO_EDGES;
+  for (let node = 0; node < types.length; node++) {
+    if (types[node] !== code) continue;
+    if (edges.length === 0) edges = new Uint8Array(2 * net.segFlags.length);
+    for (const seg of mainRoadOf(net, node) ?? []) edges[2 * seg + (net.segB[seg] === node ? 0 : 1)] = 1;
+  }
+  return edges;
 }
 
 /** No junction types: every node none, so every turn free. */
@@ -559,12 +583,18 @@ const TURN_EXTRA = JUNCTION_TYPES.map((type) => {
  * times its factor less one (M5.7-13). The junction is the network node's,
  * a carriageway's second node sharing it. A left from a one-way onto a
  * one-way crosses no oncoming side, and takes the right's factor.
+ *
+ * From the main road of a junction that has one (`onMain`, M6-25) the way in
+ * paid nothing. Following the main road stays free, round a corner too, and
+ * so does a right off it; a left off it crosses the oncoming side, and costs
+ * `mainRoad.leftOff` of the yielding roads' delay.
  */
-function turnSecondsOf(graph: RouteGraph, rows: RouteRows, delay: Float64Array, types: Uint8Array): Float64Array {
+function turnSecondsOf(graph: RouteGraph, rows: RouteRows, delay: Float64Array, types: Uint8Array, onMain: Uint8Array): Float64Array {
   const seconds = new Float64Array(rows.turnKind.length);
   if (types.length === 0) return seconds;
   const { oneWay } = roadTypeFlags(graph);
-  const { first, to, seg, real, turnFirst, turnKind } = rows;
+  const { first, to, seg, real, turnFirst, turnKind, edge } = rows;
+  const leftOff = TRAFFIC_BALANCE.junctions.mainRoad.leftOff.value;
   for (let w = 0; w < to.length; w++) {
     const n = to[w] ?? 0;
     const node = real[n] ?? 0;
@@ -573,8 +603,15 @@ function turnSecondsOf(graph: RouteGraph, rows: RouteRows, delay: Float64Array, 
     const extra = TURN_EXTRA[types[node] ?? 0] as Float64Array;
     const fromOneWay = oneWay[graph.segType[seg[w] ?? 0] ?? 0] === 1;
     const base = (turnFirst[w] ?? 0) - (first[n] ?? 0);
+    const fromMain = onMain[edge[w] ?? 0] === 1;
     for (let v = first[n] ?? 0; v < (first[n + 1] ?? 0); v++) {
       let kind = turnKind[base + v] ?? TURN_BACK;
+      if (fromMain) {
+        // The way out's own edge back into this node says whether its road is the main one.
+        const offLeft = kind === TURN_LEFT && onMain[(edge[v] ?? 0) ^ 1] !== 1 && !(fromOneWay && oneWay[graph.segType[seg[v] ?? 0] ?? 0] === 1);
+        seconds[base + v] = offLeft ? flat * leftOff : 0;
+        continue;
+      }
       if (kind === TURN_LEFT && fromOneWay && oneWay[graph.segType[seg[v] ?? 0] ?? 0] === 1) kind = TURN_RIGHT;
       seconds[base + v] = flat * (extra[kind] ?? 0);
     }
@@ -617,7 +654,7 @@ function delaysOfTypes(types: Uint8Array): Float64Array {
   return Float64Array.from(types, (type) => seconds[type] ?? 0);
 }
 
-/** By node of `net`: the delay of the junction there, 0 where there is none. */
+/** By node of `net`: the delay of the junction there, 0 where there is none. With a main road, what the roads that yield to it pay (`mainRoadEdges`). */
 export function junctionDelays(net: RoadNetwork): Float64Array {
   const nodes = net.nodeFlags.length;
   const delay = new Float64Array(nodes);
@@ -655,7 +692,7 @@ export function wayCosts(router: Router, time: Float64Array, period = 0, periods
   for (let w = 0; w < cost.length; w++) {
     const seg = rows.seg[w] ?? 0;
     const to = rows.to[w] ?? 0;
-    const atNoLoad = delay[to] ?? 0;
+    const atNoLoad = delay[w] ?? 0;
     // Times 1 where the factor is 1, so a city with no load routes to the bit as before M5.7-11.
     const junction = atNoLoad > 0 ? atNoLoad * factorAt(factors, real[to] ?? 0, P, factorPeriod) : 0;
     cost[w] = routeSteps((time[(seg * periods + period) * 2 + ((rows.edge[w] ?? 0) & 1)] ?? 0) + junction);
@@ -1622,9 +1659,10 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number,
     return seg < had && (outTime[2 * n * seg] as number) > 0 ? (outVolume[2 * (n * seg + morning) + dir] as number) : 0;
   };
   for (const node of switchedJunctions(net)) {
-    if (node < nodes) factors[node] = packFactor(loadFactor(junctionTypeOf(net, node), junctionLoadOf(net, node, MORNING_PEAK, landed)));
+    if (node < nodes) factors[node] = packFactor(junctionFactorOf(net, node, MORNING_PEAK, landed));
   }
   addJunctionLoad(basis, net, delay, factors, 1, 0);
+  addMainRoads(basis, net, factors, 1, 0);
   return basis;
 }
 
@@ -2043,7 +2081,7 @@ export class ZoneSearch {
   /**
    * Route steps to settled `node` along the route the last search found, at
    * free-flow times: the start time of the start it leaves from, then each
-   * edge's `segFree` seconds plus the delay of the junction it enters, to
+   * edge's `segFree` seconds plus the delay it pays at the junction it enters, by way (`Router.delay`), to
    * the nearest step as `wayCosts` prices them, and each turn's `freeTurn`
    * steps on `rows` (`turnCosts` at no load, M5.7-13), none where it is
    * empty. Infinity if not reached. Worked out once a node a search, so
@@ -2067,7 +2105,7 @@ export class ZoneSearch {
     let t = freeAt[n] ?? 0;
     while (climb.length > 0) {
       const c = climb.pop() as number;
-      t += routeSteps((segFree[via[c] ?? 0] ?? 0) + (delay[c] ?? 0));
+      t += routeSteps((segFree[via[c] ?? 0] ?? 0) + (delay[viaWay[c] ?? 0] ?? 0));
       // The turn at the node it was reached from, by the way that node was reached over: none from a start.
       const p = parent[c] ?? NONE;
       const wayIn = turns ? (viaWay[p] ?? NONE) : NONE;

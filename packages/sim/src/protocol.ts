@@ -30,7 +30,7 @@ import type { LineRow } from "./transit/lines";
 import type { LinePathState } from "./transit/line-paths";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 59;
+export const PROTOCOL_VERSION = 60;
 
 // ---- Client to sim ----
 

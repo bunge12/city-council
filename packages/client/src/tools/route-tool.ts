@@ -109,7 +109,7 @@ export class RouteToolController {
 }
 
 /** The piece of segment `seg` from parameter `t0` to `t1`, as a highlight strip. */
-function piece(net: RoadNet, seg: number, t0: number, t1: number): PreviewShape {
+export function roadStrip(net: RoadNet, seg: number, t0: number, t1: number): PreviewShape {
   const q = segmentQuad(asNetwork(net), seg);
   const a = quadPoint(q, t0);
   const b = quadPoint(q, t1);
@@ -164,7 +164,7 @@ export function routeShapes(net: RoadNet, route: PointRoute): PreviewShape[] {
       if (forward) t1 = route.end.t;
       else t0 = route.end.t;
     }
-    if (t1 > t0) out.push(piece(net, seg, t0, t1));
+    if (t1 > t0) out.push(roadStrip(net, seg, t0, t1));
   });
   return out;
 }

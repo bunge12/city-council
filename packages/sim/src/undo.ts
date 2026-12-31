@@ -76,13 +76,12 @@ import {
   NETWORK_PATH,
   NETWORK_ROAD,
   NODE_CHOICE,
-  NODE_SIGNALS,
-  NODE_YIELDS,
   NONE,
   NO_TIER,
   SEG_ALIVE,
   heldByOps,
   isNode,
+  isNodeChoice,
   isSegment,
   nextSegmentAt,
   readSegment,
@@ -841,7 +840,7 @@ function isOp(value: unknown): boolean {
     case "restyle":
       return isRoadType(value["from"]) && isRoadType(value["to"]) && typeof value["reverse"] === "boolean" && isId(value["a"]) && isId(value["b"]);
     case "switch":
-      return [value["from"], value["to"]].every((c) => c === 0 || c === NODE_SIGNALS || c === NODE_YIELDS) && isNumber(value["x"]) && isNumber(value["z"]);
+      return [value["from"], value["to"]].every(isNodeChoice) && isNumber(value["x"]) && isNumber(value["z"]);
     default:
       return false;
   }

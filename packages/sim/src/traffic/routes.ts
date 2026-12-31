@@ -53,7 +53,7 @@ import { NO_HOME, NO_WORK, POP_ALIVE, workersFor } from "../pops/pops";
 import { segmentIdLimit } from "../roads/network";
 import type { SimState } from "../state";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
-import { assignmentInput, junctionDelays, junctionTypeCodes, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, turnCosts, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
+import { assignmentInput, junctionDelays, junctionTypeCodes, mainRoadEdges, pairRoute, prepareAssignment, routePairs, routedFigures, routerOf, turnCosts, wayCosts, type RoutedInput, type Router, type RouteGraph, type ZoneSearch } from "./assign";
 import { roadTypeOf } from "../roads/types";
 import { FORWARD, ROUTED_PASSES, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, carsWorth, isRoadSegment, passWeightOf, trafficIndex, trafficRoutedTime, type TrafficState } from "./traffic";
 import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair, type ModeSplitter } from "./modes";
@@ -171,7 +171,8 @@ export class AssignedRoutes {
       typeSlots: net.types.typeSlots,
       typeNumber: net.types.typeNumber,
     };
-    this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net), junctionTypeCodes(net));
+    const types = junctionTypeCodes(net);
+    this.router = routerOf(graph, buildTrafficZones(state as SimState), junctionDelays(net), types, mainRoadEdges(net, types));
     this.factors = state.traffic.routedFactor;
     this.landed = state.traffic.from >= 0;
   }

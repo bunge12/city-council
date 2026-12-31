@@ -163,7 +163,7 @@
     }
   },
   "junctions": {
-    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. Which junction a road type makes is a rule of the type, worked out from its slots (M5.6-02, `deriveRoadType`): a highway is a merge type only, a highway ramp a merge type and a priority type, a small road of one or two lanes a priority type, and every other road a signals type. A junction where every road is a merge type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is a signals type, priority (yield signs) when every road is a priority type, and none otherwise. A junction off the ground is none. A ground junction with a segment of a roundabout ring is a roundabout (M5.6-11), read after the merge rule and before signals, and the client draws no lights or yield signs there. The merge rule is read first: the highway ramp merges onto a highway and yields where it lands on a street (M5-26). Where the roads make signals or priority the player can pick the other (M5.7-20), kept on the node. The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn, at no load; a junction of none costs nothing. In a period it is that times `loadFactor` of the load entering the junction (M5.7-11): the cars' worth on every direction of its road segments that drives into it, over what those directions can carry in the period, their volume over capacity weighted by capacity. `loadFactor` gives, for each type, the factor at each of `loads`, ascending from 0, where it is 1, joined by straight lines and flat past the last. The congested routing graph adds the delay to every edge into the junction's node: the assignment and the travel table at the factor (traffic.ts `junctionFactor`), the congested graph of roads/junctions.ts at no load; M1's free-flow graph has none.",
+    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. Which junction a road type makes is a rule of the type, worked out from its slots (M5.6-02, `deriveRoadType`): a highway is a merge type only, a highway ramp a merge type and a priority type, a small road of one or two lanes a priority type, and every other road a signals type. A junction where every road is a merge type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is a signals type, priority (yield signs) when every road is a priority type, and none otherwise. A junction off the ground is none. A ground junction with a segment of a roundabout ring is a roundabout (M5.6-11), read after the merge rule and before signals, and the client draws no lights or yield signs there. The merge rule is read first: the highway ramp merges onto a highway and yields where it lands on a street (M5-26). Where the roads make signals or priority the player can pick the other (M5.7-20), or a main road the other roads yield to (M6-25, `mainRoad`), kept on the node. The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn, at no load; a junction of none costs nothing. In a period it is that times `loadFactor` of the load entering the junction (M5.7-11): the cars' worth on every direction of its road segments that drives into it, over what those directions can carry in the period, their volume over capacity weighted by capacity. `loadFactor` gives, for each type, the factor at each of `loads`, ascending from 0, where it is 1, joined by straight lines and flat past the last. The congested routing graph adds the delay to every edge into the junction's node: the assignment and the travel table at the factor (traffic.ts `junctionFactor`), the congested graph of roads/junctions.ts at no load; M1's free-flow graph has none.",
     "delaySeconds": {
       "signals": {
         "value": 15,
@@ -192,6 +192,13 @@
         "source": "Placeholder. The routing graph adds a junction's delay to every edge into its node, so a car pays it at each ring node it passes: two for the first exit of a four-arm ring, three straight on, four for the far turn, up to six on five arms (M5.6-11). At 2 s a node straight on costs 6 s, inside the Highway Capacity Manual's level of service A for a roundabout entry, up to 10 s a vehicle (7th edition, Transportation Research Board, 2022, chapter 22), and under a signal's 15 s.",
         "placeholder": true,
         "note": "Congestion on the ring's own segments adds the rest when it fills. The tuning pass, issue #486, may move it."
+      },
+      "mainRoad": {
+        "value": 12,
+        "sourceYear": 2022,
+        "source": "Placeholder in the Highway Capacity Manual's level of service B for two-way stop control, over 10 s and up to 15 s of control delay a vehicle on the minor road (HCM, 7th edition, Transportation Research Board, 2022, chapter 20). Only cars from a road that yields lose it. The main road's lose nothing, as Artur asked for on 30 December 2026.",
+        "placeholder": true,
+        "note": "More than twice yield signs' 5 s, so where two quiet roads carry the same traffic, giving one of them the way costs the cars as a whole a little more than yield signs on both."
       }
     },
     "loadFactor": {
@@ -227,6 +234,14 @@
         "source": "Placeholder. The signals' curve, on a ring node's own seconds.",
         "placeholder": true,
         "note": "The tuning pass, issue 18 (#960), may move the points."
+      },
+      "mainRoad": {
+        "loads": [0, 0.2, 0.4, 0.6, 0.8, 1, 1.5, 2],
+        "factors": [1, 1.2, 1.5, 2.1, 3.8, 8.5, 14, 20],
+        "sourceYear": 2022,
+        "source": "Placeholder from the Highway Capacity Manual's two-way stop control (HCM, 7th edition, Transportation Research Board, 2022, chapter 20), the formulas under `priority`: what the minor road's cars wait, not the mean with the main road's. The load is the one `mainRoad` describes, 1 at 1,600 cars an hour to wait for. In those cars an hour the formula gives about 11.5 s at 320, 15 at 640, 20 at 960, 40 at 1,280 and 100 or more at 1,600, over 9.4 s with an empty main road, and the points up to 1 follow its shape on 12 s: 14 s, 18, 25, 46 and 102. Past 1 it climbs to many minutes; the points there are design figures well under it, 168 s at 1.5 and 240 at 2, since it takes cars to keep coming, where here they take another road.",
+        "placeholder": true,
+        "note": "Worked out for a crossing of two streets, over all its cars: yield signs on every road cost least where both roads are quiet and alike, a main road where one road carries most of the cars, and lights where both are busy, from about 0.4 of capacity each. The next balance pass may move the points."
       }
     },
     "turnFactor": {
@@ -256,6 +271,35 @@
         "sourceYear": 2026,
         "source": "Design figure. A car on a ring only turns right, onto the ring or off it, and a left is the ring's way round, which already pays each ring node it passes (`delaySeconds.roundabout`).",
         "placeholder": false
+      },
+      "mainRoad": {
+        "values": { "straight": 1, "right": 1, "left": 1.5 },
+        "sourceYear": 2022,
+        "source": "Placeholder, for a car from a road that yields. A left from the minor road waits for a gap in both streams of the main road, the longest critical headway of any movement, 7.1 s against 6.2 s for a right and 6.5 s straight on (HCM, 7th edition, Transportation Research Board, 2022, chapter 20, the base critical headways). Half as much again, under yield signs' twice, since the 12 s here is already the yielding road's own delay and not a mean with roads that wait for nothing.",
+        "placeholder": true,
+        "note": "A left off the main road takes `mainRoad.leftOff` instead, and following the main road round a corner is free."
+      }
+    },
+    "mainRoad": {
+      "_about": "A junction where the player gave one road the way (M6-25). The main road runs along two of the roads there and its traffic drives through at no cost; every other road yields. Its load, which `loadFactor.mainRoad` reads, is not the mean the other types take: a yielding car waits for gaps in the main road's traffic, however wide that road is, and behind the cars ahead of it. So the load is the main road's cars an hour, plus `sideWeight` times the cars an hour in each lane that brings the yielding roads' traffic in, over `carsPerHour`. An avenue at half its capacity is then as hard to cross as a street that is full.",
+      "carsPerHour": {
+        "value": 1600,
+        "sourceYear": 2022,
+        "source": "Placeholder. A two-lane street's 800 vehicles an hour a lane, both ways. The formula under `loadFactor.priority` leaves the minor road about 107 vehicles an hour at that conflicting flow, an eighth of an open lane.",
+        "placeholder": true
+      },
+      "sideWeight": {
+        "value": 2,
+        "sourceYear": 2022,
+        "source": "Placeholder fitted to the formula under `loadFactor.priority`: a car an hour in the yielding road's lane adds about as much to its wait there as two on the main road. 640 on the main road and 160 in the lane give 20.1 s, 800 and 80 give 19.9, and 480 and 240 give 19.3.",
+        "placeholder": true
+      },
+      "leftOff": {
+        "value": 0.2,
+        "sourceYear": 2022,
+        "source": "Placeholder. A left off the main road waits for the oncoming side alone, with a critical headway of 4.1 s against the minor road's 7.1 (HCM, 7th edition, Transportation Research Board, 2022, chapter 20). With 1,600 cars an hour coming the formula gives it about 9 s of waiting where the minor road's cars wait 100 or more. A fifth of the yielding roads' delay is 2.4 s on an empty road and 20 s there.",
+        "placeholder": true,
+        "note": "0 would let every left off a busy main road cross the oncoming traffic for nothing."
       }
     }
   },

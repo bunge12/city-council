@@ -90,8 +90,23 @@ export const NODE_FIXED = 2;
 export const NODE_SIGNALS = 4;
 /** The player gave this junction yield signs. Never together with NODE_SIGNALS. */
 export const NODE_YIELDS = 8;
-/** The bits that hold the player's choice at a junction: neither where they made none. */
-export const NODE_CHOICE = NODE_SIGNALS | NODE_YIELDS;
+/**
+ * The player gave this junction a main road, whose traffic does not stop
+ * while the other roads yield (M6-25). Never together with the two above.
+ * NODE_MAIN_WAYS holds which two roads it runs along.
+ */
+export const NODE_MAIN_ROAD = 32;
+/**
+ * The directions the main road leaves the junction in, two whole numbers of
+ * NODE_WAY_BITS bits each (roads/main-road.ts), the lower number in the
+ * lower bits: 0 without NODE_MAIN_ROAD, and never the same twice with it.
+ * Directions and not segment ids, which change when a road is split.
+ */
+export const NODE_WAY_BITS = 10;
+export const NODE_WAY_SHIFT = 8;
+export const NODE_MAIN_WAYS = ((1 << (2 * NODE_WAY_BITS)) - 1) << NODE_WAY_SHIFT;
+/** The bits that hold the player's choice at a junction: none of them set where they made none. */
+export const NODE_CHOICE = NODE_SIGNALS | NODE_YIELDS | NODE_MAIN_ROAD | NODE_MAIN_WAYS;
 /**
  * The player's choice here has changed at some time, undone since or not. A
  * job in flight may have priced the junction as the other type, so its
@@ -99,6 +114,15 @@ export const NODE_CHOICE = NODE_SIGNALS | NODE_YIELDS;
  * until the node goes.
  */
 export const NODE_SWITCHED = 16;
+
+/** Whether `choice` is a choice `setNodeChoice` takes: none, lights, yield signs, or a main road with its two directions. */
+export function isNodeChoice(choice: unknown): choice is number {
+  if (choice === 0 || choice === NODE_SIGNALS || choice === NODE_YIELDS) return true;
+  if (typeof choice !== "number" || !Number.isInteger(choice) || choice < 0 || choice > NODE_CHOICE) return false;
+  if ((choice & ~(NODE_MAIN_ROAD | NODE_MAIN_WAYS)) !== 0 || (choice & NODE_MAIN_ROAD) === 0) return false;
+  const most = (1 << NODE_WAY_BITS) - 1;
+  return ((choice >> NODE_WAY_SHIFT) & most) < ((choice >> (NODE_WAY_SHIFT + NODE_WAY_BITS)) & most);
+}
 
 /** Segment flags. */
 export const SEG_ALIVE = 1;
@@ -122,8 +146,8 @@ export interface RoadNetwork {
   nodeZ: Float64Array;
   /** Height in metres. */
   nodeHeight: Float64Array;
-  /** NODE_ALIVE, NODE_FIXED, and the player's choice at a junction, NODE_SIGNALS or NODE_YIELDS, with NODE_SWITCHED. */
-  nodeFlags: Uint8Array;
+  /** NODE_ALIVE, NODE_FIXED, and the player's choice at a junction, NODE_SIGNALS, NODE_YIELDS or NODE_MAIN_ROAD with its NODE_MAIN_WAYS, with NODE_SWITCHED. */
+  nodeFlags: Int32Array;
   /** First segment touching the node, or NONE. */
   nodeFirstSeg: Int32Array;
   /** Removed node ids, the next one to reuse last. */
@@ -239,7 +263,7 @@ export function createRoadNetwork(): RoadNetwork {
     nodeX: new Float64Array(0),
     nodeZ: new Float64Array(0),
     nodeHeight: new Float64Array(0),
-    nodeFlags: new Uint8Array(0),
+    nodeFlags: new Int32Array(0),
     nodeFirstSeg: new Int32Array(0),
     nodeFree: new Int32Array(0),
     segA: new Int32Array(0),
@@ -328,7 +352,7 @@ export function isSegment(net: RoadNetwork, id: number): boolean {
   return Number.isInteger(id) && id >= 0 && id < net.segFlags.length && ((net.segFlags[id] ?? 0) & SEG_ALIVE) !== 0;
 }
 
-function countAlive(flags: Uint8Array, alive: number): number {
+function countAlive(flags: Uint8Array | Int32Array, alive: number): number {
   let n = 0;
   for (const f of flags) if ((f & alive) !== 0) n++;
   return n;
@@ -711,12 +735,13 @@ export function removeNode(net: RoadNetwork, id: number): void {
 }
 
 /**
- * Sets the player's choice at node `id`: NODE_SIGNALS, NODE_YIELDS, or 0 for
+ * Sets the player's choice at node `id`: NODE_SIGNALS, NODE_YIELDS,
+ * NODE_MAIN_ROAD with its two directions (`packMainRoad`, M6-25), or 0 for
  * none (M5.7-20). What the junction makes of it is `junctionTypeOf`'s rule.
  */
 export function setNodeChoice(net: RoadNetwork, id: number, choice: number): void {
   if (!isNode(net, id)) throw new RangeError(`node ${id} does not exist`);
-  if (choice !== 0 && choice !== NODE_SIGNALS && choice !== NODE_YIELDS) throw new RangeError(`bad junction choice ${choice}`);
+  if (!isNodeChoice(choice)) throw new RangeError(`bad junction choice ${choice}`);
   const flags = net.nodeFlags[id] ?? 0;
   journal(net, { op: "switch", id, from: flags & NODE_CHOICE, to: choice, x: net.nodeX[id] ?? 0, z: net.nodeZ[id] ?? 0 });
   net.nodeFlags[id] = (flags & ~NODE_CHOICE) | choice | NODE_SWITCHED;
@@ -1069,7 +1094,7 @@ const ARRAY_TYPES: Readonly<Record<Exclude<keyof RoadNetwork, "segOrderNext" | "
   nodeX: Float64Array,
   nodeZ: Float64Array,
   nodeHeight: Float64Array,
-  nodeFlags: Uint8Array,
+  nodeFlags: Int32Array,
   nodeFirstSeg: Int32Array,
   nodeFree: Int32Array,
   segA: Int32Array,
@@ -1147,7 +1172,7 @@ export function checkRoadNetwork(value: unknown, held: HeldIds = { nodes: [], se
 
   for (let node = 0; node < nodes; node++) {
     const flags = n.nodeFlags[node] ?? 0;
-    if ((flags & ~(NODE_ALIVE | NODE_FIXED | NODE_CHOICE | NODE_SWITCHED)) !== 0 || (flags & NODE_CHOICE) === NODE_CHOICE || ((flags & NODE_CHOICE) !== 0 && (flags & NODE_SWITCHED) === 0)) return `node ${node} has bad flags`;
+    if ((flags & ~(NODE_ALIVE | NODE_FIXED | NODE_CHOICE | NODE_SWITCHED)) !== 0 || !isNodeChoice(flags & NODE_CHOICE) || ((flags & NODE_CHOICE) !== 0 && (flags & NODE_SWITCHED) === 0)) return `node ${node} has bad flags`;
   }
 
   // Each live segment must be in both of its nodes' lists exactly once, and

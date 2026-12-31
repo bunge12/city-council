@@ -171,8 +171,8 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   let kept: Record<string, unknown> = Object.fromEntries(Object.entries(state).filter(([key]) => !gone.includes(key)));
   // Before version 63 nothing kept the trips by mode (M6-07): no traffic figures, history or output in flight.
   if (version < 63) kept = withoutModeTrips(kept);
-  // Before version 64 no line had a path (M6-08): none in state or in an output in flight.
-  if (version < 64) kept = withoutLinePaths(kept);
+  // Before version 65 no line had a path (M6-08): none in state or in an output in flight.
+  if (version < 65) kept = withoutLinePaths(kept);
   // Before version 45 the traffic had no figures by zone, and no bar its freight delay part (#480).
   if (version < 45) kept = withoutFreightDelay(kept);
   // Before version 46 no pop had a commute, nor the bar its part, nor the travel table a copy of congested times (M5-15).
@@ -422,7 +422,7 @@ describe("the version 58 migration (#1001)", () => {
     const { routedEarlier, routedEarliest, passWeight, ...traffic } = { ...createTraffic(2), from: 5, routed };
     void [routedEarlier, routedEarliest, passWeight];
     const state = migrateState({ ...createState(3), version: 57, tick: 10, traffic } as never);
-    expect(state.version).toBe(64);
+    expect(state.version).toBe(65);
     expect(Array.from(state.traffic.routedEarlier)).toEqual(Array.from(routed));
     expect(Array.from(state.traffic.routedEarliest)).toEqual(Array.from(routed));
     expect(state.traffic.routedEarlier).not.toBe(state.traffic.routed);
@@ -449,7 +449,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(64);
+    expect(SNAPSHOT_VERSION).toBe(65);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -1298,7 +1298,7 @@ describe("migrateState", () => {
     // A version 48 output has no balance: version 53 adds it (#948). Nor junction factors: version 57 adds none (#953). Nor the delay spilled back: version 59 adds none (#954).
     const { start, periods, trade, tradeTotals, junctionFactor, spill, ...withLines } = output;
     void [trade, tradeTotals, junctionFactor, spill];
-    // Nor the lines' figures: version 64 adds none (#1062).
+    // Nor the lines' figures: version 65 adds none (#1062).
     const rest = Object.fromEntries(Object.entries(withLines).filter(([key]) => !key.startsWith("line")));
     const old = { start, period: periods, ...rest };
     const job = { id: 0, kind: "assignment", start: start[0] as number, land: (start[0] as number) + ASSIGNMENT_JOB.landAfterTicks, output: old };

@@ -263,6 +263,32 @@ describe("a line's path (#1062)", () => {
     expect(lineRoundTrip(state, lines[0] as number)).toBeGreaterThan((lineRoundTrip(state, lines[1] as number) ?? Infinity) * 3);
   });
 
+  it("costs a bus no junction delay where it drives along the main road, and the yielding roads' delay where it crosses it (M6-25)", () => {
+    const hop = (main: "avenue" | "street") => {
+      const state = city();
+      road(state, X - 600, Z, X, Z, "avenue");
+      road(state, X, Z, X + 600, Z, "avenue");
+      road(state, X, Z - 400, X, Z);
+      road(state, X, Z, X, Z + 400);
+      const west = segmentBetween(state, X - 600, Z, X, Z);
+      const east = segmentBetween(state, X, Z, X + 600, Z);
+      const north = segmentBetween(state, X, Z - 400, X, Z);
+      const south = segmentBetween(state, X, Z, X, Z + 400);
+      const node = state.roads.segB[west] === state.roads.segA[east] || state.roads.segB[west] === state.roads.segB[east] ? (state.roads.segB[west] as number) : (state.roads.segA[west] as number);
+      ok(state, command("SetJunction", { node, x: X, z: Z, type: "mainRoad", main: main === "avenue" ? [west, east] : [north, south] }));
+      const line = makeLine(state, [place(state, X - 300, Z), place(state, X + 300, Z)]);
+      land(state);
+      const row = linePathOf(state, line);
+      if (row === null) return expect.fail("no figures landed");
+      const drive = (seg: number) => freeFlowTime(state.roads, seg, true) * (300 / (state.roads.segLength[seg] as number));
+      return { time: row.hops[0]?.time[MORNING_PEAK] as number, drive: drive(west) + drive(east) };
+    };
+    const along = hop("avenue");
+    const across = hop("street");
+    expect(along.time).toBeCloseTo(DWELL + along.drive, 6);
+    expect(across.time).toBeGreaterThan(along.time + 1);
+  });
+
   it("halves the wait when the buses double", () => {
     const state = city();
     road(state, X - 600, Z, X + 600, Z, "avenue");

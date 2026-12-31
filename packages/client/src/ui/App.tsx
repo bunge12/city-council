@@ -37,7 +37,7 @@ import { ZoneLegend } from "./ZoneLegend";
 import { ZoneReadout } from "./ZoneReadout";
 import { InterchangeReadout } from "./InterchangeReadout";
 import { RoundaboutReadout } from "./RoundaboutReadout";
-import { JunctionToolReadout } from "./JunctionToolReadout";
+import { JunctionCard, JunctionToolReadout } from "./JunctionToolReadout";
 import { LandmarkReadout } from "./LandmarkReadout";
 import { StopReadout, StopToolReadout } from "./StopReadout";
 
@@ -260,6 +260,7 @@ function Shell() {
       <InterchangeReadout />
       <RoundaboutReadout />
       <JunctionToolReadout />
+      <JunctionCard />
       <BuildingReadout />
       <PlanItemReadout />
       <LandValueReadout />

@@ -364,9 +364,11 @@ export function noLineOutput(): LineOutput {
 /**
  * Every line's figures from the job's input (M6-08), each line in use
  * routed, with the start tick as `from`. `delay` is each node's junction
- * delay at no load. `roads` is the job's copy, read as a network.
+ * delay at no load, and `onMain` by way (2 × segment + direction) 1 where
+ * the way drives into its junction on the main road, which costs a bus no
+ * delay there (M6-25). `roads` is the job's copy, read as a network.
  */
-export function routeLines(roads: LineRoads, delay: Float64Array): LinePathState {
+export function routeLines(roads: LineRoads, delay: Float64Array, onMain: Uint8Array = new Uint8Array(0)): LinePathState {
   const start = roads.start[0] ?? 0;
   const rows: LinePathRow[] = [];
   const held = linePathsOfHeld(roads);
@@ -392,22 +394,22 @@ export function routeLines(roads: LineRoads, delay: Float64Array): LinePathState
       row.loop = kept.loop;
       row.hops = hopIndices(stops.length, kept.served, kept.loop).map(([a, b], h) => {
         const path = kept.hops[h]?.path ?? [];
-        return { path, time: hopTimes(roads, delay, path, stops[a] ?? NONE, stops[b] ?? NONE) };
+        return { path, time: hopTimes(roads, delay, onMain, path, stops[a] ?? NONE, stops[b] ?? NONE) };
       });
       continue;
     }
     // Built once a job, and only for a city with a line that runs.
     graph ??= buildRoutingGraph(roads as unknown as RoadNetwork);
     parts ??= roadPieces(roads);
-    routeLine(roads, graph, parts, delay, row);
+    routeLine(roads, graph, parts, delay, onMain, row);
   }
   return linePathsFrom(rows);
 }
 
 /** Routes one line's hops into `row`: round its loop where every hop routes, else out and back on the stops before the first that fails. */
-function routeLine(roads: LineRoads, graph: RoutingGraph, parts: Int32Array, delay: Float64Array, row: LinePathRow): void {
+function routeLine(roads: LineRoads, graph: RoutingGraph, parts: Int32Array, delay: Float64Array, onMain: Uint8Array, row: LinePathRow): void {
   const { stops } = row;
-  const hop = (a: number, b: number): LinePathRow["hops"][number] | null => hopBetween(roads, graph, parts, delay, stops[a] ?? NONE, stops[b] ?? NONE);
+  const hop = (a: number, b: number): LinePathRow["hops"][number] | null => hopBetween(roads, graph, parts, delay, onMain, stops[a] ?? NONE, stops[b] ?? NONE);
   const out: LinePathRow["hops"] = [];
   for (let i = 0; i + 1 < stops.length; i++) {
     const found = hop(i, i + 1);
@@ -438,7 +440,7 @@ function routeLine(roads: LineRoads, graph: RoutingGraph, parts: Int32Array, del
 }
 
 /** The hop from stop `a` to stop `b`: its edges and its ride time by period. Null where no route joins them in time. */
-function hopBetween(roads: LineRoads, graph: RoutingGraph, parts: Int32Array, delay: Float64Array, a: number, b: number): LinePathRow["hops"][number] | null {
+function hopBetween(roads: LineRoads, graph: RoutingGraph, parts: Int32Array, delay: Float64Array, onMain: Uint8Array, a: number, b: number): LinePathRow["hops"][number] | null {
   if (!copiedStop(roads, a) || !copiedStop(roads, b)) return null;
   // Stops on roads no road joins have no route, and the search would cross all of the first one's piece to find that out.
   const net = roads as unknown as RoadNetwork;
@@ -448,16 +450,17 @@ function hopBetween(roads: LineRoads, graph: RoutingGraph, parts: Int32Array, de
   if (!result.ok) return null;
   const route = result.route;
   const path = route.segments.map((seg, i) => 2 * seg + (route.forward[i] ? 0 : 1));
-  return { time: hopTimes(roads, delay, path, a, b), path };
+  return { time: hopTimes(roads, delay, onMain, path, a, b), path };
 }
 
 /**
  * A hop's ride time by period, from stop `a` to stop `b` along `path`: each
  * edge's time in the period, the first and last for the part driven, each
- * junction entered between two edges at its factor that period, and the
- * dwell at the stop it reaches.
+ * junction entered between two edges at its factor that period, none
+ * where the edge drives into it on its main road, and the dwell at the
+ * stop it reaches.
  */
-function hopTimes(roads: LineRoads, delay: Float64Array, path: readonly number[], a: number, b: number): number[] {
+function hopTimes(roads: LineRoads, delay: Float64Array, onMain: Uint8Array, path: readonly number[], a: number, b: number): number[] {
   const net = roads as unknown as RoadNetwork;
   const time = new Array<number>(P).fill(bus().dwellSeconds.value);
   const last = path.length - 1;
@@ -472,7 +475,7 @@ function hopTimes(roads: LineRoads, delay: Float64Array, path: readonly number[]
     if (i === last) return;
     // The junction at the edge's far end, which the next edge leaves.
     const node = (forward ? net.segB[seg] : net.segA[seg]) ?? NONE;
-    const atNoLoad = delay[node] ?? 0;
+    const atNoLoad = onMain[edge] === 1 ? 0 : (delay[node] ?? 0);
     if (atNoLoad <= 0) return;
     for (let p = 0; p < P; p++) time[p] = (time[p] as number) + atNoLoad * factorAt(roads.junctionFactor, node, P, p);
   });
