@@ -250,6 +250,12 @@ export const SHIFT_WORK = Uint8Array.from(BUILDING_ZONE, (z) => (z === "industri
 /** By building type: its density. */
 const DENSITY = Uint8Array.from(BUILDING_TYPES, (t) => t.density);
 
+/** The households a pop of `size` people counts as in a home of type `type`: one in a density 1 home, several for a larger block of people in flats or a tower. */
+export function householdsOf(size: number, type: number): number {
+  const perHousehold = TRAFFIC_BALANCE.trips.peoplePerHousehold.value;
+  return (DENSITY[type] ?? 1) <= 1 || size <= perHousehold ? 1 : size / perHousehold;
+}
+
 /** By building type: an office's freight trips a day for each person working there, outside the daily balance; 0 for every other type. */
 function officeFreightRates(): Float64Array {
   const r = TRAFFIC_BALANCE.trips.freightPerJob.values;
@@ -335,7 +341,7 @@ export function zonePiecesOf(zones: TrafficZones, nodePiece: Int32Array): ZonePi
 }
 
 /** Whether a piece of road holds a loading join of zone `a` and one of zone `b`. */
-function joined(zp: ZonePieces, a: number, b: number): boolean {
+export function joined(zp: ZonePieces, a: number, b: number): boolean {
   let i = zp.first[a] ?? 0;
   const iEnd = zp.first[a + 1] ?? 0;
   let j = zp.first[b] ?? 0;
@@ -960,7 +966,6 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
 
   // --- Shopping and freight made by each zone, and where they can go.
   const shoppingRate = [B.trips.shoppingPerHousehold.values.low, B.trips.shoppingPerHousehold.values.medium, B.trips.shoppingPerHousehold.values.high];
-  const perHousehold = B.trips.peoplePerHousehold.value;
   // By zone and wealth band, `zone * WEALTH_BANDS + band`, so each band splits by its own costs (M6-07).
   const shopTrips = new Float64Array(TRAFFIC_ZONES * WEALTH_BANDS);
   let droppedShopTrips = 0;
@@ -970,8 +975,7 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     if (home === NO_HOME) continue;
     const zone = zoneOf[home] ?? NO_ZONE;
     const size = popSize[p] ?? 0;
-    // A pop in a density 1 home is a household; a larger block of people in flats or a tower is several.
-    const households = (DENSITY[buildingType[home] ?? 0] ?? 1) <= 1 || size <= perHousehold ? 1 : size / perHousehold;
+    const households = householdsOf(size, buildingType[home] ?? 0);
     const band = popWealth[p] ?? 0;
     const trips = households * (shoppingRate[band] ?? 0);
     if (zone === NO_ZONE) droppedShopTrips += trips;
