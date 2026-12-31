@@ -80,7 +80,7 @@ export interface StopRow {
   x: number;
   z: number;
   placed: number;
-  /** A station's stop's building id (M6-23). Left out for a kerb stop, and in a record from before version 67. */
+  /** A station's stop's building id (M6-23). Left out for a kerb stop, and in a record from before version 68. */
   building?: number;
 }
 
