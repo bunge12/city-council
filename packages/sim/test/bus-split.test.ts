@@ -3,15 +3,12 @@
 // lines from each origin zone, offers the bus beside driving and walking,
 // and puts each pair's riders on the hops and stops they ride.
 //
-// The towns are the commute town (commute-town.ts): homes on a grid, a
-// 2 km avenue south to a grid of offices and shops, and nothing else, so
-// every commute drives the avenue. Stops run down the avenue, which has bus
-// lanes so a bus rides at free flow while the cars queue beside it.
+// The towns are the commute town with stops down its avenue (bus-town.ts).
 
-import { beforeAll, describe, expect, it } from "vitest";
-import { INLINE_JOBS, TIME_BALANCE, hashState, planPlaceStop, step, type SimState } from "../src/index";
-import { MODES, MODE_BUS, MODE_DRIVING } from "../src/traffic/modes";
-import { MORNING_PEAK, TRAFFIC_PERIODS, trafficVolume } from "../src/traffic/traffic";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { INLINE_JOBS, hashState, step, type SimState } from "../src/index";
+import { MODE_BUS } from "../src/traffic/modes";
+import { MORNING_PEAK } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, assignmentInput, passOf, prepareAssignment, runAssignment } from "../src/traffic/assign";
 import { CAR_UNITS, TRIP_CLASSES, tripZonesOf, type ClassTrips } from "../src/traffic/trips";
@@ -20,114 +17,25 @@ import { TRAFFIC_ZONES } from "../src/traffic/zones";
 import { BusSearch, busNetworkOf, checkBusTrips, legHops } from "../src/transit/bus-trips";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
 import { cloneState } from "../src/state";
-import { isSegment, segmentIdLimit } from "../src/roads/network";
-import { roadTypeIndex } from "../src/roads/balance";
-import { AVENUE_NORTH, AVENUE_SOUTH, GATE, commuteTown } from "./commute-town";
-import { submit } from "./seen-ends";
+import { GATE } from "./commute-town";
+import { DAY, P, STOP_Z, avenue, avenueMorning, busShare, busTown, daily, days, line, place, send, sum, trips, tripsByMode, type Town } from "./bus-town";
 
-const DAY = TIME_BALANCE.ticksPerDay;
-const P = TRAFFIC_PERIODS;
 const BUS = TRAFFIC_BALANCE.modes.bus;
-
-let seq = 10_000;
-
-/** Sends a command, steps until it applies, and fails if it was refused or dropped. */
-function send(state: SimState, type: string, payload: unknown): void {
-  const result = submit(state, { seq: ++seq, playerId: "p1", type, payload });
-  expect(result, type).toEqual({ ok: true });
-  step(state);
-  while (state.pending.length > 0) step(state);
-  expect(state.log.at(-1)?.seq, `${type} should apply`).toBe(seq);
-}
-
-function place(state: SimState, x: number, z: number): number {
-  const plan = planPlaceStop(state, { x, z });
-  if (!plan.ok) return expect.fail(`no stop at ${x},${z}: ${plan.reason}`);
-  send(state, "PlaceStop", { x, z });
-  return plan.plan.id;
-}
-
-/** Makes a line through `stops` and returns its id: the lowest free. */
-function line(state: SimState, stops: number[], buses = 4): number {
-  let id = 0;
-  while (id < state.lines.made.length && (state.lines.made[id] ?? -1) >= 0) id++;
-  send(state, "CreateLine", { stops });
-  if (buses !== 1) send(state, "SetLineBuses", { line: id, buses });
-  return id;
-}
-
-function days(state: SimState, n: number): void {
-  for (let k = 0; k < n * DAY; k++) step(state);
-}
-
-/** The avenue's segments, from the homes to the workplaces. */
-function avenue(state: SimState): number[] {
-  const r = state.roads;
-  const types = [roadTypeIndex("avenue"), roadTypeIndex("avenueBus")];
-  const out: number[] = [];
-  for (let seg = 0; seg < segmentIdLimit(r); seg++) {
-    if (isSegment(r, seg) && types.includes(r.segType[seg] ?? -1) && Math.abs((r.nodeX[r.segA[seg] ?? 0] ?? 0) - AVENUE_NORTH.x) < 1) out.push(seg);
-  }
-  return out;
-}
-
-/** The avenue's busiest morning figure, cars both ways. */
-function avenueMorning(state: SimState): number {
-  let most = 0;
-  for (const seg of avenue(state)) most = Math.max(most, trafficVolume(state, seg, MORNING_PEAK, 0) + trafficVolume(state, seg, MORNING_PEAK, 1));
-  return most;
-}
-
-/** The city's trips a day by mode, in whole thousandths of a person, as the traffic keeps them. */
-function tripsByMode(state: SimState): number[] {
-  const out = new Array<number>(MODES.length).fill(0);
-  const m = state.traffic.modeTrips;
-  for (let i = 0; i < m.length; i++) out[i % MODES.length] = (out[i % MODES.length] ?? 0) + (m[i] ?? 0);
-  return out;
-}
-
-/** The zones the bus trips start from, ascending. */
-const trips = (state: SimState): number[] => {
-  const out: number[] = [];
-  for (let o = 0; o < TRAFFIC_ZONES; o++) if ((state.busTrips.first[o + 1] ?? 0) > (state.busTrips.first[o] ?? 0)) out.push(o);
-  return out;
-};
-
-const busShare = (state: SimState): number => {
-  const t = tripsByMode(state);
-  return (t[MODE_BUS] ?? 0) / ((t[MODE_BUS] ?? 0) + (t[MODE_DRIVING] ?? 0));
-};
-
-const sum = (a: ArrayLike<number>): number => Array.from(a).reduce((x, y) => x + y, 0);
-
-/** The stops a stop's figures by period add up to a day. */
-const daily = (figures: Float64Array, stop: number): number => sum(figures.subarray(stop * P, stop * P + P));
-
-/** Down the avenue every 380 m, from inside the homes' grid to inside the workplaces': eight stops, north to south. */
-const STOP_Z = [1110, 1490, 1870, 2250, 2630, 3010, 3390, 3770];
-
-interface Town {
-  state: SimState;
-  stops: number[];
-}
-
-/** The commute town zoned at `density`, the avenue given bus lanes, stops down it and three days run with no line. */
-function busTown(density: number): Town {
-  const state = commuteTown(density);
-  send(state, "UpgradeRoad", { segments: avenue(state), type: "avenueBus" });
-  expect(AVENUE_SOUTH.z).toBeLessThan(STOP_Z.at(-1) ?? 0);
-  const stops = STOP_Z.map((z) => place(state, GATE.x, z));
-  days(state, 3);
-  return { state, stops };
-}
 
 let jammed: Town;
 let sparse: Town;
+const SEATS = BUS.capacity.value;
 
 beforeAll(() => {
+  // The split, not a full line (M6-10, full-line.test.ts): buses no one fills, so the riders are those the split alone gives.
+  BUS.capacity.value = 1_000_000;
   jammed = busTown(3);
   sparse = busTown(1);
 }, 600_000);
+
+afterAll(() => {
+  BUS.capacity.value = SEATS;
+});
 
 describe("the bus in the split (M6-09)", () => {
   it("takes riders onto a line beside a jammed road, and the road's morning volume falls", () => {

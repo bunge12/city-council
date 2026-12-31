@@ -47,6 +47,7 @@ import { factorAt } from "../traffic/junction-load";
 import { BACKWARD, FORWARD, MORNING_PEAK, SPILL_STEPS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "../traffic/traffic";
 import { LINES_BALANCE, LINE_IN_USE, isLine, lineIsLoop, lineStops, type LineState } from "./lines";
 import { STOP_IN_USE, isStop, type StopState } from "./stops";
+import { lineExtraWaits, type LineCrowdState } from "./crowding";
 
 const P = TRAFFIC_PERIODS;
 
@@ -288,14 +289,16 @@ export interface LinesInput {
   lineFlags: Uint8Array;
   /** Each line's buses, for its wait (M6-09). */
   lineBuses: Uint16Array;
+  /** Each line's extra wait at each boarding, in seconds, where it is full (M6-10, transit/crowding.ts). */
+  lineExtraWait: Float64Array;
   lineMade: Float64Array;
   lineFirst: Int32Array;
   lineCount: Uint8Array;
   lineStops: Int32Array;
 }
 
-/** A copy of `stops`, `lines` and the lines' figures, `paths`, for the job's input. */
-export function linesInput(stops: StopState, lines: LineState, paths: LinePathState): LinesInput & HeldLines {
+/** A copy of `stops`, `lines` and the lines' figures, `paths`, for the job's input, with each line's extra wait from `crowds`. */
+export function linesInput(stops: StopState, lines: LineState, paths: LinePathState, crowds: LineCrowdState): LinesInput & HeldLines {
   return {
     ...heldLinesOf(paths),
     stopSeg: stops.seg.slice(),
@@ -305,6 +308,7 @@ export function linesInput(stops: StopState, lines: LineState, paths: LinePathSt
     stopFlags: stops.flags.slice(),
     lineFlags: lines.flags.slice(),
     lineBuses: lines.buses.slice(),
+    lineExtraWait: lineExtraWaits(lines, crowds),
     lineMade: lines.made.slice(),
     lineFirst: lines.first.slice(),
     lineCount: lines.count.slice(),

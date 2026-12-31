@@ -21,6 +21,7 @@ import { createStops } from "./transit/stops";
 import { createLines } from "./transit/lines";
 import { LINE_OUTPUT_KEYS, createLinePaths, noLineOutput } from "./transit/line-paths";
 import { BUS_OUTPUT_KEYS, busOutputOf, createBusTrips } from "./transit/bus-trips";
+import { createLineCrowds } from "./transit/crowding";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -423,6 +424,11 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // in flight, whose output a save stores, found none: its lines land with
   // no riders and its trips by bus are none.
   65: (old) => ({ ...withoutKeys(old, ["busTrips"]), version: 66, jobs: jobsWithBusOutput(old["jobs"]), linePaths: linePathsWithRiders(old["linePaths"]), busTrips: createBusTrips() }),
+  // Version 67 (M6-10, #1064) fills a line: each line's crowding and the
+  // extra wait a full line gains, last. A city saved before has no full
+  // line until its first landing, and its jobs in flight need nothing: the
+  // landing works the crowding out from the riders their output holds.
+  66: (old) => ({ ...withoutKeys(old, ["lineCrowds"]), version: 67, lineCrowds: createLineCrowds() }),
 };
 
 /** Version 65 line figures with no riders on any hop or line (M6-09). */
