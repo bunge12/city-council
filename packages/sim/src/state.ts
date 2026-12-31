@@ -22,12 +22,13 @@ import { unzonedCells, type CellState } from "./zoning/cells";
 import { createStops, type StopState } from "./transit/stops";
 import { createLines, type LineState } from "./transit/lines";
 import { createLinePaths, type LinePathState } from "./transit/line-paths";
+import { createBusTrips, type BusTripState } from "./transit/bus-trips";
 
 /**
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 65;
+export const SNAPSHOT_VERSION = 66;
 
 /** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
 export type IndustryKind = "plant" | "factory";
@@ -251,6 +252,12 @@ export interface SimState {
    * the assignment's landing. Replaced, never changed in place.
    */
   linePaths: LinePathState;
+  /**
+   * The trips by bus between traffic zones a day and the people boarding,
+   * leaving and changing at each stop (transit/bus-trips.ts, M6-09). Written
+   * only by the assignment's landing. Replaced, never changed in place.
+   */
+  busTrips: BusTripState;
 }
 
 /**
@@ -333,8 +340,10 @@ export function createBareState(seed: number): SimState {
     stops: createStops(),
     // Last, where the version 62 migration puts them.
     lines: createLines(),
-    // Last, where the version 63 migration puts them.
+    // Last, where the version 64 migration puts them.
     linePaths: createLinePaths(),
+    // Last, where the version 65 migration puts them.
+    busTrips: createBusTrips(),
   };
 }
 

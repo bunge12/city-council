@@ -50,6 +50,9 @@ import { STOP_IN_USE, isStop, type StopState } from "./stops";
 
 const P = TRAFFIC_PERIODS;
 
+/** A hop with no riders in any period. */
+const NO_RIDERS: readonly number[] = new Array<number>(P).fill(0);
+
 /** A bus's numbers from traffic.json (M6-08). Read at each use, so a test may change one. */
 const bus = (): (typeof TRAFFIC_BALANCE)["modes"]["bus"] => TRAFFIC_BALANCE.modes.bus;
 
@@ -84,6 +87,14 @@ export interface LinePathState {
   pathCount: Int32Array;
   /** Edges in the order driven, `2 * seg` from node A to B and `2 * seg + 1` back. The first and last are driven part way, from and to the stops. */
   path: Int32Array;
+  /**
+   * By hop and period, as `hopTime`: the people riding it a day in that
+   * period, in whole thousandths of a person (M6-09, transit/bus-trips.ts).
+   * Every one, past the line's capacity too: issue 10 fills a line.
+   */
+  hopRiders: Float64Array;
+  /** By line: the people who board it a day, in whole thousandths, a rider changing onto it among them (M6-09). */
+  riders: Float64Array;
 }
 
 /** One line's figures as plain data. */
@@ -97,8 +108,10 @@ export interface LinePathRow {
   placeAlong: number[];
   served: number;
   loop: boolean;
-  /** Each hop: its ride time by period, and its edges. */
-  hops: { time: number[]; path: number[] }[];
+  /** Each hop: its ride time by period, its edges, and its riders by period (M6-09). */
+  hops: { time: number[]; path: number[]; riders: number[] }[];
+  /** The people who board it a day, in whole thousandths (M6-09). */
+  riders: number;
 }
 
 /** A city with no line figures. */
@@ -130,7 +143,11 @@ export function readLinePath(paths: LinePathState, id: number): LinePathRow {
   const hops: LinePathRow["hops"] = [];
   for (let h = first; h < first + (paths.hopCount[id] ?? 0); h++) {
     const at = paths.pathFirst[h] ?? 0;
-    hops.push({ time: Array.from(paths.hopTime.subarray(h * P, h * P + P)), path: Array.from(paths.path.subarray(at, at + (paths.pathCount[h] ?? 0))) });
+    hops.push({
+      time: Array.from(paths.hopTime.subarray(h * P, h * P + P)),
+      path: Array.from(paths.path.subarray(at, at + (paths.pathCount[h] ?? 0))),
+      riders: Array.from(paths.hopRiders.subarray(h * P, h * P + P)),
+    });
   }
   return {
     id,
@@ -142,6 +159,7 @@ export function readLinePath(paths: LinePathState, id: number): LinePathRow {
     served: paths.served[id] ?? 0,
     loop: (paths.loop[id] ?? 0) === 1,
     hops,
+    riders: paths.riders[id] ?? 0,
   };
 }
 
@@ -180,6 +198,8 @@ export function linePathsFrom(rows: readonly LinePathRow[]): LinePathState {
     pathFirst: new Int32Array(hopTotal),
     pathCount: new Int32Array(hopTotal),
     path: new Int32Array(pathTotal),
+    hopRiders: new Float64Array(hopTotal * P),
+    riders: new Float64Array(length),
   };
   let stopAt = 0;
   let hopAt = 0;
@@ -200,9 +220,11 @@ export function linePathsFrom(rows: readonly LinePathRow[]): LinePathState {
     stopAt += row.stops.length;
     out.served[id] = row.served;
     out.loop[id] = row.loop ? 1 : 0;
+    out.riders[id] = row.riders;
     out.hopCount[id] = row.hops.length;
     for (const hop of row.hops) {
       out.hopTime.set(hop.time, hopAt * P);
+      out.hopRiders.set(hop.riders, hopAt * P);
       out.pathFirst[hopAt] = pathAt;
       out.pathCount[hopAt] = hop.path.length;
       out.path.set(hop.path, pathAt);
@@ -259,8 +281,13 @@ export function lineBroken(state: Pick<SimState, "lines" | "linePaths">, id: num
 export interface LinesInput {
   stopSeg: Int32Array;
   stopAlong: Int32Array;
+  /** Where each stop stands, for the walks to and between them (M6-09). */
+  stopX: Float64Array;
+  stopZ: Float64Array;
   stopFlags: Uint8Array;
   lineFlags: Uint8Array;
+  /** Each line's buses, for its wait (M6-09). */
+  lineBuses: Uint16Array;
   lineMade: Float64Array;
   lineFirst: Int32Array;
   lineCount: Uint8Array;
@@ -273,8 +300,11 @@ export function linesInput(stops: StopState, lines: LineState, paths: LinePathSt
     ...heldLinesOf(paths),
     stopSeg: stops.seg.slice(),
     stopAlong: stops.along.slice(),
+    stopX: stops.x.slice(),
+    stopZ: stops.z.slice(),
     stopFlags: stops.flags.slice(),
     lineFlags: lines.flags.slice(),
+    lineBuses: lines.buses.slice(),
     lineMade: lines.made.slice(),
     lineFirst: lines.first.slice(),
     lineCount: lines.count.slice(),
@@ -316,6 +346,8 @@ export const LINE_OUTPUT_KEYS = {
   linePathFirst: "pathFirst",
   linePathCount: "pathCount",
   linePath: "path",
+  lineHopRiders: "hopRiders",
+  lineRiders: "riders",
 } as const satisfies Record<string, keyof LinePathState>;
 
 export type LineOutput = { [K in keyof typeof LINE_OUTPUT_KEYS]: LinePathState[(typeof LINE_OUTPUT_KEYS)[K]] };
@@ -385,7 +417,8 @@ export function routeLines(roads: LineRoads, delay: Float64Array, onMain: Uint8A
     const stops = Array.from(roads.lineStops.subarray(first, first + (roads.lineCount[id] ?? 0)));
     const placeSeg = stops.map((stop) => (copiedStop(roads, stop) ? (roads.stopSeg[stop] ?? NONE) : NONE));
     const placeAlong = stops.map((stop) => (copiedStop(roads, stop) ? (roads.stopAlong[stop] ?? 0) : 0));
-    const row: LinePathRow = { id, from: start, made: roads.lineMade[id] ?? 0, stops, placeSeg, placeAlong, served: 0, loop: false, hops: [] };
+    // No riders yet: the split puts them on (transit/bus-trips.ts).
+    const row: LinePathRow = { id, from: start, made: roads.lineMade[id] ?? 0, stops, placeSeg, placeAlong, served: 0, loop: false, hops: [], riders: 0 };
     rows.push(row);
     if (!stops.some((s) => s !== stops[0])) continue;
     const kept = keptPath(roads, held, id, row, changed);
@@ -394,7 +427,7 @@ export function routeLines(roads: LineRoads, delay: Float64Array, onMain: Uint8A
       row.loop = kept.loop;
       row.hops = hopIndices(stops.length, kept.served, kept.loop).map(([a, b], h) => {
         const path = kept.hops[h]?.path ?? [];
-        return { path, time: hopTimes(roads, delay, onMain, path, stops[a] ?? NONE, stops[b] ?? NONE) };
+        return { path, time: hopTimes(roads, delay, onMain, path, stops[a] ?? NONE, stops[b] ?? NONE), riders: NO_RIDERS.slice() };
       });
       continue;
     }
@@ -450,7 +483,7 @@ function hopBetween(roads: LineRoads, graph: RoutingGraph, parts: Int32Array, de
   if (!result.ok) return null;
   const route = result.route;
   const path = route.segments.map((seg, i) => 2 * seg + (route.forward[i] ? 0 : 1));
-  return { time: hopTimes(roads, delay, onMain, path, a, b), path };
+  return { time: hopTimes(roads, delay, onMain, path, a, b), path, riders: NO_RIDERS.slice() };
 }
 
 /**
@@ -659,15 +692,23 @@ export function checkLinePaths(value: unknown): string | null {
     ["pathFirst", Int32Array],
     ["pathCount", Int32Array],
     ["path", Int32Array],
+    ["hopRiders", Float64Array],
+    ["riders", Float64Array],
   ];
   if (Object.keys(v).length !== kinds.length) return "they do not have the arrays of a line's figures";
   for (const [key, kind] of kinds) if (!(v[key] instanceof kind)) return `their ${key} is not the right kind of typed array`;
   const p = value as LinePathState;
   const n = p.from.length;
   if (n > LINES_BALANCE.max) return `they hold ${n} ids, more than ${LINES_BALANCE.max}`;
-  for (const key of ["made", "stopFirst", "stopCount", "served", "loop", "hopFirst", "hopCount"] as const) if (p[key].length !== n) return "their arrays by line differ in length";
+  for (const key of ["made", "stopFirst", "stopCount", "served", "loop", "hopFirst", "hopCount", "riders"] as const) if (p[key].length !== n) return "their arrays by line differ in length";
   const hops = p.pathFirst.length;
-  if (p.pathCount.length !== hops || p.hopTime.length !== hops * P) return "their arrays by hop differ in length";
+  if (p.pathCount.length !== hops || p.hopTime.length !== hops * P || p.hopRiders.length !== hops * P) return "their arrays by hop differ in length";
+  for (const array of [p.hopRiders, p.riders]) {
+    for (let i = 0; i < array.length; i++) {
+      const r = array[i] as number;
+      if (!(Number.isSafeInteger(r) && r >= 0)) return "their riders are not whole thousandths of a person, at least 0";
+    }
+  }
   if (p.placeSeg.length !== p.stops.length || p.placeAlong.length !== p.stops.length) return "their stops' places are not one a stop";
   let stopAt = 0;
   let hopAt = 0;
@@ -680,7 +721,7 @@ export function checkLinePaths(value: unknown): string | null {
     const loop = p.loop[id] as number;
     const hopCount = p.hopCount[id] as number;
     if (from === -1) {
-      if (count !== 0 || served !== 0 || loop !== 0 || hopCount !== 0 || p.made[id] !== 0) return `line ${id} holds no figures but has some`;
+      if (count !== 0 || served !== 0 || loop !== 0 || hopCount !== 0 || p.made[id] !== 0 || p.riders[id] !== 0) return `line ${id} holds no figures but has some`;
       if (id === n - 1) return "they end with a line that holds none";
       continue;
     }
