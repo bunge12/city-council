@@ -114,24 +114,30 @@ const BAND = 5;
 /** How far each band is narrowed at each end, as a share of where it is: far more than a square root or a division is ever off by. */
 const BAND_MARGIN = 1e-9;
 
-/** The morning volume both ways together, in cars, within which a segment of type `type` keeps noise strength `s` before tunnels: [lo, hi), narrowed. */
-function noiseBand(n: { points: number; fullVolume: number }, s: number): [number, number] {
-  if (n.points <= 0) return [-Infinity, Infinity];
+/** Writes into `out` at `o` the morning volume both ways together, in cars, within which a segment of type `type` keeps noise strength `s` before tunnels: [lo, hi), narrowed. No tuple: a landing after a big change works out thousands (#1049). */
+function noiseBandInto(out: Float64Array, o: number, n: { points: number; fullVolume: number }, s: number): void {
+  if (n.points <= 0) {
+    out[o] = -Infinity;
+    out[o + 1] = Infinity;
+    return;
+  }
   // strength = floor(points x sqrt(min(1, v / hours / fullVolume))): s holds for v from full x (s / points)^2 up to full x ((s + 1) / points)^2.
   const full = n.fullVolume * PEAK_HOURS;
-  const lo = s <= 0 ? -Infinity : full * (s / n.points) * (s / n.points) * (1 + BAND_MARGIN) + BAND_MARGIN;
-  const hi = s >= n.points ? Infinity : full * ((s + 1) / n.points) * ((s + 1) / n.points) * (1 - BAND_MARGIN);
-  return [lo, hi];
+  out[o] = s <= 0 ? -Infinity : full * (s / n.points) * (s / n.points) * (1 + BAND_MARGIN) + BAND_MARGIN;
+  out[o + 1] = s >= n.points ? Infinity : full * ((s + 1) / n.points) * ((s + 1) / n.points) * (1 - BAND_MARGIN);
 }
 
-/** The volume over capacity within which the congestion points stay `c`: [lo, hi), narrowed. */
-function congestionBand(c: number): [number, number] {
+/** Writes into `out` at `o` the volume over capacity within which the congestion points stay `c`: [lo, hi), narrowed. */
+function congestionBandInto(out: Float64Array, o: number, c: number): void {
   const { from, full, points } = LAND_VALUE_BALANCE.congestion;
-  if (points <= 0) return [-Infinity, Infinity];
+  if (points <= 0) {
+    out[o] = -Infinity;
+    out[o + 1] = Infinity;
+    return;
+  }
   const step = (full - from) / points;
-  const lo = c <= 0 ? -Infinity : (c >= points ? full : from + c * step) * (1 + BAND_MARGIN) + BAND_MARGIN;
-  const hi = c >= points ? Infinity : (c + 1 >= points ? full : from + (c + 1) * step) * (1 - BAND_MARGIN);
-  return [lo, hi];
+  out[o] = c <= 0 ? -Infinity : (c >= points ? full : from + c * step) * (1 + BAND_MARGIN) + BAND_MARGIN;
+  out[o + 1] = c >= points ? Infinity : (c + 1 >= points ? full : from + (c + 1) * step) * (1 - BAND_MARGIN);
 }
 
 /** The congestion points for volume over capacity `load`. */
@@ -374,7 +380,10 @@ export function roadNoiseBehind(noise: RoadNoise, state: SimState): boolean {
  *   and the part of a tick writes every `parts`th id. Until its last part
  *   `from` stays, so the ids of the parts landed since. At a tick in the
  *   landing the step may not have landed that tick's part yet, so a catch-up
- *   walks it and counts it seen only from the next tick on.
+ *   walks it and counts it seen only from the next tick on, unless
+ *   `partLanded` says it has: the step's own catch-up, right after the
+ *   part lands, then leaves the next tick only its own part to walk, and
+ *   not this one's again (#1049).
  * - On the last part `from` moves to the job's start, and a segment a
  *   command touched between the last job's start and this one's begins to
  *   hold its figures. So the parts not yet seen, and those segments.
@@ -383,7 +392,7 @@ export function roadNoiseBehind(noise: RoadNoise, state: SimState): boolean {
  * figures by a delta (protocol/mirror.ts in the client) or a landing whose
  * parts it never saw, walks every id.
  */
-export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteBox): void {
+export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteBox, partLanded = false): void {
   if (!roadNoiseBehind(noise, state)) return;
   const before = noise.traffic;
   const traffic = state.traffic;
@@ -403,14 +412,14 @@ export function catchUpRoadNoise(noise: RoadNoise, state: SimState, note?: NoteB
       // Parts up to this tick's, which the step may have landed already.
       const may = Math.min(landing.parts, state.tick - landing.land + 1);
       walk(noise, state, noise.landing === landing.start ? noise.partsSeen : 0, may, landing.parts, note);
-      track(noise, landing, may - 1);
+      track(noise, landing, partLanded ? may : may - 1);
     }
     return;
   }
   walk(noise, state, 0, 1, 1, note);
   noise.landing = -1;
-  // Every id walked: the landing under way, if any, is seen up to the tick before this.
-  if (landing) track(noise, landing, Math.min(landing.parts, state.tick - landing.land));
+  // Every id walked: the landing under way, if any, is seen up to the tick before this, or this one's once it has landed.
+  if (landing) track(noise, landing, Math.min(landing.parts, state.tick - landing.land + (partLanded ? 1 : 0)));
 }
 
 /** Notes that `landing`'s first `seen` parts are surely in `noise`. */
@@ -515,19 +524,21 @@ function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: bo
   // Congestion reads the fuller direction, each against its own lanes (#568).
   let c = 0;
   const b = seg * BAND;
+  // Its noise strength before tunnels, and whether its stamp is the one its bands were worked out at: then its shape, type and level are as they were.
+  let plain = 0;
+  let sameStamp = false;
   if (live) {
     const l0 = loadOf(net, seg, MORNING_PEAK, FORWARD, v0);
     const l1 = loadOf(net, seg, MORNING_PEAK, BACKWARD, v1);
     c = congestionPoints(l0 > l1 ? l0 : l1);
     // The bands this segment's figures may move in before its noise or congestion does (#569).
     const type = net.segType[seg] ?? 0;
-    const [nlo, nhi] = noiseBand(noiseOfType(net, type), noiseStrength(net, type, (v0 + v1) / PEAK_HOURS));
-    const [clo, chi] = congestionBand(c);
-    band[b] = nlo;
-    band[b + 1] = nhi;
-    band[b + 2] = clo;
-    band[b + 3] = chi;
-    band[b + 4] = seg < state.traffic.stamp.length ? (state.traffic.stamp[seg] ?? 0) : 0;
+    plain = noiseStrength(net, type, (v0 + v1) / PEAK_HOURS);
+    const stamped = seg < state.traffic.stamp.length ? (state.traffic.stamp[seg] ?? 0) : 0;
+    sameStamp = band[b + 4] === stamped;
+    noiseBandInto(band, b, noiseOfType(net, type), plain);
+    congestionBandInto(band, b + 2, c);
+    band[b + 4] = stamped;
   } else band[b + 4] = -1;
   if (c !== congestion[seg]) {
     congestion[seg] = c;
@@ -541,9 +552,19 @@ function catchUpSegment(noise: RoadNoise, state: SimState, seg: number, live: bo
       note(Math.min(ax, bx, cx) - DEPTH, Math.min(az, bz, cz) - DEPTH, Math.max(ax, bx, cx) + DEPTH, Math.max(az, bz, cz) + DEPTH);
     }
   }
-  const s = live ? noiseOf(state, seg, v0 + v1, fresh, 0) : 0;
   const was = strength[seg] as number;
   const o = seg * STRIDE;
+  // Stamped before on the stamp it has now: the same stretch, and no tunnel took its noise, so its strength is the plain one (#1049).
+  if (live && sameStamp && was > 0) {
+    if (plain === was) return;
+    if (plain > 0) {
+      strength[seg] = plain;
+      restamp(grid, shape, o, was, plain);
+      if (note) note(BOX[0] as number, BOX[1] as number, BOX[2] as number, BOX[3] as number);
+      return;
+    }
+  }
+  const s = live ? noiseOf(state, seg, v0 + v1, fresh, 0) : 0;
   const same = was > 0 && s > 0 && sameShape(shape, o);
   if (s === was && (s === 0 || same)) return;
   strength[seg] = s;
