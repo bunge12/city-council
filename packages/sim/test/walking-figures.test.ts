@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { PERIODS, TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { applyAssignment, assignmentInput, runAssignment } from "../src/traffic/assign";
-import { MODES, MODE_DRIVING, MODE_WALKING, MODE_SERIES, modeSample } from "../src/traffic/modes";
+import { applyAssignment, assignmentInput, prepareAssignment, runAssignment, type AssignmentInput } from "../src/traffic/assign";
+import { MODES, MODE_BUS, MODE_DRIVING, MODE_WALKING, MODE_SERIES, modeSample } from "../src/traffic/modes";
 import { zoneWalking } from "../src/traffic/routes";
-import { CAR_UNITS, tripsInput, tripsOf } from "../src/traffic/trips";
+import { CAR_UNITS } from "../src/traffic/trips";
 import { TRAFFIC_ZONES } from "../src/traffic/zones";
 import { applyStatsDelta, createStats, encodeStatsDelta, historyOf, takeSample } from "../src/stats/stats";
 import { parseToSimMessage, prepareDerived, PROTOCOL_VERSION, type SimState } from "../src/index";
@@ -14,41 +14,48 @@ import { generate } from "./scale-cities";
 // zone's trips on foot, which load no road.
 
 let state: SimState;
+/** The input of the job that landed. */
+let input: AssignmentInput;
 
 beforeAll(() => {
   ({ state } = generate(50_000));
   prepareDerived(state);
   state.jobs = { ...state.jobs, flight: [] };
-  const out = runAssignment(assignmentInput(state, PERIODS.map((_, p) => p)));
+  input = assignmentInput(state, PERIODS.map((_, p) => p));
+  const out = runAssignment(input);
   state.tick += 1;
   applyAssignment(state, out);
 }, 600_000);
 
 describe("a landing's trips by mode (M6-07)", () => {
-  it("keeps each zone's trips a day out of it by mode, driving and walking, as the trip table has them", () => {
+  it("keeps each zone's trips a day out of it by mode, driving, walking and the bus, as the trip table has them", () => {
     const M = MODES.length;
     const figures = state.traffic.modeTrips;
     expect(figures.length).toBe(TRAFFIC_ZONES * M);
     const byMode = new Float64Array(M);
     for (let i = 0; i < figures.length; i++) byMode[i % M] = (byMode[i % M] ?? 0) + (figures[i] ?? 0);
-    // No bus or bike before issues 09 and 11.
-    expect(byMode[1]).toBe(0);
+    // No bike before issue 11; the bus on the city's network since issue 09.
     expect(byMode[2]).toBe(0);
-    // The same people the trip table sends: cars times people per car, and walkers.
-    const table = tripsOf(tripsInput(state));
+    // The same people the job's trip table sends: cars times people per car, walkers and riders.
+    const { table } = prepareAssignment(input);
+    const bus = table.bus;
+    if (!bus) return expect.fail("the city's network takes no one");
     const sum = (a: Uint32Array) => a.reduce((x, y) => x + y, 0);
     const per = TRAFFIC_BALANCE.trips.peoplePerCar.values;
     expect(byMode[MODE_DRIVING]).toBeCloseTo(sum(table.commute.cars) * per.commute + sum(table.shopping.cars) * per.shopping, 0);
     expect(byMode[MODE_WALKING]).toBe(sum(table.walking.commute.cars) + sum(table.walking.shopping.cars));
     expect(byMode[MODE_WALKING]).toBeGreaterThan(0);
+    expect(byMode[MODE_BUS]).toBe(sum(bus.commute.cars) + sum(bus.shopping.cars));
+    expect(byMode[MODE_BUS]).toBeGreaterThan(0);
   });
 
   it("gives the history each mode's share of the city's trips, in whole thousandths", () => {
     const sample = modeSample(state.traffic.modeTrips);
     expect(Object.keys(sample)).toEqual([...MODE_SERIES]);
     for (const share of Object.values(sample)) expect(Number.isInteger(share)).toBe(true);
-    expect(sample.drivingShare + sample.walkingShare).toBeGreaterThanOrEqual(999);
-    expect(sample.drivingShare + sample.walkingShare).toBeLessThanOrEqual(1001);
+    expect(sample.drivingShare + sample.walkingShare + sample.busShare).toBeGreaterThanOrEqual(999);
+    expect(sample.drivingShare + sample.walkingShare + sample.busShare).toBeLessThanOrEqual(1001);
+    expect(sample.busShare).toBeGreaterThan(0);
     expect(sample.walkingShare).toBeGreaterThan(100);
     expect(modeSample(new Float64Array(0))).toEqual({ drivingShare: 0, busShare: 0, cyclingShare: 0, walkingShare: 0 });
   });
