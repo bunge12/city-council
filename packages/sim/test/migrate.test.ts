@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { withoutBusTrips, withoutFares, withoutLinePaths, withoutModeTrips, withoutTrade } from "./before-trade";
+import { withoutBusTrips, withoutFares, withoutLineCrowds, withoutLinePaths, withoutModeTrips, withoutTrade } from "./before-trade";
 import { withoutExpropriations } from "./before-expropriations";
 import { withoutTax } from "./before-tax";
 import { withoutDisplacedMarks } from "./before-displaced-marks";
-import { ASSIGNMENT_JOB, assignmentInput, checkAssignmentOutput, runAssignment, BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, createStops, createLines, createLinePaths, createBusTrips, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
+import { ASSIGNMENT_JOB, assignmentInput, checkAssignmentOutput, runAssignment, BUILDING_TYPES, LINE, SNAPSHOT_VERSION, buildingJobs, cellAt, findLot, jobsFilled, popsAtHome, TIME_BALANCE, connectionEnd, createBareState, createState, createStops, createLines, createLinePaths, createBusTrips, createLineCrowds, hashState, migrateState, popCount, step, submit, travelTimesReady, type SimState } from "../src/index";
 import { checkConnections, chooseConnectionSites } from "../src/roads/connections";
 import { LEVEL_BRIDGE, NO_TIER, isSegment, addNode, addSegment, createRoadNetwork, isNode, readSegment, removeNode, removeSegment, segmentCount } from "../src/roads/network";
 import { terrainOf } from "../src/terrain/cache";
@@ -175,8 +175,10 @@ function older(state: SimState, version: number, ...drop: (keyof SimState)[]): {
   if (version < 65) kept = withoutLinePaths(kept);
   // Before version 66 no bus carried anyone (M6-09): no bus trips, no riders on a line, none in an output in flight.
   else if (version < 66) kept = withoutBusTrips(kept);
-  // Before version 67 there were no fares and no transit lines in the ledger (M6-12).
-  else if (version < 67) kept = withoutFares(kept);
+  // Before version 67 no line was full (M6-10): no crowding.
+  else if (version < 67) kept = withoutLineCrowds(kept);
+  // Before version 68 there were no fares and no transit lines in the ledger (M6-12).
+  else if (version < 68) kept = withoutFares(kept);
   // Before version 45 the traffic had no figures by zone, and no bar its freight delay part (#480).
   if (version < 45) kept = withoutFreightDelay(kept);
   // Before version 46 no pop had a commute, nor the bar its part, nor the travel table a copy of congested times (M5-15).
@@ -426,7 +428,7 @@ describe("the version 58 migration (#1001)", () => {
     const { routedEarlier, routedEarliest, passWeight, ...traffic } = { ...createTraffic(2), from: 5, routed };
     void [routedEarlier, routedEarliest, passWeight];
     const state = migrateState({ ...createState(3), version: 57, tick: 10, traffic } as never);
-    expect(state.version).toBe(67);
+    expect(state.version).toBe(68);
     expect(Array.from(state.traffic.routedEarlier)).toEqual(Array.from(routed));
     expect(Array.from(state.traffic.routedEarliest)).toEqual(Array.from(routed));
     expect(state.traffic.routedEarlier).not.toBe(state.traffic.routed);
@@ -442,10 +444,10 @@ describe("the version 58 migration (#1001)", () => {
   });
 });
 
-describe("the version 67 migration (M6-12, #1066)", () => {
-  it("puts a version 66 ledger's lines in their places, with the transit lines at 0 and the fare at its default", () => {
+describe("the version 68 migration (M6-12, #1066)", () => {
+  it("puts a version 67 ledger's lines in their places, with the transit lines at 0 and the fare at its default", () => {
     const fresh = createState(3);
-    // Version 66's 19 lines, each holding a figure of its own, and a treasury they add up to.
+    // Version 67's 19 lines, each holding a figure of its own, and a treasury they add up to.
     const old = (base: number) => Float64Array.from({ length: 19 }, (_, i) => base + i);
     const { fare, lineMonth, lineLastMonth, ...rest } = fresh.budget;
     void [fare, lineMonth, lineLastMonth];
@@ -458,8 +460,8 @@ describe("the version 67 migration (M6-12, #1066)", () => {
       else expenses += month[i] ?? 0;
     }
     const budget = { ...rest, month, lastMonth, opening: 1_000_000, treasury: 1_000_000 + income - expenses };
-    const state = migrateState({ ...withoutFares(fresh, 66), budget } as never);
-    expect(state.version).toBe(67);
+    const state = migrateState({ ...withoutFares(fresh, 67), budget } as never);
+    expect(state.version).toBe(68);
     expect(state.budget.fare).toBe(ECONOMY.transit.fareCents);
     expect(Object.keys(state.budget).slice(-3)).toEqual(["fare", "lineMonth", "lineLastMonth"]);
     expect(state.budget.lineMonth).toEqual(new Float64Array(0));
@@ -476,7 +478,7 @@ describe("the version 67 migration (M6-12, #1066)", () => {
     }
     // The treasury still adds up, so the save loads.
     expect(state.budget.treasury).toBe(budget.treasury);
-    expect(hashState(withoutFares(state, 66))).toBe(hashState({ ...withoutFares(fresh, 66), budget } as never));
+    expect(hashState(withoutFares(state, 67))).toBe(hashState({ ...withoutFares(fresh, 67), budget } as never));
   });
 });
 
@@ -491,7 +493,7 @@ describe("migrateState", () => {
       pending: [],
     };
     const state = migrateState(v1);
-    expect(SNAPSHOT_VERSION).toBe(67);
+    expect(SNAPSHOT_VERSION).toBe(68);
     const fresh = createState(5);
     expect(state).toEqual({
       ...v1,
@@ -529,6 +531,7 @@ describe("migrateState", () => {
       lines: createLines(),
       linePaths: createLinePaths(),
       busTrips: createBusTrips(),
+      lineCrowds: createLineCrowds(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -571,6 +574,7 @@ describe("migrateState", () => {
       lines: createLines(),
       linePaths: createLinePaths(),
       busTrips: createBusTrips(),
+      lineCrowds: createLineCrowds(),
     });
     expect(() => hashState(state)).not.toThrow();
   });
@@ -980,7 +984,7 @@ describe("migrateState", () => {
     const migrated = migrateState(v16);
     const { growth, ...kept } = v16;
     void growth;
-    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null, travelStart: -1, travelDirty: false, travelGraph: null, lastIndustry: "factory", stops: createStops(), lines: createLines(), linePaths: createLinePaths(), busTrips: createBusTrips() });
+    expect(migrated).toEqual({ ...kept, version: SNAPSHOT_VERSION, roads: state.roads, buildings: state.buildings, pops: state.pops, centre: { x: 0, z: 0, weight: 0, due: 1234 }, stats: createStats(), travelReadyAt: 0, demand: createDemand(), redevelopedToday: 0, travelLast: null, budget: emptyBudget(ECONOMY.startingGrant), logSpent: [], expropriations: [], milestones: new Int32Array(0), plans: createPlans(), jobs: createJobs(), traffic: createTraffic(state.roads.segFlags.length), travelBasis: null, travelStart: -1, travelDirty: false, travelGraph: null, lastIndustry: "factory", stops: createStops(), lines: createLines(), linePaths: createLinePaths(), busTrips: createBusTrips(), lineCrowds: createLineCrowds() });
     expect(Object.keys(migrated)).toEqual(Object.keys(state));
   });
 

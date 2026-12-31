@@ -60,6 +60,7 @@ import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair, type ModeSplitter } from "
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, modeSplitterFor, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, type TrafficZones } from "./zones";
 import { BusSearch, busNetworkOf } from "../transit/bus-trips";
+import { lineExtraWaits } from "../transit/crowding";
 
 const P = TRAFFIC_PERIODS;
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
@@ -574,10 +575,13 @@ function checkCount(count: unknown): string | null {
  * The bus search on the lines as they last landed (M6-09), for a question
  * that builds its own trip table: the stops and buses as they are now, so
  * the table splits as the job's did while the lines stay as it found them.
+ * A full line's extra wait (M6-10) is the one it has now, which the landing
+ * worked out from the job's riders: on a full line the question answers the
+ * next job's split, not the one that landed.
  * Null where no line runs.
  */
 function landedBusSearch(state: SimState, zones: TrafficZones): BusSearch | null {
-  const net = busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses }, state.linePaths, zones);
+  const net = busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses, lineExtraWait: lineExtraWaits(state.lines, state.lineCrowds) }, state.linePaths, zones);
   return net ? new BusSearch(net) : null;
 }
 

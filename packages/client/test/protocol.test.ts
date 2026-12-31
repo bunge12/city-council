@@ -1396,7 +1396,7 @@ describe("snapshot transfer", () => {
     // One series each of the modes' shares of the trips (M6-07).
     const modeBuffers = Object.values(state.stats.modes).map((value) => value.buffer);
     // The ledger's two months, the tax rates, the development charges (M4-08) and the loans (M4-11).
-    const budgetBuffers = [state.budget.month.buffer, state.budget.lastMonth.buffer, state.budget.taxRates.buffer, state.budget.chargeRates.buffer, state.budget.loans.buffer];
+    const budgetBuffers = [state.budget.month.buffer, state.budget.lastMonth.buffer, state.budget.taxRates.buffer, state.budget.chargeRates.buffer, state.budget.loans.buffer, state.budget.lineMonth.buffer, state.budget.lineLastMonth.buffer];
     expect(typedArrayBuffers(state)).toEqual([
       state.rng.buffer,
       ...roadBuffers,
@@ -1423,8 +1423,10 @@ describe("snapshot transfer", () => {
       ...Object.values(state.lines).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
       // The fifteen arrays of the lines' paths, ride times and riders (M6-08, M6-09).
       ...Object.values(state.linePaths).map((value) => value.buffer),
-      // The eight typed arrays of the trips by bus (M6-09), last in state, and not their start tick.
+      // The eight typed arrays of the trips by bus (M6-09), and not their start tick.
       ...Object.values(state.busTrips).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
+      // The six arrays of the lines' load and crowding (M6-10), last in state.
+      ...Object.values(state.lineCrowds).map((value) => value.buffer),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     expect(tradeBuffers).toHaveLength(2);

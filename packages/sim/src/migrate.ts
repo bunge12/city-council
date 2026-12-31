@@ -21,6 +21,7 @@ import { createStops } from "./transit/stops";
 import { createLines } from "./transit/lines";
 import { LINE_OUTPUT_KEYS, createLinePaths, noLineOutput } from "./transit/line-paths";
 import { BUS_OUTPUT_KEYS, busOutputOf, createBusTrips } from "./transit/bus-trips";
+import { createLineCrowds } from "./transit/crowding";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -423,26 +424,31 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // in flight, whose output a save stores, found none: its lines land with
   // no riders and its trips by bus are none.
   65: (old) => ({ ...withoutKeys(old, ["busTrips"]), version: 66, jobs: jobsWithBusOutput(old["jobs"]), linePaths: linePathsWithRiders(old["linePaths"]), busTrips: createBusTrips() }),
-  // Version 67 (M6-12, #1066) adds the fares and the buses' running cost: a
+  // Version 67 (M6-10, #1064) fills a line: each line's crowding and the
+  // extra wait a full line gains, last. A city saved before has no full
+  // line until its first landing, and its jobs in flight need nothing: the
+  // landing works the crowding out from the riders their output holds.
+  66: (old) => ({ ...withoutKeys(old, ["lineCrowds"]), version: 67, lineCrowds: createLineCrowds() }),
+  // Version 68 (M6-12, #1066) adds the fares and the buses' running cost: a
   // transit fares line after the loans taken, the last income line, and a
   // transit operating line at the end, both at 0 in both months, and the
   // fare at its default, last in the budget. Nothing was charged before it.
-  66: (old) => ({ ...old, version: 67, budget: budgetWithTransit(old["budget"]) }),
+  67: (old) => ({ ...old, version: 68, budget: budgetWithTransit(old["budget"]) }),
 };
 
-/** Where version 67 puts the transit fares line: after the loans taken, the last income line of version 66. Fixed, so a later change of lines cannot move it. */
-const VERSION_67_FARES_LINE = 11;
+/** Where version 68 puts the transit fares line: after the loans taken, the last income line of version 67. Fixed, so a later change of lines cannot move it. */
+const VERSION_68_FARES_LINE = 11;
 
-/** `ledger` of version 66's lines with version 67's transit lines at 0: fares in their place after the loans taken, operating last. */
+/** `ledger` of version 67's lines with version 68's transit lines at 0: fares in their place after the loans taken, operating last. */
 function withTransitLines(ledger: Float64Array): Float64Array {
-  const at = VERSION_67_FARES_LINE;
+  const at = VERSION_68_FARES_LINE;
   const out = new Float64Array(ledger.length + 2);
   out.set(ledger.subarray(0, at), 0);
   out.set(ledger.subarray(at), at + 1);
   return out;
 }
 
-/** A version 66 budget with the version 67 fields, in the order a new state has them. */
+/** A version 67 budget with the version 68 fields, in the order a new state has them. */
 function budgetWithTransit(value: unknown): unknown {
   // Left as it is when it is no budget: the load's check refuses it.
   if (typeof value !== "object" || value === null || !((value as { month?: unknown }).month instanceof Float64Array) || !((value as { lastMonth?: unknown }).lastMonth instanceof Float64Array)) return value;
