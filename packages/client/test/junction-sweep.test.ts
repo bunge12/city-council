@@ -134,6 +134,41 @@ describe("every junction (#1100)", () => {
     });
   }
 
+  it("standing close to another has one surface under every lane and nothing standing on it, round both (#1102)", () => {
+    const flawed: string[] = [];
+    let judged = 0;
+    const pairs = [
+      ["street", "street"],
+      ["avenue", "avenue"],
+      ["largeAvenue", "street"],
+      ["highwayOneWay", "highwayRamp"],
+    ] as const;
+    const turns = [30, 45, 90, 120, 150];
+    for (const [through, side] of pairs) {
+      for (const apart of [12, 20, 30, 45]) {
+        for (const first of turns) {
+          for (const second of turns) {
+            for (const across of [1, -1]) {
+              // Two roads off one side at one angle lie over each other all the way, not only at the junctions.
+              if (across === 1 && first === second) continue;
+              const state = start();
+              const [x, z] = CENTRE;
+              const off = (from: number, turn: number, way: number): Place => [eighth(x + from + 100 * Math.cos((turn * Math.PI) / 180)), eighth(z + 100 * way * Math.sin((turn * Math.PI) / 180))];
+              const built = build(state, [x - 120, z], [x + 120 + apart, z], through, "ground") && build(state, CENTRE, off(0, first, 1), side, "ground") && build(state, [x + apart, z], off(apart, second, across), side, "ground");
+              if (!built) continue;
+              judged++;
+              for (const f of auditJunctions(state.roads, terrain, [nodeAt(state.roads, x, z)], 60)) {
+                if (f.gap + f.double + f.wall > TRACE) flawed.push(`${side}s off ${through} ${apart} m apart at ${first} and ${second * across} degrees: gap ${f.gap} double ${f.double} wall ${f.wall}, ${f.at}`);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(judged).toBeGreaterThan(500);
+    expect(flawed).toEqual([]);
+  }, 60_000);
+
   it("shares a road with the junction at its other end, neither's cut lying over the other's", () => {
     const over: string[] = [];
     let judged = 0;
