@@ -12,6 +12,7 @@ import { NO_HOME, POP_ALIVE } from "../src/pops/pops";
 import { NETWORK_ROAD, NODE_ALIVE, SEG_ALIVE } from "../src/roads/network";
 import { roadTypeIndex } from "../src/roads/balance";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
+import { ECONOMY } from "../src/economy/balance";
 import type { TripsInput } from "../src/traffic/trips";
 import { TRAVEL_ZONES } from "../src/travel-times";
 import { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type TrafficZones } from "../src/traffic/zones";
@@ -145,6 +146,7 @@ export function town(places: readonly Place[], outside = true, travelSeconds?: n
     // With `travelSeconds`, a travel table that puts every pair of 500 m zones that far apart.
     travelTable: travelSeconds === undefined ? new Uint16Array(0) : new Uint16Array(TRAVEL_ZONES * TRAVEL_ZONES).fill(travelSeconds),
     travelSources: travelSeconds === undefined ? new Int32Array(0) : new Int32Array(TRAVEL_ZONES).fill(connection),
+    fare: Float64Array.of(ECONOMY.transit.fareCents),
   };
   return { input, zones };
 }

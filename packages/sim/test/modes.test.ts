@@ -3,6 +3,7 @@ import { TRAFFIC_BALANCE, checkTrafficBalance } from "../src/traffic/balance";
 import { MODES, MODE_BUS, MODE_CYCLING, MODE_DRIVING, MODE_WALKING, NOT_OFFERED, SHARE_UNITS, modeSplitterOf, parkingAt, splitPair, splitPairBands, splitShares, type ModeSplitter } from "../src/traffic/modes";
 import { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type TrafficZones } from "../src/traffic/zones";
 import trafficJson from "../balance/traffic.json";
+import { ECONOMY } from "../src/economy/balance";
 
 // M6-07: the split between modes, on its own and on a row of zones made by
 // hand, each zone's centre in the middle of its square, with no travel
@@ -32,7 +33,7 @@ function splitter(people: (zone: number) => number = () => 0): ModeSplitter {
   const centreX = Float64Array.from({ length: TRAFFIC_ZONES }, (_, z) => ((z % TRAFFIC_ZONES_PER_SIDE) + 0.5) * TRAFFIC_ZONE_SIZE);
   const centreZ = Float64Array.from({ length: TRAFFIC_ZONES }, (_, z) => (Math.floor(z / TRAFFIC_ZONES_PER_SIDE) + 0.5) * TRAFFIC_ZONE_SIZE);
   const zones = { centreX, centreZ } as unknown as TrafficZones;
-  return modeSplitterOf(zones, new Int32Array(TRAFFIC_ZONES), { travelTable: new Uint16Array(0), travelSources: new Int32Array(0), nodeX: new Float64Array(0), nodeZ: new Float64Array(0) }, Float64Array.from({ length: TRAFFIC_ZONES }, (_, z) => people(z)));
+  return modeSplitterOf(zones, new Int32Array(TRAFFIC_ZONES), { travelTable: new Uint16Array(0), travelSources: new Int32Array(0), nodeX: new Float64Array(0), nodeZ: new Float64Array(0) }, Float64Array.from({ length: TRAFFIC_ZONES }, (_, z) => people(z)), ECONOMY.transit.fareCents / 100);
 }
 
 /** Zone `steps` zones east of zone `from`. */

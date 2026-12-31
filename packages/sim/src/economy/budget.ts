@@ -43,6 +43,7 @@ export const LEDGER_LINES = [
   "chargeMixed",
   "grants",
   "loansTaken",
+  "transitFares",
   "construction",
   "demolition",
   "compensation",
@@ -51,11 +52,12 @@ export const LEDGER_LINES = [
   "loanRepayments",
   "interest",
   "otherSpending",
+  "transitOperating",
 ] as const;
 export type LedgerLine = (typeof LEDGER_LINES)[number];
 
 /** How many of `LEDGER_LINES`, from the first, are income. The rest are expenses. */
-export const INCOME_LINES = 11;
+export const INCOME_LINES = 12;
 
 /** Each line's place in the ledger arrays. */
 export const LINE: Readonly<Record<LedgerLine, number>> = Object.freeze(Object.fromEntries(LEDGER_LINES.map((name, i) => [name, i])) as Record<LedgerLine, number>);
@@ -97,6 +99,8 @@ export interface BudgetState {
   loans: Float64Array;
   /** The id the next loan taken gets: how many the city has taken. */
   nextLoan: number;
+  /** The city's one bus fare, whole cents a trip (M6-12). Set by `SetFare`. */
+  fare: number;
 }
 
 /**
@@ -126,7 +130,13 @@ export function emptyBudget(treasury: number): BudgetState {
     taxRates: Float64Array.from(ECONOMY_SLIDERS, (slider) => ECONOMY.taxRates[slider].default),
     ...chargesAtDefaults(),
     ...noLoans(),
+    ...fareAtDefault(),
   };
+}
+
+/** The version 67 field (M6-12): the fare at its default. */
+export function fareAtDefault(): Pick<BudgetState, "fare"> {
+  return { fare: ECONOMY.transit.fareCents };
 }
 
 /** The version 38 fields (M4-11): no loans open, and none taken. */
@@ -252,6 +262,7 @@ export function copyBudget(budget: BudgetState): BudgetState {
     chargeRates: budget.chargeRates.slice(),
     loans: budget.loans.slice(),
     nextLoan: budget.nextLoan,
+    fare: budget.fare,
   };
 }
 
@@ -265,7 +276,8 @@ export function sameBudget(a: BudgetState, b: BudgetState): boolean {
     sameArray(a.taxRates, b.taxRates) &&
     sameArray(a.chargeRates, b.chargeRates) &&
     sameArray(a.loans, b.loans) &&
-    a.nextLoan === b.nextLoan
+    a.nextLoan === b.nextLoan &&
+    a.fare === b.fare
   );
 }
 
@@ -279,7 +291,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const BUDGET_KEYS = ["treasury", "opening", "month", "lastMonth", "taxRates", "chargeRates", "loans", "nextLoan"];
+const BUDGET_KEYS = ["treasury", "opening", "month", "lastMonth", "taxRates", "chargeRates", "loans", "nextLoan", "fare"];
 
 /** Whether `ledger` is one whole dollar amount per line. A line may be below zero, where refunds took more off it than it held. */
 function isLedger(ledger: unknown): boolean {
@@ -293,14 +305,14 @@ function isLedger(ledger: unknown): boolean {
  * loading a save and checking a delta: whole dollars everywhere, the
  * treasury equal to the opening balance plus the month's income less its
  * expenses, one amount per ledger line, a tax rate of at least 0 per
- * slider, a development charge of whole dollars per zone, and well-formed
- * loans (economy/loans.ts).
+ * slider, a development charge of whole dollars per zone, a fare of whole
+ * cents, and well-formed loans (economy/loans.ts).
  */
 export function checkBudget(value: unknown): string | null {
   if (!isRecord(value)) return "it is not an object";
   const keys = Object.keys(value);
   if (keys.length !== BUDGET_KEYS.length || BUDGET_KEYS.some((key, i) => keys[i] !== key)) return "it has missing or unknown fields";
-  const { treasury, opening, month, lastMonth, taxRates, chargeRates, loans, nextLoan } = value;
+  const { treasury, opening, month, lastMonth, taxRates, chargeRates, loans, nextLoan, fare } = value;
   if (!Number.isSafeInteger(treasury) || !Number.isSafeInteger(opening)) return "its treasury is not whole dollars";
   if (!isLedger(month) || !isLedger(lastMonth)) return `its ledger is not ${LEDGER_LINES.length} whole dollar amounts a month in a Float64Array`;
   if ((opening as number) + incomeOf(month as Float64Array) - expensesOf(month as Float64Array) !== treasury) return "its treasury is not its opening balance plus the month's income less its expenses";
@@ -309,5 +321,7 @@ export function checkBudget(value: unknown): string | null {
   for (const rate of taxRates) if (!(Number.isFinite(rate) && rate >= 0)) return "its tax rates are not fractions of at least 0";
   if (!(chargeRates instanceof Float64Array) || chargeRates.length !== CHARGE_ZONES.length) return `its development charges are not ${CHARGE_ZONES.length} numbers in a Float64Array`;
   for (const rate of chargeRates) if (!(Number.isSafeInteger(rate) && rate >= 0)) return "its development charges are not whole dollars of at least 0";
+  // Not held to this build's range either.
+  if (!(Number.isSafeInteger(fare) && (fare as number) >= 0)) return "its fare is not whole cents of at least 0";
   return checkLoans(loans, nextLoan);
 }

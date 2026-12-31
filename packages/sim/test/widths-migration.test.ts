@@ -7,6 +7,7 @@
 // and no grievance against the city.
 
 import { describe, expect, it } from "vitest";
+import { withoutFares } from "./before-trade";
 import { buildingIdLimit, buildingInfo, cellAt, createState, deserialize, isBuilding, popCount, ROAD_TYPES, SNAPSHOT_VERSION, serialize, step, submit, type SimState } from "../src/index";
 import { buildingSlots, lotStands } from "../src/buildings/where";
 import { isLandmark } from "../src/buildings/buildings";
@@ -77,7 +78,8 @@ function oldSave(): { bytes: Uint8Array; buildings: number; people: number } {
       while (state.tick < 40 * DAY) step(state);
       let buildings = 0;
       for (let id = 0; id < buildingIdLimit(state.buildings); id++) if (isBuilding(state.buildings, id)) buildings++;
-      return { bytes: serialize({ ...state, version: 50 }), buildings, people: popCount(state.pops) };
+      // The ledger as version 66 and before held it (#1066), so the version 67 migration places its transit lines.
+      return { bytes: serialize({ ...withoutFares(state), version: 50 }), buildings, people: popCount(state.pops) };
     }),
   );
 }
@@ -159,7 +161,7 @@ describe("a landmark the wider streets leave no room for (#812)", () => {
       send(state, "BuildRoad", { from: { x, z: 300 }, to: { x, z: 900 }, type: "street" });
       step(state);
       expect(isBuilding(b, hall)).toBe(true);
-      return { bytes: serialize({ ...state, version: 50 }), hall, treasury: state.budget.treasury };
+      return { bytes: serialize({ ...withoutFares(state), version: 50 }), hall, treasury: state.budget.treasury };
     });
   }
 

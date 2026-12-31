@@ -185,7 +185,7 @@ export interface TrafficBalance {
      * the bus in the split (M6-09, transit/bus-trips.ts): how far a zone's
      * centre may be from a stop to walk to it, how far apart two stops may
      * be to walk between them to change lines, the most changes a trip
-     * makes, and the fare, a constant until issue 12 puts it in state.
+     * makes. The fare is the player's, in state (M6-12, economy/fares.ts).
      */
     bus: {
       dwellSeconds: SourcedValue;
@@ -195,7 +195,6 @@ export interface TrafficBalance {
       accessMetres: SourcedValue;
       transferMetres: SourcedValue;
       mostChanges: SourcedValue;
-      fare: SourcedValue;
     };
   };
   /**
@@ -444,8 +443,7 @@ function busProblems(value: unknown): string[] {
     ...valueProblems(value["accessMetres"], { min: 0, aboveMin: true, max: 1000 }, "modes.bus.accessMetres"),
     ...valueProblems(value["transferMetres"], { min: 0, max: 1000 }, "modes.bus.transferMetres"),
     ...valueProblems(value["mostChanges"], { min: 0, max: 4, whole: true }, "modes.bus.mostChanges"),
-    ...valueProblems(value["fare"], { min: 0 }, "modes.bus.fare"),
-    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds", "accessMetres", "transferMetres", "mostChanges", "fare"], "modes.bus"),
+    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds", "accessMetres", "transferMetres", "mostChanges"], "modes.bus"),
   ];
 }
 

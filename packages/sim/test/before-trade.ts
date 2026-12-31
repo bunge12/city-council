@@ -229,10 +229,11 @@ export function withoutLinePaths<T extends object>(state: T, version?: number): 
 /**
  * `state` with what version 66 (M6-09, #1063) added taken out, at `version`:
  * the bus trips, the riders on each line and hop, and both in an assignment's
- * output in flight. Leaves a state that has none as it is.
+ * output in flight, and what version 67 added (`withoutFares`). Leaves a
+ * state that has none as it is.
  */
 export function withoutBusTrips<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withoutFares(state) as Loose) };
   if (version !== undefined) out["version"] = version;
   delete out["busTrips"];
   const paths = out["linePaths"];
@@ -251,6 +252,27 @@ export function withoutBusTrips<T extends object>(state: T, version?: number): T
       return { ...j, output: o };
     });
     out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/**
+ * `state` with what version 67 (M6-12, #1066) added taken out, at
+ * `version`: the transit fares line, the transit operating line and the
+ * fare. Leaves a budget that has none as it is.
+ */
+export function withoutFares<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const budget = out["budget"] as Loose | undefined;
+  if (budget && "fare" in budget) {
+    const b: Loose = { ...budget };
+    delete b["fare"];
+    // The fares line after the loans taken, the operating line last.
+    const drop = (ledger: Float64Array) => Float64Array.from([...ledger.subarray(0, 11), ...ledger.subarray(12, ledger.length - 1)]);
+    b["month"] = drop(b["month"] as Float64Array);
+    b["lastMonth"] = drop(b["lastMonth"] as Float64Array);
+    out["budget"] = b;
   }
   return out as T;
 }

@@ -303,7 +303,7 @@
     }
   ],
   "stops": {
-    "_about": "Bus stops (M6-03). A stop stands on a ground road of kind road and serves both directions. `price` is charged on the construction line when it is placed and nothing comes back when it is removed. `upkeepPerYear` is charged a day at a time from M6-12. `snapMetres` is how far from the click the sim looks for a road to stand the stop on, `spacingMetres` how close another stop may stand, in a straight line, `followMetres` how far a road may lie from a stop's place for the stop to follow it after the road is split, upgraded or widened (a piece of a split road runs through the same points, so this only absorbs rounding), and `max` the most stops a city may hold. Design figures, not measured ones.",
+    "_about": "Bus stops (M6-03). A stop stands on a ground road of kind road and serves both directions. `price` is charged on the construction line when it is placed and nothing comes back when it is removed. `upkeepPerYear` is charged a day at a time on the transit operating line (M6-12). `snapMetres` is how far from the click the sim looks for a road to stand the stop on, `spacingMetres` how close another stop may stand, in a straight line, `followMetres` how far a road may lie from a stop's place for the stop to follow it after the road is split, upgraded or widened (a piece of a split road runs through the same points, so this only absorbs rounding), and `max` the most stops a city may hold. Design figures, not measured ones.",
     "price": {
       "amount": 25000,
       "sourceYear": 2024,
@@ -336,5 +336,24 @@
     "max": 64,
     "maxStops": 32,
     "colours": 12
+  },
+  "transit": {
+    "_about": "What riding and running the buses cost (M6-12). `fare` is the city's one fare, in whole cents, paid once a trip however many lines it rides: the default a new city starts with, which the player moves with SetFare from 0 to `maxMultiple` times it. Not raised by an index: a fare is what the player sets, and the default is a figure of its year. Fares are charged once a game day, the last landing's trips by bus times the fare. `busPerDay` is what a bus on a running line costs a game day to run, drivers, fuel and repairs, charged on each day's first tick with the stops' upkeep (`stops.upkeepPerYear`) on the transit operating line. A game day is not a real one, so the two are set together: at the defaults a line whose buses carry about 27 riders an hour of a 12 hour day each, near the US average, takes in about a third of its running cost in fares, which is roughly what US bus systems reported before 2020. Issue M6-21 checks and tunes both.",
+    "fare": {
+      "cents": 250,
+      "maxMultiple": 3,
+      "sourceYear": 2026,
+      "source": "Placeholder near a US big city's adult bus fare: the Chicago Transit Authority's full bus fare of $2.50 proposed from 1 February 2026, up from $2.25. New York's is higher and Los Angeles's lower; no average read.",
+      "sourceUrl": "https://www.transitchicago.com/notice-of-public-hearing-for-2026-budget/",
+      "placeholder": true
+    },
+    "busPerDay": {
+      "amount": 2184,
+      "sourceYear": 2023,
+      "index": "general",
+      "source": "Placeholder. Twelve revenue hours of a bus at about $182 an hour: the APTA 2025 Public Transportation Fact Book's 2023 national bus figures from the National Transit Database, $28.0 billion of operating expense over 154.0 million vehicle revenue hours (the division is ours). Twelve hours a day is a stand-in for a day's service.",
+      "sourceUrl": "https://www.v2.railwayage.com/wp-content/uploads/2025/09/APTA-2025-Public-Transportation-Fact-Book.pdf",
+      "placeholder": true
+    }
   }
 }

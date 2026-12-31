@@ -39,6 +39,7 @@ export const LINE_LABELS: Record<LedgerLine, string> = {
   chargeMixed: "Mixed",
   grants: "Grants",
   loansTaken: "Loans taken",
+  transitFares: "Transit fares",
   construction: "Construction",
   demolition: "Demolition",
   compensation: "Compensation",
@@ -47,7 +48,15 @@ export const LINE_LABELS: Record<LedgerLine, string> = {
   loanRepayments: "Loan repayments",
   interest: "Interest",
   otherSpending: "Other city spending",
+  transitOperating: "Transit operating cost",
 };
+
+/**
+ * The buses' two lines (M6-12), which the panel leaves out until it has the
+ * fare control beside them, in the pull request after the sim's. The totals
+ * count them all the same: they are the sim's own sums.
+ */
+const NOT_SHOWN_YET = new Set<LedgerLine>(["transitFares", "transitOperating"]);
 
 /** One line of the table: a ledger line and what it moved last month and this month so far, whole dollars. */
 export interface BudgetRow {
@@ -93,13 +102,13 @@ function row(line: LedgerLine, lastMonth: ArrayLike<number>, month: ArrayLike<nu
 export function budgetTable(budget: { month: ArrayLike<number>; lastMonth: ArrayLike<number> }): BudgetTable {
   const { month, lastMonth } = budget;
   const r = (line: LedgerLine) => row(line, lastMonth, month);
-  const grouped = new Set<LedgerLine>([...TAX_LINES, ...CHARGE_LINES]);
+  const grouped = new Set<LedgerLine>([...TAX_LINES, ...CHARGE_LINES, ...NOT_SHOWN_YET]);
   const income: BudgetGroup[] = [
     { heading: "Taxes", rows: TAX_LINES.map(r) },
     { heading: "Development charges", rows: CHARGE_LINES.map(r) },
     { heading: null, rows: LEDGER_LINES.slice(0, INCOME_LINES).filter((l) => !grouped.has(l)).map(r) },
   ];
-  const expenses: BudgetGroup[] = [{ heading: null, rows: LEDGER_LINES.slice(INCOME_LINES).map(r) }];
+  const expenses: BudgetGroup[] = [{ heading: null, rows: LEDGER_LINES.slice(INCOME_LINES).filter((l) => !NOT_SHOWN_YET.has(l)).map(r) }];
   const ledger = (a: ArrayLike<number>) => Float64Array.from(a);
   const last = ledger(lastMonth);
   const now = ledger(month);

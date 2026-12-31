@@ -443,12 +443,6 @@
         "value": 2,
         "sourceYear": 2026,
         "source": "Design figure (M6-09, the spec's \"The wait\"): a trip by bus rides at most three lines. A whole number."
-      },
-      "fare": {
-        "value": 1,
-        "sourceYear": 2026,
-        "source": "Placeholder (M6-09), in in-game dollars a trip, however many changes. A constant until issue 12 puts the fare in state and the budget panel, with its default in economy.json. Lower than a US city's $2 to $3, since the split turns money into perceived time at the poorest band's $8 an hour, and has no cost of owning a car to set against it. Issue 21 tunes it.",
-        "placeholder": true
       }
     }
   }

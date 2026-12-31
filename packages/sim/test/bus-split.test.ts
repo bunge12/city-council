@@ -13,6 +13,7 @@ import { INLINE_JOBS, TIME_BALANCE, hashState, planPlaceStop, step, type SimStat
 import { MODES, MODE_BUS, MODE_DRIVING } from "../src/traffic/modes";
 import { MORNING_PEAK, TRAFFIC_PERIODS, trafficVolume } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
+import { ECONOMY } from "../src/economy/balance";
 import { applyAssignment, assignmentInput, passOf, prepareAssignment, runAssignment } from "../src/traffic/assign";
 import { CAR_UNITS, TRIP_CLASSES, tripZonesOf, type ClassTrips } from "../src/traffic/trips";
 import { segmentTrips, tripPops } from "../src/traffic/routes";
@@ -164,6 +165,20 @@ describe("the bus in the split (M6-09)", () => {
     line(many, sparse.stops, 8);
     days(many, 3);
     expect(many.linePaths.riders[0] ?? 0).toBeGreaterThan(1.3 * (few.linePaths.riders[0] ?? 0));
+  });
+
+  it("takes fewer riders onto a line as the fare rises (M6-12)", () => {
+    const ridden = (cents: number): number => {
+      const state = cloneState(sparse.state);
+      send(state, "SetFare", { cents });
+      line(state, sparse.stops);
+      days(state, 3);
+      return state.linePaths.riders[0] ?? 0;
+    };
+    const free = ridden(0);
+    const top = ridden(ECONOMY.transit.maxFareCents);
+    expect(free).toBeGreaterThan(0);
+    expect(top).toBeLessThan(0.8 * free);
   });
 
   it("takes riders from homes on one line to jobs on another, changing at the stop both lines share, with no station", () => {

@@ -56,7 +56,8 @@ describe("the budget table", () => {
 
   it("holds every ledger line once, with last month's figure and this month's so far", () => {
     const rows = rowsOf(table);
-    expect(rows.map((r) => r.line).sort()).toEqual([...LEDGER_LINES].sort());
+    // The buses' lines wait for the fare control (M6-12's second pull request).
+    expect(rows.map((r) => r.line).sort()).toEqual(LEDGER_LINES.filter((l) => l !== "transitFares" && l !== "transitOperating").sort());
     for (const row of rows) {
       expect(row.last, row.line).toBe(LAST[LINE[row.line]]);
       expect(row.now, row.line).toBe(NOW[LINE[row.line]]);

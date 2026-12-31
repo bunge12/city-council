@@ -3,7 +3,7 @@ import { TIME_BALANCE } from "./calendar";
 import { NO_LEAVING, createPops } from "./pops/pops";
 import { STAT_TOTALS, emptyModes, emptyMoney, emptyTrade, recountTotals, statsFor } from "./stats/stats";
 import { ECONOMY, ECONOMY_SLIDERS } from "./economy/balance";
-import { chargesAtDefaults, noLoans } from "./economy/budget";
+import { chargesAtDefaults, fareAtDefault, noLoans } from "./economy/budget";
 import { DEMAND_BARS, DEMAND_PARTS, createDemand } from "./demand/demand";
 import { createJobs } from "./jobs/jobs";
 import { createPlans } from "./plans/plans";
@@ -423,7 +423,32 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // in flight, whose output a save stores, found none: its lines land with
   // no riders and its trips by bus are none.
   65: (old) => ({ ...withoutKeys(old, ["busTrips"]), version: 66, jobs: jobsWithBusOutput(old["jobs"]), linePaths: linePathsWithRiders(old["linePaths"]), busTrips: createBusTrips() }),
+  // Version 67 (M6-12, #1066) adds the fares and the buses' running cost: a
+  // transit fares line after the loans taken, the last income line, and a
+  // transit operating line at the end, both at 0 in both months, and the
+  // fare at its default, last in the budget. Nothing was charged before it.
+  66: (old) => ({ ...old, version: 67, budget: budgetWithTransit(old["budget"]) }),
 };
+
+/** Where version 67 puts the transit fares line: after the loans taken, the last income line of version 66. Fixed, so a later change of lines cannot move it. */
+const VERSION_67_FARES_LINE = 11;
+
+/** `ledger` of version 66's lines with version 67's transit lines at 0: fares in their place after the loans taken, operating last. */
+function withTransitLines(ledger: Float64Array): Float64Array {
+  const at = VERSION_67_FARES_LINE;
+  const out = new Float64Array(ledger.length + 2);
+  out.set(ledger.subarray(0, at), 0);
+  out.set(ledger.subarray(at), at + 1);
+  return out;
+}
+
+/** A version 66 budget with the version 67 fields, in the order a new state has them. */
+function budgetWithTransit(value: unknown): unknown {
+  // Left as it is when it is no budget: the load's check refuses it.
+  if (typeof value !== "object" || value === null || !((value as { month?: unknown }).month instanceof Float64Array) || !((value as { lastMonth?: unknown }).lastMonth instanceof Float64Array)) return value;
+  const budget = value as Record<string, unknown> & { month: Float64Array; lastMonth: Float64Array };
+  return { ...budget, month: withTransitLines(budget.month), lastMonth: withTransitLines(budget.lastMonth), ...fareAtDefault() };
+}
 
 /** Version 65 line figures with no riders on any hop or line (M6-09). */
 function linePathsWithRiders(value: unknown): unknown {
