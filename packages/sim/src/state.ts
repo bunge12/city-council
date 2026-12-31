@@ -29,7 +29,7 @@ import { createLineCrowds, type LineCrowdState } from "./transit/crowding";
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 67;
+export const SNAPSHOT_VERSION = 68;
 
 /** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
 export type IndustryKind = "plant" | "factory";

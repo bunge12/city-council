@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { LINES_BALANCE, createState, creditMilestones, fundCity, serialize, step, submit, type SimState } from "../packages/sim/src/index";
+import { LINES_BALANCE, createState, creditMilestones, fundCity, serialize, step, submit, withLines, type SimState } from "../packages/sim/src/index";
 import { SEED, groundAt } from "./road-fixtures";
 import { frames, openCity, settle } from "./helpers";
 
@@ -66,7 +66,11 @@ function city(lines = 0): SimState {
   X.forEach((x, i) => road(x, Z[0], x, Z[2], i === 1 ? "avenue" : "street"));
   Z.forEach((z) => road(X[0], z, X[2], z, "street"));
   for (const [x, z] of STOPS) send(state, "PlaceStop", { x, z });
-  for (let i = 0; i < lines; i++) send(state, "CreateLine", { stops: [i % 6, (i + 1) % 6, (i + 2) % 6] });
+  // A kerb stop takes four lines (M6-23), so the most lines a city may hold are written in, as a city saved before the cap holds them.
+  state.lines = withLines(
+    state.lines,
+    Array.from({ length: lines }, (_, i) => ({ id: i, name: `Line ${i + 1}`, colour: i % LINES_BALANCE.colours, buses: 1, made: i, stops: [i % 6, (i + 1) % 6, (i + 2) % 6] })),
+  );
   send(state, "SetSpeed", { speed: 0 });
   return state;
 }

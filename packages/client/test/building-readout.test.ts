@@ -34,6 +34,7 @@ function row(typeId: string, over: Partial<BuildingInfo> = {}): BuildingInfo {
     vacant: false,
     abandoned: false,
     landmark: false,
+    station: false,
     ...over,
   };
 }

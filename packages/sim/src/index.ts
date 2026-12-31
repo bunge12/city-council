@@ -254,7 +254,7 @@ export {
 } from "./demand/demand";
 export { WAITING_PART, demandPull } from "./demand/pull";
 export { nodeReachesOutside, prepareOutside, segmentReachesOutside, segmentsReachingOutside } from "./roads/outside";
-export { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_FLAG_VALUES, BUILDING_LANDMARK, BUILDING_UNZONED, BUILDING_VACANT, buildingCount, buildingIdLimit, homeRoom, isAbandoned, isBuilding, isLandmark, isVacant, readBuilding } from "./buildings/buildings";
+export { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_FLAG_VALUES, BUILDING_LANDMARK, BUILDING_STATION, BUILDING_UNZONED, BUILDING_VACANT, buildingCount, buildingIdLimit, cityKindOf, homeRoom, isAbandoned, isBuilding, isLandmark, isStation, isVacant, readBuilding } from "./buildings/buildings";
 export { VACANCY, VACANCY_SYSTEM, abandonedWaiting, buildingEmpty, checkVacancy, mayComeBack } from "./buildings/vacancy";
 export { REDEVELOP, REDEVELOP_SYSTEM, checkRedevelopment, planRedevelopment, type RedevelopmentPlan } from "./buildings/redevelop";
 export type { BuildingRow, BuildingState } from "./buildings/buildings";
@@ -389,7 +389,7 @@ export {
   planPlaceLandmark,
 } from "./buildings/landmarks";
 export type { LandmarkPlan, LandmarkPlanResult, PlaceLandmarkPayload } from "./buildings/landmarks";
-export type { Landmark } from "./economy/balance";
+export type { BusStationKind, Landmark } from "./economy/balance";
 export { available, costsReason, formatMoneyFull, formatMoneyShort, spendingRefusal } from "./economy/spend";
 export {
   LOAN_FIELDS,
@@ -462,7 +462,10 @@ export {
 export type { BuildingSeen, BuildingsInTheWay, RoadEffects, RoadPreview, BulldozeBuildingPayload, FilledIn, PeopleIn, Refusal } from "./buildings/bulldoze";
 export {
   STOP_IN_USE,
+  STOP_STATION,
   STOPS_BALANCE,
+  isStationStop,
+  stationStopOf,
   checkStops,
   createStops,
   isStop,
@@ -477,6 +480,18 @@ export {
   type StopSpot,
   type StopState,
 } from "./transit/stops";
+export {
+  BUS_STATIONS,
+  busStationKind,
+  lineCapProblem,
+  linesAtStop,
+  mostLinesAt,
+  planBulldozeBusStation,
+  planPlaceBusStation,
+  type BusStationPlan,
+  type BusStationPlanResult,
+  type PlaceBusStationPayload,
+} from "./transit/stations";
 export {
   LINE_IN_USE,
   LINE_NAME_LENGTH,

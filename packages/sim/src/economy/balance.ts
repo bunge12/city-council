@@ -112,6 +112,7 @@ export interface EconomyBalanceFile {
   otherSpending: { perResident: EconomyPrice; source: string; placeholder?: boolean; note?: string };
   landmarks: LandmarkFile[];
   stops: StopsFile;
+  busStations: { kinds: BusStationFile[]; _about?: string };
   lines: LinesFile;
 }
 
@@ -146,6 +147,7 @@ export interface StopsFile {
   spacingMetres: number;
   followMetres: number;
   max: number;
+  mostLines: number;
 }
 
 /** Bus stops with their prices in whole 2026 dollars (M6-03). */
@@ -162,6 +164,8 @@ export interface StopsBalance {
   followMetres: number;
   /** The most stops a city may hold. Stop ids run from 0 to one below it. */
   max: number;
+  /** The most lines that may call at one kerb stop (M6-23). A station takes its kind's `lines`. */
+  mostLines: number;
 }
 
 /** One landmark as economy.json writes it (M4-13). */
@@ -193,6 +197,23 @@ export interface Landmark {
   floorSpace: number;
   /** Whole dollars a year to keep, on the building upkeep line: its price times its upkeep share, rounded. */
   upkeepPerYear: number;
+}
+
+/** One kind of bus station as economy.json writes it (M6-23): a landmark's fields but its unlock, and the most lines that may call at it. */
+export interface BusStationFile extends Omit<LandmarkFile, "unlock"> {
+  lines: number;
+}
+
+/**
+ * One kind of bus station with its price in whole 2026 dollars (M6-23). A
+ * landmark's fields, with no unlock, so the code that prices a landmark's
+ * upkeep and clearing reads it as it reads one.
+ */
+export interface BusStationKind extends Landmark {
+  /** Its place in `ECONOMY.busStations`, which a station's building row stores as its type. */
+  index: number;
+  /** The most lines that may call at it. */
+  lines: number;
 }
 
 /** A development charge in 2026 dollars per square metre of floor space added. */
@@ -238,6 +259,8 @@ export interface Economy {
   landmarks: readonly Landmark[];
   /** Bus stops (M6-03). */
   stops: StopsBalance;
+  /** The kinds of bus station, by their type (M6-23). */
+  busStations: readonly BusStationKind[];
   /** Bus lines (M6-04). */
   lines: LinesBalance;
 }
@@ -335,6 +358,7 @@ function blockProblems(data: Record<string, unknown>, key: string, check: (block
 }
 
 const LANDMARK_KEYS = ["id", "name", "unlock", "width", "depth", "price", "floorSpace", "upkeepShare"];
+const STATION_KEYS = ["id", "name", "lines", "width", "depth", "price", "floorSpace", "upkeepShare"];
 
 /**
  * Problems with the landmark list (M4-13): each with a distinct id and
@@ -342,19 +366,24 @@ const LANDMARK_KEYS = ["id", "name", "unlock", "width", "depth", "price", "floor
  * (buildings.json) and no deeper than a zoning strip, a price, a floor
  * space and an upkeep share.
  */
-function landmarkProblems(value: unknown, toYear: number): string[] {
-  if (!Array.isArray(value)) return ["landmarks must be a list"];
+function landmarkProblems(value: unknown, toYear: number, list = "landmarks"): string[] {
+  const station = list !== "landmarks";
+  if (!Array.isArray(value)) return [`${list} must be a list`];
   const errors: string[] = [];
   const ids = new Set<unknown>();
   const unlocks = new Set<unknown>();
   value.forEach((entry: unknown, i) => {
-    const at = `landmarks[${i}]`;
+    const at = `${list}[${i}]`;
     if (!isRecord(entry)) return void errors.push(`${at} is not an object`);
     if (typeof entry["id"] !== "string" || entry["id"] === "" || ids.has(entry["id"])) errors.push(`${at}.id must be a name no other landmark has`);
     ids.add(entry["id"]);
     if (typeof entry["name"] !== "string" || entry["name"].trim() === "") errors.push(`${at}.name is missing`);
-    if (typeof entry["unlock"] !== "string" || unlocks.has(entry["unlock"])) errors.push(`${at}.unlock must be an unlock no other landmark has`);
-    unlocks.add(entry["unlock"]);
+    if (station) {
+      if (!Number.isSafeInteger(entry["lines"]) || (entry["lines"] as number) < 1) errors.push(`${at}.lines must be a whole number from 1`);
+    } else {
+      if (typeof entry["unlock"] !== "string" || unlocks.has(entry["unlock"])) errors.push(`${at}.unlock must be an unlock no other landmark has`);
+      unlocks.add(entry["unlock"]);
+    }
     const width = entry["width"];
     const depth = entry["depth"];
     if (!Number.isSafeInteger(width) || (width as number) < 1 || (width as number) > BUILDINGS_BALANCE.maxLotWidth) errors.push(`${at}.width must be a whole number of cells from 1 to ${BUILDINGS_BALANCE.maxLotWidth}`);
@@ -367,7 +396,7 @@ function landmarkProblems(value: unknown, toYear: number): string[] {
       errors.push(...sourceProblems(space, `${at}.floorSpace`), ...unknownKeys(space, ["squareMetres", ...WORDS], `${at}.floorSpace`));
     }
     errors.push(...shareRecordProblems(entry["upkeepShare"], `${at}.upkeepShare`, toYear));
-    errors.push(...unknownKeys(entry, LANDMARK_KEYS, at));
+    errors.push(...unknownKeys(entry, station ? STATION_KEYS : LANDMARK_KEYS, at));
   });
   return errors;
 }
@@ -379,7 +408,9 @@ function stopsProblems(value: unknown, toYear: number): string[] {
   for (const key of ["snapMetres", "spacingMetres", "followMetres"]) if (!isPositive(value[key])) errors.push(`stops.${key} must be a positive number of metres`);
   const max = value["max"];
   if (!Number.isSafeInteger(max) || (max as number) < 1 || (max as number) > 65535) errors.push("stops.max must be a whole number from 1 to 65,535");
-  errors.push(...unknownKeys(value, ["price", "upkeepPerYear", "snapMetres", "spacingMetres", "followMetres", "max"], "stops"));
+  const most = value["mostLines"];
+  if (!Number.isSafeInteger(most) || (most as number) < 1) errors.push("stops.mostLines must be a whole number from 1");
+  errors.push(...unknownKeys(value, ["price", "upkeepPerYear", "snapMetres", "spacingMetres", "followMetres", "max", "mostLines"], "stops"));
   return errors;
 }
 
@@ -539,8 +570,11 @@ export function checkEconomyBalance(data: unknown): string[] {
   );
   errors.push(...landmarkProblems(data["landmarks"], toYear));
   errors.push(...stopsProblems(data["stops"], toYear));
+  errors.push(
+    ...blockProblems(data, "busStations", (o) => [...landmarkProblems(o["kinds"], toYear, "busStations.kinds"), ...unknownKeys(o, ["_about", "kinds"], "busStations")]),
+  );
   errors.push(...linesProblems(data["lines"], toYear));
-  errors.push(...unknownKeys(data, ["generalEscalation", "startingGrant", "overdraft", "taxRates", "developmentCharges", "developmentChargeGrowth", "business", "value", "floorSpace", "eminentDomain", "expropriationRecords", "loans", "creditLimit", "otherSpending", "landmarks", "stops", "lines"], "the file"));
+  errors.push(...unknownKeys(data, ["generalEscalation", "startingGrant", "overdraft", "taxRates", "developmentCharges", "developmentChargeGrowth", "business", "value", "floorSpace", "eminentDomain", "expropriationRecords", "loans", "creditLimit", "otherSpending", "landmarks", "stops", "busStations", "lines"], "the file"));
   return errors;
 }
 
@@ -625,7 +659,23 @@ export function resolveEconomy(data: unknown): Economy {
       spacingMetres: file.stops.spacingMetres,
       followMetres: file.stops.followMetres,
       max: file.stops.max,
+      mostLines: file.stops.mostLines,
     },
+    busStations: file.busStations.kinds.map((k, index) => {
+      const price = at(k.price);
+      return {
+        index,
+        id: k.id,
+        name: k.name,
+        unlock: "",
+        lines: k.lines,
+        width: k.width,
+        depth: k.depth,
+        price,
+        floorSpace: k.floorSpace.squareMetres,
+        upkeepPerYear: Math.round(price * k.upkeepShare.share),
+      };
+    }),
     lines: {
       busPrice: at(file.lines.busPrice),
       mostBuses: file.lines.mostBuses,
