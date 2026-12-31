@@ -2604,7 +2604,6 @@ State and commands came in #1057. The tool, the drawing and the bulldozer came i
 - **The ground a stop serves.** With the stop tool on, the ground within 400 m of every stop is tinted blue with a line round the outside, and the ghost's own circle is drawn over it. With no tool on, a stop under the pointer shows its circle. Asked for by the project owner on 30 December 2026. The 400 m is a straight line, a quarter mile, the usual planning figure, and is only drawn for now. M6-09 brings the sim's own `modes.bus.accessMetres`, and the circle takes its size from that.
 - **Reading one.** With no tool on, the pointer over a stop says the road it serves and its lines. Riders join in M6-17.
 
-<<<<<<< HEAD
 #### A main road at a junction
 
 Added on 30 December 2026 (M6-25, #1098). Artur asked for the Traffic lights tool to be renamed Road signs and to get a third choice: one road is the main road, gets no sign and drives through without a delay, and the other roads yield to it and wait. It isn't about buses. It sits here because M5.7 is closed.
@@ -2620,17 +2619,16 @@ Added on 30 December 2026 (M6-25, #1098). Artur asked for the Traffic lights too
 - **A junction's delay is now by the way a car enters.** The assignment job, the turn costs and the travel table charge the yielding roads and not the main one. The time a bus takes between stops (M6-08) follows the same rule: a bus that drives along the main road pays no delay at that junction.
 - **Drawn.** Only the yielding roads have signs. Drawn cars on the main road do not take turns. They slow only for a car already crossing. Cars on the others wait until none is coming within 80 m along the main road, and after 20 seconds of waiting the main road's cars let one in, so no road is stuck on screen.
 - **The tool.** Pointing at a junction says what it has and what that costs. A click opens a card beside it with the three choices and the average wait for a car with each, in the period picked for the traffic overlay.
-=======
+
 #### Bus lines as built
 
 State and commands came in #1058. The tool and the panel came in #1060.
 
 - **Drawing one.** The Bus line tile or the comma key turns the tool on, and every stop gets a ring, since a sign is too small to point at from high up. Each click on a stop adds it. A click on a road where there is no stop places one first, at the stop tool's price and with its refusals. A click on the first stop closes a loop, and a stop clicked after that joins the loop before it closes. A right click takes the last step back. Enter or a double click sends the line, and Escape drops it.
-- **The ribbon.** The draft is drawn along the quickest roads between its stops in the colour the sim will give it, out on one side of the road and back on the other, so a one-way street on the way back shows. Its stops are numbered. This is the client's own route. The sim's path is in state from M6-08, and buses are drawn on it in M6-14.
-- **The panel.** The Lines button in the top bar opens it, and a line just made opens it too. A line's row has its colour, name, stops, length, buses, a dash for the wait, and why it is not running or which stops no road joins. The length is one way, or once round a loop.
+- **The ribbon.** The draft is drawn along the quickest roads between its stops in the colour the sim will give it, out on one side of the road and back on the other, so a one-way street on the way back shows. Its stops are numbered. This is the client's own route. A line already made is drawn along the path the sim landed for it (#1062), which is the one its buses take, and along the client's route until its first landing or after a change to its stops or its roads. Buses are drawn on the sim's path in M6-14.
+- **The panel.** The Lines button in the top bar opens it, and a line just made opens it too. A line's row has its colour, name, stops, length, buses, wait, and why it is not running or which stops no road joins. The length is one way, or once round a loop, on the sim's path once it has landed. The wait is the sim's, "wait 4 min 05 s". It is a dash until the line's first landing, while the line does not run, and where it is broken. When the sim turns a line back at a stop the client can route past, because a hop takes over 15 minutes or its road is newer than the last landing, the row says which stop.
 - **Changing one.** Selecting a line opens it under its row and draws it on the map. Buses go up and down one at a time with the price on the button. It can be renamed, given another of the 12 colours, and deleted after a confirm. Its stops can be dragged into another order or moved with the arrow keys, and taken off down to two. A stop's name moves the camera to it. "Add stops" picks the tool up with the line as the draft, and a loop stays a loop.
 - **Not undone and not planned.** Undo does not cover a line's commands, and a plan holds no lines, so the tool works at once with the Plan switch on.
->>>>>>> origin/main
 
 #### Line paths as built
 

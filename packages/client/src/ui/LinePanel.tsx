@@ -5,7 +5,7 @@ import { openStops, stopPoint } from "../tools/line-routes";
 import { formatDistance } from "../tools/route-tool";
 import { formatMoneyShort } from "./format";
 import { useServices, useSim } from "./hooks";
-import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, moved, stopsToSend, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
+import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, moved, stopsToSend, turnsBackText, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
 import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 
 // The bus line panel (M6-06, PRD "Buses"): every line of the city, and the
@@ -14,8 +14,9 @@ import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 // what the sim answered. The line selected is drawn on the map in its
 // colour, its stops numbered as the list here numbers them (main.ts).
 //
-// Lengths are the client's own routes (tools/line-routes.ts) until M6-08
-// lands the sim's, and so is the wait's dash.
+// A line's length and wait are the sim's, from the last landing (M6-08).
+// Until a line's first one its length is the client's own route
+// (tools/line-routes.ts) and its wait a dash.
 
 /** Milliseconds a frame the panel gives to routing lines whose lengths are not known. */
 const ROUTING_MS = 6;
@@ -129,12 +130,13 @@ function LineStops({ line, send }: { line: LineEntry; send: Send }) {
 
   const state = mirror.state;
   const points = line.open.map((id) => (state ? stopPoint(state.stops, id) : null));
+  const landed = state ? lineRoutes.landed(state, line.id) : null;
   return (
     <ol className="line-stops" id="line-stops" ref={list} data-stops={key}>
       {line.open.map((stop, i) => {
         const before = points[i - 1];
         const here = points[i];
-        const hop = i > 0 && before && here ? lineRoutes.hop(before, here) : null;
+        const hop = i > 0 && before && here ? (landed && !landed.broken ? landed.hops[i - 1] : lineRoutes.hop(before, here)) : null;
         const dragged = drag?.from === i;
         // Where a drop now would put it: under the row there when it goes down, over it when it goes up.
         const below = drag !== null && drag.to > drag.from && drag.to === i;
@@ -252,9 +254,9 @@ function LineDetail({ line }: { line: LineEntry }) {
 /** One line in the list. */
 function LineItem({ line, selected }: { line: LineEntry; selected: boolean }) {
   const why = whyNotRunning(line);
-  const broken = why === null ? brokenText(line.broken) : null;
+  const broken = why === null ? (brokenText(line.broken) ?? turnsBackText(line.turnsBack)) : null;
   return (
-    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))}>
+    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))} data-wait={line.wait === null ? undefined : String(line.wait)}>
       <button type="button" className="line-row" aria-expanded={selected} onClick={() => selectLine(selected ? null : line.id)}>
         <span className="line-swatch" style={{ background: lineCss(line.colour) }} />
         <span className="line-name">{line.name}</span>
@@ -270,6 +272,7 @@ function LinesBody() {
   const { mirror, lineRoutes, lineTool } = useServices();
   useSim((s) => s?.lines ?? null);
   useSim((s) => s?.stops ?? null);
+  useSim((s) => s?.linePaths ?? null);
   useSim(() => lineRoutes.version());
   const selected = useUi((s) => s.lineSelected);
   // Lengths are worked out a few milliseconds a frame, so a road built with the panel open does not hold the page.

@@ -3,12 +3,18 @@
 import { describe, expect, it } from "vitest";
 import {
   LINES_BALANCE,
+  applyAssignment,
+  assignmentInput,
   createBareState,
   creditMilestones,
   fundCity,
   leastUsedColour,
   lineRows,
+  lineWait,
   planPlaceStop,
+  runAssignment,
+  segmentEnds,
+  segmentTypeId,
   step,
   submit,
   type CommandResult,
@@ -18,7 +24,7 @@ import { segPath, type RoadNet } from "../src/render/road-geometry";
 import { LineRoutes, hopCentreLine, linePoints, openStops } from "../src/tools/line-routes";
 import { INITIAL_LINE_TOOL, LineToolController, TOO_FEW_STOPS, clickOnStop, draftColour, nearestStop, type LineHover, type LineToolState } from "../src/tools/line-tool";
 import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
-import { LINE_COLOURS, brokenText, dropIndex, lineEntries, lineFigures, lineToolLines, moved, stopsToSend, whyNotRunning } from "../src/ui/line-rows";
+import { LINE_COLOURS, brokenText, dropIndex, lineEntries, lineFigures, lineToolLines, moved, stopsToSend, turnsBackText, whyNotRunning } from "../src/ui/line-rows";
 
 // Seed 2026 has a dry, nearly flat square from (4100, 4400) to (4700, 5000) (road-geometry.test.ts).
 const SEED = 2026;
@@ -49,6 +55,9 @@ function block(): SimState {
 }
 
 const routesOf = (state: SimState, version = () => 0) => new LineRoutes(() => state.roads as unknown as RoadNet, version);
+
+/** Lands an assignment job run on `state` as it is, as a game day's does. */
+const land = (state: SimState) => applyAssignment(state, runAssignment(assignmentInput(state)));
 
 /** The tool on `state`. Commands wait in `held` until `flush`, as they do for a tick in the page. */
 function toolOn(state: SimState) {
@@ -144,6 +153,71 @@ describe("the way a line runs", () => {
     expect(routes.measure(points, false).broken).toEqual([2, 3]);
     version++;
     expect(routes.measure(points, false).broken).toBeNull();
+  });
+});
+
+describe("the path the sim landed for a line (M6-08)", () => {
+  it("is null until a landing, then has the same hops and metres as the client's own route here", () => {
+    const state = block();
+    must(state, "CreateLine", { stops: [0, 1, 2] });
+    must(state, "CreateLine", { stops: [0, 1, 2, 3, 0] });
+    const routes = routesOf(state);
+    expect(routes.landed(state, 0)).toBeNull();
+    land(state);
+    for (const [id, list] of [[0, [0, 1, 2]], [1, [0, 1, 2, 3, 0]]] as const) {
+      const landed = routes.landed(state, id);
+      const { points, loop } = linePoints(state, list);
+      const own = routes.drive(points, loop);
+      expect(landed).toMatchObject({ broken: false });
+      expect(landed?.hops.map((h) => h.segments)).toEqual(own.map((h) => h?.segments));
+      landed?.hops.forEach((h, i) => expect(h.distance).toBeCloseTo(own[i]?.distance ?? -1, 0));
+    }
+    // Read again with nothing changed, it is the same answer and not a new one.
+    expect(routes.landed(state, 0)).toBe(routes.landed(state, 0));
+  });
+
+  it("draws a hop on a bend from stop to stop", () => {
+    const state = createBareState(SEED);
+    creditMilestones(state);
+    fundCity(state, 1_000_000_000);
+    must(state, "BuildRoad", { from: { x: 4200, z: 4500 }, to: { x: 4600, z: 4800 }, control: { x: 4600, z: 4500 }, type: "street" });
+    for (const [x, z] of [[4320, 4515], [4585, 4680]] as const) must(state, "PlaceStop", { x, z });
+    must(state, "CreateLine", { stops: [0, 1] });
+    land(state);
+    const [hop] = routesOf(state).landed(state, 0)?.hops ?? [];
+    if (!hop) throw new Error("no hop");
+    const line = hopCentreLine(state.roads as unknown as RoadNet, hop, () => () => 0, 25);
+    const n = line.length;
+    // Within the eighth of a metre a stop's place is kept to.
+    expect(Math.hypot((line[0] ?? 0) - (state.stops.x[0] ?? 0), (line[2] ?? 0) - (state.stops.z[0] ?? 0))).toBeLessThan(0.3);
+    expect(Math.hypot((line[n - 3] ?? 0) - (state.stops.x[1] ?? 0), (line[n - 1] ?? 0) - (state.stops.z[1] ?? 0))).toBeLessThan(0.3);
+  });
+
+  it("is given up when a road on it goes, until the next landing finds another way, and when the line's stops change", () => {
+    const state = block();
+    must(state, "CreateLine", { stops: [0, 1] });
+    land(state);
+    let version = 0;
+    const routes = routesOf(state, () => version);
+    expect(routes.landed(state, 0)).not.toBeNull();
+    // A street up from the corner splits nothing on the path, and leaves it as it was.
+    must(state, "BuildRoad", { from: { x: 4440, z: 4500 }, to: { x: 4440, z: 4400 }, type: "street" });
+    version++;
+    expect(routes.landed(state, 0)?.hops[0]?.distance).toBeCloseTo(220, 0);
+    must(state, "SetLineStops", { line: 0, stops: [0, 3] });
+    expect(routes.landed(state, 0)).toBeNull();
+    land(state);
+    expect(routes.landed(state, 0)?.hops[0]?.distance).toBeCloseTo(220, 0);
+    // From the north street to the south one, the east street goes: the path no longer joins up.
+    must(state, "SetLineStops", { line: 0, stops: [0, 2] });
+    land(state);
+    const across = routes.landed(state, 0)?.hops[0]?.segments[1] ?? -1;
+    must(state, "BulldozeRoad", { segments: [across], ends: [segmentEnds(state.roads, across)], types: [segmentTypeId(state.roads, across)] });
+    version++;
+    expect(routes.landed(state, 0)).toBeNull();
+    // The one-way is reached only from its east end, so the next landing finds no way.
+    land(state);
+    expect(routes.landed(state, 0)).toMatchObject({ broken: true, hops: [] });
   });
 });
 
@@ -396,6 +470,54 @@ describe("the line panel", () => {
     expect(whyNotRunning(short)).toBe("Not running: it has one stop left");
     must(state, "RemoveStop", { stop: 0 });
     expect(whyNotRunning(lineEntries(state, routesOf(state)).entries[1] ?? short)).toBe("Not running: it has no stops left");
+  });
+
+  it("shows the wait from a line's first landing, halved by a second bus at once, and a dash once the line does not run", () => {
+    const state = block();
+    must(state, "CreateLine", { stops: [0, 1, 2, 3, 0] });
+    let version = 0;
+    const routes = routesOf(state, () => version);
+    const figures = () => {
+      const [line] = lineEntries(state, routes).entries;
+      if (!line) throw new Error("a line expected");
+      return line;
+    };
+    expect(figures().wait).toBeNull();
+    land(state);
+    const one = figures();
+    expect(one.wait).toBe(lineWait(state, 0));
+    expect(one.wait).toBeGreaterThan(80);
+    expect(lineFigures(one)).toMatch(/^4 stops, loop · 880 m · 1 bus · wait \d+ min \d\d s$/);
+    must(state, "SetLineBuses", { line: 0, buses: 2 });
+    expect(Math.abs((figures().wait ?? 0) - (one.wait ?? 0) / 2)).toBeLessThanOrEqual(0.5);
+    // Left with one stop, it does not run, and the wait it had goes at once.
+    must(state, "RemoveStop", { stop: 1 });
+    must(state, "RemoveStop", { stop: 2 });
+    must(state, "RemoveStop", { stop: 3 });
+    version++;
+    expect(figures()).toMatchObject({ running: false, wait: null });
+  });
+
+  it("says where the buses turn back when the sim found no way on and the copy's roads have one", () => {
+    const state = block();
+    must(state, "BuildRoad", { from: { x: 4560, z: 4500 }, to: { x: 4680, z: 4500 }, type: "street" });
+    must(state, "PlaceStop", { x: 4620, z: 4500 });
+    must(state, "CreateLine", { stops: [0, 1, 4] });
+    land(state);
+    let version = 0;
+    const routes = routesOf(state, () => version);
+    const [cut] = lineEntries(state, routes).entries;
+    expect(cut).toMatchObject({ broken: [2, 3], wait: null, turnsBack: null });
+    // Joined up: the buses still turn back until the next landing.
+    must(state, "BuildRoad", { from: { x: 4440, z: 4500 }, to: { x: 4560, z: 4500 }, type: "street" });
+    version++;
+    const [joined] = lineEntries(state, routes).entries;
+    expect(joined).toMatchObject({ broken: null, wait: null, turnsBack: 2 });
+    expect(turnsBackText(joined?.turnsBack ?? null)).toBe("Buses turn back at stop 2: the way on is too long, or not open yet");
+    land(state);
+    const [whole] = lineEntries(state, routes).entries;
+    expect(whole).toMatchObject({ broken: null, turnsBack: null });
+    expect(whole?.wait).toBeGreaterThan(0);
   });
 
   it("routes a few lines at a time, showing each one's last length until its turn", () => {

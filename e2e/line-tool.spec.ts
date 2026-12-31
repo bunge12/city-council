@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { LINES_BALANCE, createState, creditMilestones, fundCity, serialize, step, submit, type SimState } from "../packages/sim/src/index";
+import { LINES_BALANCE, MORNING_PEAK, TIME_BALANCE, TRAFFIC_PERIODS, createState, creditMilestones, fundCity, serialize, step, submit, type SimState } from "../packages/sim/src/index";
 import { SEED, groundAt } from "./road-fixtures";
 import { frames, openCity, settle } from "./helpers";
 
@@ -23,10 +23,16 @@ interface Lines {
   stops: ArrayLike<number>;
   names: readonly string[];
 }
+interface LinePaths {
+  from: ArrayLike<number>;
+  hopFirst: ArrayLike<number>;
+  hopCount: ArrayLike<number>;
+  hopTime: ArrayLike<number>;
+}
 declare const window: {
   cityCouncil: {
     advance(steps: number): Promise<number>;
-    mirror: { state: { lines: Lines; stops: { flags: ArrayLike<number>; x: ArrayLike<number>; z: ArrayLike<number> } } | null };
+    mirror: { state: { lines: Lines; linePaths: LinePaths; stops: { flags: ArrayLike<number>; x: ArrayLike<number>; z: ArrayLike<number> } } | null };
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void }; project(x: number, y: number, z: number): { x: number; y: number } }>;
   };
 };
@@ -109,6 +115,13 @@ async function click(page: Page, at: readonly [number, number]): Promise<void> {
 
 const stop = (n: number): readonly [number, number] => STOPS[n] as readonly [number, number];
 const advance = (page: Page) => page.evaluate(() => window.cityCouncil.advance(1));
+
+/** Sets the game's speed as the clock's buttons do, with the step that applies it. */
+async function setSpeed(page: Page, speed: number): Promise<void> {
+  await page.getByRole("group", { name: "Game speed" }).getByRole("button", { name: speed === 0 ? "Pause" : `${speed}x`, exact: true }).click();
+  await advance(page);
+  await expect(page.locator("#sim-speed")).toHaveText(speed === 0 ? "paused" : `${speed}x`);
+}
 
 const lines = (page: Page) =>
   page.evaluate(() => {
@@ -203,6 +216,36 @@ test("draws a line of four stops, a loop and a line through a stop it places, ea
     await expect.poll(() => marks(page)).toEqual([0, 1, 2, 3]);
     await expect(page.locator("#line-stops li[data-stop]")).toHaveCount(4);
     await attach(page, testInfo, "a line selected in the panel");
+  });
+
+  await test.step("the wait is a dash until a landing, then the morning round trip over the line's buses", async () => {
+    await expect(row(0).locator(".line-figures")).toHaveText(/ · wait –$/);
+    // Two game days at 1x, then paused again: the next job starts within one, and its last part lands a day later.
+    await setSpeed(page, 1);
+    await page.evaluate((steps) => window.cityCouncil.advance(steps), 2 * TIME_BALANCE.ticksPerDay);
+    await setSpeed(page, 0);
+    const landed = () => page.evaluate(() => window.cityCouncil.mirror.state?.linePaths.from[0] ?? -1);
+    await expect.poll(landed).toBeGreaterThanOrEqual(0);
+    const trip = await page.evaluate(([periods, morning]) => {
+      const p = window.cityCouncil.mirror.state?.linePaths;
+      if (!p) throw new Error("no city");
+      let seconds = 0;
+      for (let h = p.hopFirst[0] ?? 0; h < (p.hopFirst[0] ?? 0) + (p.hopCount[0] ?? 0); h++) seconds += p.hopTime[h * periods + morning] ?? 0;
+      return seconds;
+    }, [TRAFFIC_PERIODS, MORNING_PEAK] as const);
+    const text = (seconds: number) => ` · wait ${seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`}`;
+    await expect(row(0).locator(".line-figures")).toHaveText(`4 stops · 600 m · 1 bus${text(Math.round(trip))}`);
+    // The ribbon is on the path that landed: three hops each way still.
+    await expect.poll(() => page.evaluate(() => document.body.dataset["lineRibbons"])).toBe("6");
+    await attach(page, testInfo, "the wait after a landing");
+    // A second bus halves it at once, with no landing.
+    await page.locator("#line-bus-more").click();
+    await advance(page);
+    await expect(row(0).locator(".line-figures")).toHaveText(`4 stops · 600 m · 2 buses${text(Math.round(trip / 2))}`);
+    await attach(page, testInfo, "the wait with a second bus");
+    await page.locator("#line-bus-less").click();
+    await advance(page);
+    await expect(row(0)).toHaveAttribute("data-buses", "1");
   });
 
   await test.step("a bus is added and taken off", async () => {
