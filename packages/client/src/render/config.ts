@@ -688,7 +688,7 @@ export const ROADS = {
    * only. The sim's `junctionTypeOf` says which junctions get them (#488,
    * from `junctions` in the sim's traffic.json): a traffic light on each
    * road that brings traffic in at signals, and a yield sign on each at
-   * priority. They stand `kerbGap` metres outside the kerb on the right of
+   * priority, or on each but the main road's two where there is one (M6-25). They stand `kerbGap` metres outside the kerb on the right of
    * the incoming traffic, `setback` metres back from the crossing.
    */
   props: {
@@ -1410,6 +1410,8 @@ export const CARS = {
   laneTolerance: 1.4,
   /** Metres before a junction's stop line within which a car joins its turn there. */
   junctionApproach: 30,
+  /** How far before the stop line a car on a main road counts as coming, for the cars that yield to it (M6-25), metres: what it drives while one of them starts off and gets across. */
+  mainRoadApproach: 80,
   /** Metres short of the stop line a held car stops, past half its length. */
   stopShort: 1,
   /** Real seconds a car held at a junction waits before it goes regardless, so no junction stops for good. */

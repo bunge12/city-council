@@ -118,7 +118,7 @@ export function town(places: readonly Place[], outside = true, travelSeconds?: n
   const input: TripsInput = {
     nodeX: Float64Array.from(nodeX),
     nodeZ: Float64Array.from(nodeZ),
-    nodeFlags: new Uint8Array(nodes).fill(NODE_ALIVE),
+    nodeFlags: new Int32Array(nodes).fill(NODE_ALIVE),
     segA: Int32Array.from(segA),
     segB: Int32Array.from(segB),
     segType: new Uint8Array(segs).fill(STREET),

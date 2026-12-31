@@ -2946,6 +2946,40 @@ kbd {
   margin: 0;
 }
 
+/* The road signs tool's card (M6-25), beside the junction it is for. */
+.junction-card {
+  position: absolute;
+  width: 250px;
+  box-sizing: border-box;
+}
+
+.junction-card .detail {
+  color: var(--ink-soft);
+}
+
+.junction-choices {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.junction-choices button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.junction-choices .seconds {
+  font-variant-numeric: tabular-nums;
+}
+
+.junction-main {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 8px;
+}
+
 /* The bus line panel (M6-06): a row a line, the selected one opened under its row. */
 .lines-top {
   display: flex;

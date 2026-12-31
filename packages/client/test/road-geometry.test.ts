@@ -84,6 +84,7 @@ import {
   type MeshArrays,
   type RoadNet,
 } from "../src/render/road-geometry";
+import { giveMainRoad } from "./main-road-net";
 import { sameLevelCrossing } from "./same-level-saves";
 
 /** The road type with id `id`. */
@@ -1065,6 +1066,16 @@ describe("crossings and props (issue 87)", () => {
     ]);
     expect(propsOf(cross, "signals")).toHaveLength(4);
     expect(propsOf(cross, "yields")).toHaveLength(0);
+    // With a main road (M6-25), only the roads that give way to it have a sign.
+    const node = cross.nodeX.findIndex((x, n) => x === 4300 && cross.nodeZ[n] === 4550);
+    const [a, b] = (junctionAt(cross, node)?.segs ?? []).filter((s) => cross.nodeX[cross.segA[s] ?? -1] === cross.nodeX[cross.segB[s] ?? -1]);
+    giveMainRoad(cross, node, a ?? -1, b ?? -1);
+    expect(propsOf(cross, "signals")).toHaveLength(0);
+    const signs = propsOf(cross, "yields");
+    expect(signs).toHaveLength(2);
+    const [w, e] = signs.map((s) => s.x).sort((a, b) => a - b);
+    expect(w, "on the street, either side of the avenue").toBeLessThan(4300);
+    expect(e).toBeGreaterThan(4300);
     // A dead end and a bend get none.
     const bend = city([
       [[4150, 4450], [4250, 4450]],
