@@ -33,7 +33,7 @@ import type { BusTripState } from "./transit/bus-trips";
 import type { LineCrowdState } from "./transit/crowding";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 63;
+export const PROTOCOL_VERSION = 64;
 
 // ---- Client to sim ----
 
@@ -147,7 +147,7 @@ export interface AskZoneWalkingMessage {
 /**
  * Asks for up to `count` picks of the people on foot in period `period` in
  * and out of the traffic zones `zones`, the sim's `zoneWalks` (M6-15,
- * protocol version 63). `id` is the client's own, echoed in the answer.
+ * protocol version 64). `id` is the client's own, echoed in the answer.
  */
 export interface AskZoneWalksMessage {
   v: typeof PROTOCOL_VERSION;

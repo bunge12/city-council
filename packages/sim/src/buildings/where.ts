@@ -33,7 +33,7 @@
 // and followed across a change of roads from its own first column, so a
 // building whose back road goes is lost like one whose front road goes.
 
-import { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_ARRAYS, BUILDING_LANDMARK, BUILDING_VACANT, type BuildingState } from "./buildings";
+import { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_ARRAYS, BUILDING_LANDMARK, BUILDING_STATION, BUILDING_VACANT, type BuildingState } from "./buildings";
 import { noteColumns, noteFrontColumns, noteLandValueBox, segmentsNear } from "./candidates";
 import { noteBuildingChanged } from "./changes";
 import { buildingJobs, lotJobs } from "./jobs";
@@ -1237,8 +1237,10 @@ export interface BuildingInfo {
   /** Whether it stands vacant, and whether it is abandoned (M3-24), from its flags. Not columns: the readout and the renderer read them (M3-17). */
   vacant: boolean;
   abandoned: boolean;
-  /** Whether it is a landmark, whose `type` is its place in `ECONOMY.landmarks`, not in `BUILDING_TYPES` (M4-13). */
+  /** Whether it is a landmark, whose `type` is its place in `ECONOMY.landmarks`, not in `BUILDING_TYPES` (M4-13), or a bus station. */
   landmark: boolean;
+  /** Whether it is a bus station, beside `landmark`, whose `type` is its place in `ECONOMY.busStations` (M6-23). */
+  station: boolean;
 }
 
 /** Building `id` with its lot's corners, or null if there is no such building. */
@@ -1248,7 +1250,7 @@ export function buildingInfo(state: SimState, id: number): BuildingInfo | null {
   const { bi, cellIndex } = indexOf(state);
   const row = Object.fromEntries(BUILDING_ARRAYS.filter((key) => key !== "flags").map((key) => [key, b[key][id] ?? 0])) as Omit<
     BuildingInfo,
-    "id" | "jobs" | "value" | "corners" | "chunk" | "vacant" | "abandoned" | "landmark"
+    "id" | "jobs" | "value" | "corners" | "chunk" | "vacant" | "abandoned" | "landmark" | "station"
   >;
   const flags = b.flags[id] ?? 0;
   return {
@@ -1261,5 +1263,6 @@ export function buildingInfo(state: SimState, id: number): BuildingInfo | null {
     vacant: (flags & BUILDING_VACANT) !== 0,
     abandoned: (flags & BUILDING_ABANDONED) !== 0,
     landmark: (flags & BUILDING_LANDMARK) !== 0,
+    station: (flags & BUILDING_STATION) !== 0,
   };
 }
