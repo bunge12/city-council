@@ -311,14 +311,7 @@ export const BUS_STOPS = {
  * under the pointer (render/stop-areas.ts). Lengths are metres.
  */
 export const STOP_AREAS = {
-  /**
-   * How far people walk to a stop, in a straight line. A quarter mile, the
-   * usual planning figure for a bus stop. It is only drawn: nothing in the
-   * sim reads it. When the bus joins the split (M6-09) the sim's own figure,
-   * `modes.bus.accessMetres`, takes its place here.
-   */
-  metres: 400,
-  /** Corners of a circle. */
+  /** Corners of a circle. The radius is the sim's walk to a stop, `modes.bus.accessMetres` (M6-09). */
   sides: 96,
   /** The widest ring of triangles, for the tint to follow the hills. */
   step: 40,

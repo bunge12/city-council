@@ -10,10 +10,11 @@
 // line; where it reaches the rim they can end a few tenths of a metre apart,
 // since a circle is drawn with straight sides.
 //
-// The walk is a straight line, as the split is to measure it from a zone's
-// centre to a stop (M6 spec, issue 09).
+// The walk is a straight line, `modes.bus.accessMetres` long, as the split
+// measures it from a zone's centre to a stop (M6-09, transit/bus-trips.ts).
 
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
+import { TRAFFIC_BALANCE } from "@city-council/sim";
 import { STOP_AREAS } from "./config";
 import { keepNormalUnder } from "./pipeline";
 import { hazeLess } from "./sky";
@@ -149,7 +150,7 @@ export function createStopAreaLayer(scene: Scene, height: (x: number, z: number)
     let areas = 0;
     return {
       set(points: readonly StopPoint[]) {
-        const list = stopAreas(points, STOP_AREAS.metres);
+        const list = stopAreas(points, TRAFFIC_BALANCE.modes.bus.accessMetres.value);
         areas = list.length;
         const a = buildStopAreas(list, height);
         const position = new BufferAttribute(a.positions, 3);

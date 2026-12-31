@@ -100,7 +100,8 @@ import { NO_ROUTE_SECONDS, TRAVEL_ZONES, readableTravelTimes } from "../travel-t
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { LOAD_UNITS, TRADE_GOODS, tradeIndex } from "./trade-figures";
 import { tradeOf, type TradeBalance } from "./trade";
-import { SHARE_UNITS, WEALTH_BANDS, modeSplitterOf, splitPairBands, type ModeSplitter } from "./modes";
+import { SHARE_UNITS, WEALTH_BANDS, modeSplitterOf, splitPairBandsWithBus, type ModeSplitter } from "./modes";
+import type { BusSearch } from "../transit/bus-trips";
 import { NO_ZONE, STREET_SECONDS_PER_METRE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, buildTrafficZonesFrom, zoneLotsOf, type TrafficZones } from "./zones";
 
 /** The classes of trip, each a table of its own. */
@@ -183,6 +184,8 @@ export interface TripTable {
   unservedCars: Float64Array;
   /** The people who walk, by pair, in each period (M6-07). */
   walking: WalkingTrips;
+  /** The people who take the bus, by pair, in each period (M6-09), in the walking table's shape. Every pair's way by bus is found from its origin (transit/bus-trips.ts). Left out, none: a table built by hand of cars alone. */
+  bus?: WalkingTrips;
 }
 
 /** A class's table with no pairs. */
@@ -634,16 +637,23 @@ export function weighed(n: Nearest, shopWorkers: Float64Array): { dest: number[]
  * split between the modes by its shares there (M6-07), the drivers as cars
  * and the walkers as people, spread over the periods by `share`.
  */
+/** The bus's perceived seconds from one origin to each zone (M6-09): its search run from there, or a row kept from it. */
+interface BusCosts {
+  secondsTo(d: number): number;
+}
+
 function addSplit(
-  out: { dest: number; cars: number[]; walkers: number[] }[],
+  out: { dest: number; cars: number[]; walkers: number[]; riders: number[] }[],
   splitter: ModeSplitter,
   o: number,
   dest: readonly number[],
   weight: readonly number[],
   bandTrips: readonly number[],
-  /** Scratch for `splitPairBands`. */
+  /** Scratch for `splitPairBandsWithBus`. */
   shares: Uint16Array,
   share: readonly number[],
+  /** The bus's costs from `o` (M6-09), or null where no line runs. */
+  bus: BusCosts | null,
 ): void {
   const perCar = TRAFFIC_BALANCE.trips.peoplePerCar.values.shopping;
   let total = 0;
@@ -652,17 +662,20 @@ function addSplit(
     const d = dest[i] ?? 0;
     let drive = 0;
     let walk = 0;
-    splitPairBands(splitter, o, d, shares);
+    let ride = 0;
+    splitPairBandsWithBus(splitter, o, d, bus ? bus.secondsTo(d) : Infinity, shares);
     for (let band = 0; band < WEALTH_BANDS; band++) {
       const trips = bandTrips[band] ?? 0;
       if (trips <= 0) continue;
       const day = (trips * (weight[i] ?? 0)) / total;
-      drive += day * (shares[2 * band] ?? 0);
-      walk += day * (shares[2 * band + 1] ?? 0);
+      drive += day * (shares[3 * band] ?? 0);
+      walk += day * (shares[3 * band + 1] ?? 0);
+      ride += day * (shares[3 * band + 2] ?? 0);
     }
     const cars = drive / SHARE_UNITS / perCar;
     const walkers = walk / SHARE_UNITS;
-    out.push({ dest: d, cars: share.map((s) => round(cars * s * CAR_UNITS)), walkers: share.map((s) => round(walkers * s * CAR_UNITS)) });
+    const riders = ride / SHARE_UNITS;
+    out.push({ dest: d, cars: share.map((s) => round(cars * s * CAR_UNITS)), walkers: share.map((s) => round(walkers * s * CAR_UNITS)), riders: share.map((s) => round(riders * s * CAR_UNITS)) });
   }
 }
 
@@ -787,7 +800,7 @@ export function tripZonesOf(input: TripsInput): TrafficZones {
  * `input`, which it does not change: the same input gives the same bytes on
  * every host and every run.
  */
-export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(input), trade?: TradeBalance): TripTable {
+export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(input), trade?: TradeBalance, bus: BusSearch | null = null): TripTable {
   const B = TRAFFIC_BALANCE;
   const nodePiece = piecesOf(input);
   const zp = zonePiecesOf(zones, nodePiece);
@@ -836,8 +849,33 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   // --- The split between modes (M6-07, modes.ts).
   const travelOf = travelZonesOf(zones, input.nodeX, input.nodeZ);
   const splitter = modeSplitterFor(input, zones, working, travelOf);
-  // By band, driving's share and walking's (`splitPairBands`).
-  const bandShares = new Uint16Array(2 * WEALTH_BANDS);
+  // By band, driving's share, walking's and the bus's (`splitPairBandsWithBus`).
+  const bandShares = new Uint16Array(3 * WEALTH_BANDS);
+
+  // Each zone's office freight and shop workers, for shopping and freight below; the shop zones' bus costs are kept from the commutes' searches.
+  const freightRate = officeFreightRates();
+  const officeFreight = new Float64Array(TRAFFIC_ZONES);
+  const shopWorkers = new Float64Array(TRAFFIC_ZONES);
+  for (let id = 0; id < buildingFlags.length; id++) {
+    if (((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
+    const people = working[id] ?? 0;
+    if (people === 0) continue;
+    const type = buildingType[id] ?? 0;
+    const zone = zoneOf[id] ?? NO_ZONE;
+    const freight = people * (freightRate[type] ?? 0);
+    if (zone === NO_ZONE) {
+      dropped[2] = (dropped[2] ?? 0) + freight;
+      continue;
+    }
+    officeFreight[zone] = (officeFreight[zone] ?? 0) + freight;
+    if (SHOP[type] === 1) shopWorkers[zone] = (shopWorkers[zone] ?? 0) + people;
+  }
+  // By shop zone: its place in a row of bus costs, -1 for a zone with no shop (M6-09).
+  const shopIndex = new Int32Array(TRAFFIC_ZONES).fill(-1);
+  let shopCount = 0;
+  for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopWorkers[z] ?? 0) > 0) shopIndex[z] = shopCount++;
+  // By origin the commutes searched from: the bus's seconds to each shop zone, so shopping need not search from it again.
+  const busToShops = new Map<number, Float64Array>();
 
   // By work zone and wealth band, `zone * WEALTH_BANDS + band`: the workers on day hours and the workers on shifts, kept apart so each sum is taken in pop order alone.
   const sum = new Float64Array(TRAFFIC_ZONES * WEALTH_BANDS);
@@ -850,6 +888,8 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   const pairShift: number[] = [];
   const walkCount: number[] = [];
   const walkShift: number[] = [];
+  const busCount: number[] = [];
+  const busShift: number[] = [];
   for (let a = 0; a < TRAFFIC_ZONES; a++) {
     if ((perOrigin[a] ?? 0) === (perOrigin[a + 1] ?? 0)) {
       pairFirst[a + 1] = pairTo.length;
@@ -868,24 +908,36 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
       else sum[at] = (sum[at] ?? 0) + (commuteWorkers[p] ?? 0);
     }
     touched.sort((x, y) => x - y);
+    // The bus from the home zone: a zone it reaches reaches it back, so the way home is there too (transit/bus-trips.ts).
+    bus?.from(a);
+    if (bus) {
+      const row = new Float64Array(shopCount);
+      for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopIndex[z] ?? -1) >= 0) row[shopIndex[z] ?? 0] = bus.secondsTo(z);
+      busToShops.set(a, row);
+    }
     for (const b of touched) {
-      // Each band's workers split by the band's shares: the drivers go by car, the walkers on foot.
+      // Each band's workers split by the band's shares: the drivers go by car, the walkers on foot, the riders by bus.
       let drive = 0;
       let driveShift = 0;
       let walk = 0;
       let walkShifts = 0;
-      splitPairBands(splitter, a, b, bandShares);
+      let ride = 0;
+      let rideShifts = 0;
+      splitPairBandsWithBus(splitter, a, b, bus ? bus.secondsTo(b) : Infinity, bandShares);
       for (let band = 0; band < WEALTH_BANDS; band++) {
         const at = b * WEALTH_BANDS + band;
         const day = sum[at] ?? 0;
         const shift = sumShift[at] ?? 0;
         if (day === 0 && shift === 0) continue;
-        const byCar = bandShares[2 * band] ?? 0;
-        const onFoot = bandShares[2 * band + 1] ?? 0;
+        const byCar = bandShares[3 * band] ?? 0;
+        const onFoot = bandShares[3 * band + 1] ?? 0;
+        const byBus = bandShares[3 * band + 2] ?? 0;
         drive += day * byCar;
         driveShift += shift * byCar;
         walk += day * onFoot;
         walkShifts += shift * onFoot;
+        ride += day * byBus;
+        rideShifts += shift * byBus;
         sum[at] = 0;
         sumShift[at] = 0;
       }
@@ -894,6 +946,8 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
       pairShift.push(driveShift / SHARE_UNITS);
       walkCount.push(walk / SHARE_UNITS);
       walkShift.push(walkShifts / SHARE_UNITS);
+      busCount.push(ride / SHARE_UNITS);
+      busShift.push(rideShifts / SHARE_UNITS);
       seen[b] = 0;
     }
     pairFirst[a + 1] = pairTo.length;
@@ -904,6 +958,8 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   const perWorker = B.trips.commutesPerWorker.value / B.trips.peoplePerCar.values.commute;
   const commutes = commuteTable(out, transpose(out), perWorker);
   const walkingCommutes = commuteTable(walkOut, transpose(walkOut), B.trips.commutesPerWorker.value);
+  const busOut: PairCounts = { first: pairFirst, to, count: Float64Array.from(busCount), shift: Float64Array.from(busShift) };
+  const busCommutes = commuteTable(busOut, transpose(busOut), B.trips.commutesPerWorker.value);
   dropped[0] = round(droppedWorkers * 2 * perWorker * CAR_UNITS);
 
   // --- Shopping and freight made by each zone, and where they can go.
@@ -925,23 +981,6 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     if (zone === NO_ZONE) droppedShopTrips += trips;
     else shopTrips[zone * WEALTH_BANDS + band] = (shopTrips[zone * WEALTH_BANDS + band] ?? 0) + trips;
   }
-  const freightRate = officeFreightRates();
-  const officeFreight = new Float64Array(TRAFFIC_ZONES);
-  const shopWorkers = new Float64Array(TRAFFIC_ZONES);
-  for (let id = 0; id < buildingFlags.length; id++) {
-    if (((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
-    const people = working[id] ?? 0;
-    if (people === 0) continue;
-    const type = buildingType[id] ?? 0;
-    const zone = zoneOf[id] ?? NO_ZONE;
-    const freight = people * (freightRate[type] ?? 0);
-    if (zone === NO_ZONE) {
-      dropped[2] = (dropped[2] ?? 0) + freight;
-      continue;
-    }
-    officeFreight[zone] = (officeFreight[zone] ?? 0) + freight;
-    if (SHOP[type] === 1) shopWorkers[zone] = (shopWorkers[zone] ?? 0) + people;
-  }
   dropped[1] = droppedShopTrips / B.trips.peoplePerCar.values.shopping;
   const shopZoneList: number[] = [];
   for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopWorkers[z] ?? 0) > 0) shopZoneList.push(z);
@@ -952,7 +991,8 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   const shoppingShare = PERIODS.map((p) => B.periods.share.shopping[p]);
   const shopping = rowWriter(TRAFFIC_ZONES * keep);
   const walkingShopping = rowWriter(TRAFFIC_ZONES * keep);
-  const row: { dest: number; cars: number[]; walkers: number[] }[] = [];
+  const busShopping = rowWriter(TRAFFIC_ZONES * keep);
+  const row: { dest: number; cars: number[]; walkers: number[]; riders: number[] }[] = [];
   const bandTrips = [0, 0, 0];
   // Freight goes by the day, in whole thousandths, and is spread over the periods once each pair has all of it.
   const freightLoads = new FreightLoads();
@@ -974,12 +1014,17 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     if (trips > 0) {
       const cars = trips / B.trips.peoplePerCar.values.shopping;
       const { dest, weight } = weighed(shopNear, shopWorkers);
-      if (weight.some((w) => w > 0)) addSplit(row, splitter, o, dest, weight, bandTrips, bandShares, shoppingShare);
+      // The commutes' search from this zone where it ran, the search again where it did not.
+      const kept = bus ? busToShops.get(o) : undefined;
+      if (bus && !kept) bus.from(o);
+      const busFrom: BusCosts | null = kept ? { secondsTo: (d) => ((shopIndex[d] ?? -1) >= 0 ? (kept[shopIndex[d] ?? 0] ?? Infinity) : (bus?.from(o), bus?.secondsTo(d) ?? Infinity)) } : bus;
+      if (weight.some((w) => w > 0)) addSplit(row, splitter, o, dest, weight, bandTrips, bandShares, shoppingShare, busFrom);
       else if (roaded) unserved[1] = (unserved[1] ?? 0) + cars;
       else dropped[1] = (dropped[1] ?? 0) + cars;
-      for (const { dest: d, cars: c, walkers: w } of row) {
+      for (const { dest: d, cars: c, walkers: w, riders: r } of row) {
         shopping.add(o, d, c[0] ?? 0, c[1] ?? 0, c[2] ?? 0, c[3] ?? 0);
         walkingShopping.add(o, d, w[0] ?? 0, w[1] ?? 0, w[2] ?? 0, w[3] ?? 0);
+        busShopping.add(o, d, r[0] ?? 0, r[1] ?? 0, r[2] ?? 0, r[3] ?? 0);
       }
       row.length = 0;
     }
@@ -1072,6 +1117,7 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     droppedCars: dropped,
     unservedCars: unserved,
     walking: { commute: walkingCommutes, shopping: walkingShopping.done() },
+    bus: { commute: busCommutes, shopping: busShopping.done() },
   };
 }
 
@@ -1079,13 +1125,15 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
 export function tripTableBytes(table: TripTable): number {
   let bytes = table.droppedCars.byteLength + table.unservedCars.byteLength + table.freightMaterials.byteLength;
   for (const c of TRIP_CLASSES) bytes += table[c].first.byteLength + table[c].to.byteLength + table[c].cars.byteLength;
-  for (const w of [table.walking.commute, table.walking.shopping]) bytes += w.first.byteLength + w.to.byteLength + w.cars.byteLength;
+  const bus = table.bus ?? noWalking();
+  for (const w of [table.walking.commute, table.walking.shopping, bus.commute, bus.shopping]) bytes += w.first.byteLength + w.to.byteLength + w.cars.byteLength;
   return bytes;
 }
 
 /** The table's arrays as one flat object, for a job's output or a byte comparison. */
 export function tripTableData(table: TripTable): JobData {
   const data: JobData = { droppedCars: table.droppedCars, unservedCars: table.unservedCars, freightMaterials: table.freightMaterials };
+  const bus = table.bus ?? noWalking();
   for (const c of TRIP_CLASSES) {
     data[`${c}First`] = table[c].first;
     data[`${c}To`] = table[c].to;
@@ -1095,6 +1143,9 @@ export function tripTableData(table: TripTable): JobData {
     data[`${c}WalkFirst`] = table.walking[c].first;
     data[`${c}WalkTo`] = table.walking[c].to;
     data[`${c}Walkers`] = table.walking[c].cars;
+    data[`${c}BusFirst`] = bus[c].first;
+    data[`${c}BusTo`] = bus[c].to;
+    data[`${c}Riders`] = bus[c].cars;
   }
   return data;
 }

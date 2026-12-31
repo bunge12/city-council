@@ -426,6 +426,29 @@
         "sourceYear": 2026,
         "source": "Placeholder: the longest ride at free flow the job looks for between two stops of a line, 15 minutes. Past it the hop has no route and the line breaks there, and a hop with no route at all costs a search no wider than this.",
         "placeholder": true
+      },
+      "accessMetres": {
+        "value": 400,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-09): the straight line from a traffic zone's centre to a stop that its people walk to take the bus, and from a stop to the zone they walk on to. About a quarter mile, the walk transit planners most often draw round a bus stop. The client draws a stop's catchment at this radius.",
+        "placeholder": true
+      },
+      "transferMetres": {
+        "value": 200,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-09): the straight line between two stops a rider walks to change lines, with no station. Two stops on either side of a junction are within it; two a block apart are not.",
+        "placeholder": true
+      },
+      "mostChanges": {
+        "value": 2,
+        "sourceYear": 2026,
+        "source": "Design figure (M6-09, the spec's \"The wait\"): a trip by bus rides at most three lines. A whole number."
+      },
+      "fare": {
+        "value": 1,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-09), in in-game dollars a trip, however many changes. A constant until issue 12 puts the fare in state and the budget panel, with its default in economy.json. Lower than a US city's $2 to $3, since the split turns money into perceived time at the poorest band's $8 an hour, and has no cost of owning a car to set against it. Issue 21 tunes it.",
+        "placeholder": true
       }
     }
   }

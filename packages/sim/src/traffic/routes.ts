@@ -58,7 +58,8 @@ import { roadTypeOf } from "../roads/types";
 import { FORWARD, ROUTED_PASSES, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, carsWorth, isRoadSegment, passWeightOf, trafficIndex, trafficRoutedTime, type TrafficState } from "./traffic";
 import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair, type ModeSplitter } from "./modes";
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, modeSplitterFor, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
-import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones } from "./zones";
+import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, type TrafficZones } from "./zones";
+import { BusSearch, busNetworkOf } from "../transit/bus-trips";
 
 const P = TRAFFIC_PERIODS;
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
@@ -287,7 +288,8 @@ export function segmentTrips(state: SimState, segment: number, period: number): 
   if (problem !== null) return { ok: false, reason: problem };
   if (state.traffic.from < 0) return { ok: false, reason: "no assignment has landed yet" };
   const input = routedInput(state, period);
-  const work = prepareAssignment(input);
+  // The bus on the lines' landed paths (M6-09), so the table splits as the job's did.
+  const work = prepareAssignment(input, undefined, state.linePaths);
   // By origin, destination and direction: the pair's figures, and the cars each pass put there.
   type Entry = { o: number; d: number; dir: number; cars: number; freight: number; load: number; best: number; most: number };
   const entries = new Map<number, Entry>();
@@ -483,7 +485,8 @@ export function tripPops(state: SimState, origin: number, destination: number, p
   if (problem !== null) return { ok: false, reason: problem };
   const input = tripsInput(state);
   const zones = tripZonesOf(input);
-  return pickPops(state, zones.buildingZone, tripsOf(input, zones), modeSplitterFor(input, zones), [origin], [destination], period, count)[0] as TripPops;
+  const bus = landedBusSearch(state, zones);
+  return pickPops(state, zones.buildingZone, tripsOf(input, zones, undefined, bus), modeSplitterFor(input, zones), bus, [origin], [destination], period, count)[0] as TripPops;
 }
 
 /** The most pairs one `tripPopsMany` question may list. A limit on the question, not a balance figure. */
@@ -540,7 +543,8 @@ export function tripPopsMany(state: SimState, pairs: readonly (readonly [number,
   if (origins.length > 0) {
     const input = tripsInput(state);
     const zones = tripZonesOf(input);
-    const picked = pickPops(state, zones.buildingZone, tripsOf(input, zones), modeSplitterFor(input, zones), origins, destinations, period, count);
+    const bus = landedBusSearch(state, zones);
+    const picked = pickPops(state, zones.buildingZone, tripsOf(input, zones, undefined, bus), modeSplitterFor(input, zones), bus, origins, destinations, period, count);
     // A pair listed twice gets an answer of its own, equal to the first.
     const given = new Set<number>();
     at.forEach((s, i) => {
@@ -566,7 +570,18 @@ function checkCount(count: unknown): string | null {
  * share. The pairs are checked and listed once each; `zoneOf` and `table`
  * are the zones and the trip table of the city as it is now.
  */
-function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitter: ModeSplitter, origins: readonly number[], destinations: readonly number[], period: number, count: number): TripPops[] {
+/**
+ * The bus search on the lines as they last landed (M6-09), for a question
+ * that builds its own trip table: the stops and buses as they are now, so
+ * the table splits as the job's did while the lines stay as it found them.
+ * Null where no line runs.
+ */
+function landedBusSearch(state: SimState, zones: TrafficZones): BusSearch | null {
+  const net = busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses }, state.linePaths, zones);
+  return net ? new BusSearch(net) : null;
+}
+
+function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitter: ModeSplitter, bus: BusSearch | null, origins: readonly number[], destinations: readonly number[], period: number, count: number): TripPops[] {
   const n = origins.length;
   const B = TRAFFIC_BALANCE;
   const { flags, home, work, size, children, wealth } = state.pops;
@@ -581,6 +596,19 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
   const tick = state.tick;
   const most = OUTSIDE_DESTINATION + state.connections.length;
   const modeShares = new Uint16Array(MODES.length);
+  // A pair's perceived seconds by bus, each pair searched once (M6-09).
+  const busSeconds = new Map<number, number>();
+  const busTo = (o: number, d: number): number => {
+    if (!bus) return Infinity;
+    const key = o * TRAFFIC_ZONES + d;
+    let seconds = busSeconds.get(key);
+    if (seconds === undefined) {
+      bus.from(o);
+      seconds = bus.secondsTo(d);
+      busSeconds.set(key, seconds);
+    }
+    return seconds;
+  };
 
   const answers: TripPops[] = [];
   // The pairs a pop's commute may be on, by origin and destination, and the pairs its shopping may be on, by origin.
@@ -608,7 +636,7 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
     });
     if (commuteCars > 0) commutePair.set(origin * most + destination, k);
     // The origin's shopping trips in every mode, walkers as cars' worth: each pop's offer below takes its own driving share (M6-07).
-    const shopRow = shoppingCars > 0 ? rowCars(table.shopping, origin, period) + rowCars(table.walking.shopping, origin, period) / B.trips.peoplePerCar.values.shopping : 0;
+    const shopRow = shoppingCars > 0 ? rowCars(table.shopping, origin, period) + (rowCars(table.walking.shopping, origin, period) + (table.bus ? rowCars(table.bus.shopping, origin, period) : 0)) / B.trips.peoplePerCar.values.shopping : 0;
     shopShare[k] = shopRow > 0 ? ((B.periods.share.shopping[periodName] / B.trips.peoplePerCar.values.shopping) * shoppingCars) / shopRow : 0;
     if ((shopShare[k] ?? 0) > 0) {
       const list = shoppingPairs.get(origin);
@@ -642,7 +670,7 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
           const back = commutePair.get(wz * most + hz);
           if (out !== undefined || back !== undefined) {
             // Only its band's driving share drives, both ways, by the split of its trip to work (M6-07).
-            splitPair(splitter, hz, wz, wealth[p] ?? 0, modeShares);
+            splitPair(splitter, hz, wz, wealth[p] ?? 0, modeShares, busTo(hz, wz));
             const workers = (workersFor(size[p] ?? 0, children[p] ?? 0) * (modeShares[MODE_DRIVING] ?? 0)) / SHARE_UNITS;
             const shift = SHIFT_WORK[buildingType[w] ?? 0] ?? 0;
             if (out !== undefined) offer(out, p, TRIP_TO_WORK, workers * (outShare[shift] ?? 0));
@@ -656,7 +684,7 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
         const households = (DENSITY[buildingType[h] ?? 0] ?? 1) <= 1 || s <= perHousehold ? 1 : s / perHousehold;
         const rate = households * (shoppingRate[wealth[p] ?? 0] ?? 0);
         for (const k of shopping) {
-          splitPair(splitter, hz, destinations[k] ?? 0, wealth[p] ?? 0, modeShares);
+          splitPair(splitter, hz, destinations[k] ?? 0, wealth[p] ?? 0, modeShares, busTo(hz, destinations[k] ?? 0));
           offer(k, p, TRIP_SHOPPING, (rate * (shopShare[k] ?? 0) * (modeShares[MODE_DRIVING] ?? 0)) / SHARE_UNITS);
         }
       }
@@ -838,7 +866,9 @@ export interface ZoneWalking {
 /** `ZoneWalking` for `zone`: one trip table, built where it is asked. */
 export function zoneWalking(state: SimState, zone: number): ZoneWalking | TripQueryRefusal {
   if (!whole(zone) || zone < 0 || zone >= TRAFFIC_ZONES) return { ok: false, reason: "the zone is not a traffic zone" };
-  const { commute, shopping } = tripsOf(tripsInput(state)).walking;
+  const input = tripsInput(state);
+  const zones = tripZonesOf(input);
+  const { commute, shopping } = tripsOf(input, zones, undefined, landedBusSearch(state, zones)).walking;
   const P = TRAFFIC_PERIODS;
   const day = (trips: ClassTrips, k: number): number => {
     let sum = 0;

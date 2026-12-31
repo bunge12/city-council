@@ -2601,10 +2601,9 @@ State and commands came in #1057. The tool, the drawing and the bulldozer came i
 - **Not in a plan.** A plan holds no stops. With the Plan switch on the stop tool still places one at once, as the zone tool does, and the bulldozer refuses one and says to turn the switch off.
 - **Drawn.** A blue sign with a bus on it, and from Balanced up a shelter with a blue roof beside it, on the sidewalk to the right of the road as it was drawn. A two-way road has a matching sign on the other side. They show in the street and district bands, at a little over life size because the camera is never nearer than 60 m. All stops are two instanced meshes, one for signs and one for shelters.
 - **Where the pieces stand.** Each side slides up to 12 m along the road from the stop's own point to clear junctions, crossings, drives and street lights. Street trees and hydrants keep clear of them. This is only drawing: the stop's point in state does not move.
-- **The ground a stop serves.** With the stop tool on, the ground within 400 m of every stop is tinted blue with a line round the outside, and the ghost's own circle is drawn over it. With no tool on, a stop under the pointer shows its circle. Asked for by the project owner on 30 December 2026. The 400 m is a straight line, a quarter mile, the usual planning figure, and is only drawn for now. M6-09 brings the sim's own `modes.bus.accessMetres`, and the circle takes its size from that.
+- **The ground a stop serves.** With the stop tool on, the ground within 400 m of every stop is tinted blue with a line round the outside, and the ghost's own circle is drawn over it. With no tool on, a stop under the pointer shows its circle. Asked for by the project owner on 30 December 2026. The 400 m is a straight line, a quarter mile, the usual planning figure. Since M6-09 it is the sim's own `modes.bus.accessMetres`, the reach the bus search walks to a stop, and the circle takes its size from that.
 - **Reading one.** With no tool on, the pointer over a stop says the road it serves and its lines. Riders join in M6-17.
 
-<<<<<<< HEAD
 #### A main road at a junction
 
 Added on 30 December 2026 (M6-25, #1098). Artur asked for the Traffic lights tool to be renamed Road signs and to get a third choice: one road is the main road, gets no sign and drives through without a delay, and the other roads yield to it and wait. It isn't about buses. It sits here because M5.7 is closed.
@@ -2620,7 +2619,6 @@ Added on 30 December 2026 (M6-25, #1098). Artur asked for the Traffic lights too
 - **A junction's delay is now by the way a car enters.** The assignment job, the turn costs and the travel table charge the yielding roads and not the main one. The time a bus takes between stops (M6-08) follows the same rule: a bus that drives along the main road pays no delay at that junction.
 - **Drawn.** Only the yielding roads have signs. Drawn cars on the main road do not take turns. They slow only for a car already crossing. Cars on the others wait until none is coming within 80 m along the main road, and after 20 seconds of waiting the main road's cars let one in, so no road is stuck on screen.
 - **The tool.** Pointing at a junction says what it has and what that costs. A click opens a card beside it with the three choices and the average wait for a car with each, in the period picked for the traffic overlay.
-=======
 #### Bus lines as built
 
 State and commands came in #1058. The tool and the panel came in #1060.
@@ -2630,7 +2628,6 @@ State and commands came in #1058. The tool and the panel came in #1060.
 - **The panel.** The Lines button in the top bar opens it, and a line just made opens it too. A line's row has its colour, name, stops, length, buses, a dash for the wait, and why it is not running or which stops no road joins. The length is one way, or once round a loop.
 - **Changing one.** Selecting a line opens it under its row and draws it on the map. Buses go up and down one at a time with the price on the button. It can be renamed, given another of the 12 colours, and deleted after a confirm. Its stops can be dragged into another order or moved with the arrow keys, and taken off down to two. A stop's name moves the camera to it. "Add stops" picks the tool up with the line as the draft, and a loop stays a loop.
 - **Not undone and not planned.** Undo does not cover a line's commands, and a plan holds no lines, so the tool works at once with the Plan switch on.
->>>>>>> origin/main
 
 #### Line paths as built
 
@@ -2642,6 +2639,17 @@ A line's path, its ride times and its wait came in #1062.
 - **The wait** is the morning peak's round trip over the line's buses, in whole seconds. It reads the buses the line has now, so adding one shows at once.
 - **Landing.** The figures land in the landing's last part, into a table of line paths last in state (snapshot version 65, protocol version 60). A line made or changed since the job started keeps what it had, or nothing, until the next landing. A line that lost a stop is routed between the stops it has left by the next job.
 - **Kept paths.** Routing 64 lines of 32 stops every day took about 0.3 s on the 500,000 city. A line keeps its path, and only its times are worked out again, until its stops change or a road changes on its path or within `modes.bus.rerouteMetres`, 1 km, of the box round its stops. A broken line is routed again after any road changes. A new road further off is not looked at for a quicker way.
+
+#### Bus trips as built
+
+The bus joined the split in #1063.
+
+- **The network.** The job builds it from the paths it found: each line's hops in the order a bus drives them, round and round, so a rider can ride from any stop a line serves to any other. Riding a hop costs its morning ride time at the riding weight. Boarding costs half the line's wait at the waiting weight; changing to another line costs that line's whole wait, at a stop both call at or after a walk to a stop within `modes.bus.transferMetres`, 200 m. No station is needed. A trip rides at most `modes.bus.mostChanges` plus one lines, three.
+- **The search** runs once for each traffic zone with a stop within `modes.bus.accessMetres`, 400 m in a straight line, of its centre, in rounds, one a line ridden. It is a scan of the lines, not a search of the roads. A destination zone takes the stop and round that reach it for least, the walk from the stop included. A walk is the straight line times the detour factor at walking speed and weight, as walking's is.
+- **In the split** the bus is offered to every pair the search reaches, beside driving and walking, at its cost plus `modes.bus.fare`, one fare a trip however many changes, turned into seconds by the band's value of time. The fare is one in-game dollar until M6-12 puts the player's fare in state. Every line runs both ways, so a zone reaches another by bus exactly when it is reached from it, and a commute's bus is offered on its way out alone.
+- **Riders.** Each pair's people by bus go on every hop of each line they ride, by period, and on the stops where they board, change and leave, in whole thousandths of a person as the trip table holds them, so the hops and stops add up to the table exactly. A rider changing lines counts at the stop of the line they change onto. A line takes every rider until capacity comes in M6-10.
+- **In state.** The line paths gain the riders on each hop by period and each line's riders a day. `busTrips`, last in state, holds each stop's people boarding, leaving and changing by period, and the pairs by bus, sparse by origin, each with its people and the stops it boards first and leaves last (snapshot version 66, protocol version 61). The trips by mode and the statistics count the bus.
+- **What it does in the commute town.** With bus lanes on its jammed avenue and a line down it, most commuters leave their cars within days and the avenue's morning cars fall by a third or more. The same line in a town zoned at density 1, whose avenue is empty, takes under a tenth of the riders. Parking at dense offices, ten minutes and more at its weight, is most of a car trip's cost there, so a line that serves both ends wins big. M6-21 sets the levels.
 
 #### What the M6 spec decided and proposes
 

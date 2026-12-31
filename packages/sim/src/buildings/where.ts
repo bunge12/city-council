@@ -1038,9 +1038,9 @@ export function pollutionSets(state: SimState): { kept: Int32Array; fresh: Int32
  * `bi`'s road noise, brought up to date with `state`: built from every
  * segment if it has none yet, else caught up with the landings and road
  * commands since. Each change tells the grower's candidates and the values
- * kept for buildings where it was.
+ * kept for buildings where it was. `partLanded` as for `catchUpLandGrids`.
  */
-function roadNoiseOf(bi: BuildingIndex, state: SimState): RoadNoise {
+function roadNoiseOf(bi: BuildingIndex, state: SimState, partLanded = false): RoadNoise {
   let noise = bi.roadNoise;
   if (!noise) {
     noise = createRoadNoise();
@@ -1050,7 +1050,7 @@ function roadNoiseOf(bi: BuildingIndex, state: SimState): RoadNoise {
     valuesMoved(bi, -Infinity, -Infinity, Infinity, Infinity);
     return noise;
   }
-  if (roadNoiseBehind(noise, state)) catchUpRoadNoise(noise, state, (x0, z0, x1, z1) => valuesMoved(bi, x0, z0, x1, z1));
+  if (roadNoiseBehind(noise, state)) catchUpRoadNoise(noise, state, (x0, z0, x1, z1) => valuesMoved(bi, x0, z0, x1, z1), partLanded);
   return noise;
 }
 
@@ -1058,11 +1058,12 @@ function roadNoiseOf(bi: BuildingIndex, state: SimState): RoadNoise {
  * The grids a land value reads, current with state: pollution from
  * industry and road noise by square, and congestion by segment. Read only.
  * Derived: each follows from state, whenever it is first built.
+ * `partLanded` as for `catchUpLandGrids`.
  */
-export function landGrids(state: SimState): LandGrids {
+export function landGrids(state: SimState, partLanded = false): LandGrids {
   // As for the pollution grid: filing follows the segment shapes alone.
   const { bi } = indexOf(state, false);
-  const noise = roadNoiseOf(bi, state);
+  const noise = roadNoiseOf(bi, state, partLanded);
   return { pollution: pollutionOf(bi), noise: noise.grid, congestion: noise.congestion };
 }
 
@@ -1080,10 +1081,12 @@ export function landGridsBehind(state: SimState): boolean {
  * paid where the part lands, and not by the first system to read a land
  * value on that tick: that was the tax sweep, whose slice it put at 20 to 40
  * times its usual cost (#626). Builds nothing: a city that has never asked
- * builds them on first use.
+ * builds them on first use. `partLanded` says this tick's part of a landing
+ * is in state already, as it is when the step calls it, so the next
+ * catch-up need not walk that part again (#1049).
  */
-export function catchUpLandGrids(state: SimState): void {
-  if (landGridsBehind(state)) landGrids(state);
+export function catchUpLandGrids(state: SimState, partLanded = false): void {
+  if (landGridsBehind(state)) landGrids(state, partLanded);
 }
 
 /**
