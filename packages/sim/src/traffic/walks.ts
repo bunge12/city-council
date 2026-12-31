@@ -10,8 +10,10 @@
 // split and the bus network the assignment job builds (assign.ts), then puts
 // each trip's people on foot and by bus in one list:
 //
-// - Every commute, there and back, of a pop whose home or workplace is in
-//   the zones.
+// - The commutes, there and back, of a pop whose home or workplace is in the
+//   zones: all of those who live there or in the `COMMUTER_ORIGINS` home
+//   zones nearest, and an even sample of the zones further off, counted up
+//   to all of them.
 // - The shopping trips from each home zone to each of its shop zones, a
 //   wealth band at a time, where either is in the zones: from the
 //   `SHOPPER_ORIGINS` home zones nearest them, the asked zones first. A
@@ -25,8 +27,8 @@
 // generator, and nothing is written to state.
 //
 // The split and the shares are the job's own (modes.ts, trips.ts) on the
-// city as it is now, so the people add up to the trip table's trips on foot
-// and by bus. The trips are the pops' as they are now (routes.ts).
+// city as it is now, so the people add up to the trip table's trips on foot,
+// and on average over the ticks to those by bus. The trips are the pops' as they are now (routes.ts).
 
 import { BUILDING_TYPES } from "../buildings/balance";
 import { BUILDING_ALIVE, BUILDING_LANDMARK } from "../buildings/buildings";
@@ -46,6 +48,14 @@ export const WALKS_LIMIT = 2000;
 
 /** The home zones whose shoppers may walk in the zones asked about: the nearest this many with anyone living there. A bound on the question's cost. */
 export const SHOPPER_ORIGINS = 300;
+
+/**
+ * The home zones outside those asked about whose commuters are read: the
+ * nearest this many, where most who walk live, and an even sample of as
+ * many of the rest, each counted for those it stands for. The bus is
+ * searched from each, so this too bounds the question's cost.
+ */
+export const COMMUTER_ORIGINS = 75;
 
 /**
  * The people on foot in a period in and out of the zones asked about. By
@@ -71,6 +81,7 @@ export interface ZoneWalks {
 const SALT_STEP = 11;
 const SALT_HOME = 12;
 const SALT_SHOP = 13;
+const SALT_ORIGIN = 14;
 
 /** By building type: 1 for a commercial or mixed building, which shoppers go to (trips.ts). */
 const SHOP = Uint8Array.from(BUILDING_TYPES, (t) => (t.zone === "commercial" || t.zone === "mixed" ? 1 : 0));
@@ -139,75 +150,82 @@ export function zoneWalks(state: SimState, zones: readonly number[], period: num
   };
   const modeShares = new Uint16Array(MODES.length);
 
-  // Commutes. Pops of one band on one pair split alike, so each pair and band is split once; the bus is
-  // searched from one home zone at a time, so the pops are taken home zone by home zone.
-  const commuters: number[] = [];
+  // The pops by home zone and band, and the shops by zone, each a chain in ascending order: read once here, then only where asked about.
   const atHome = new Float64Array(TRAFFIC_ZONES * WEALTH_BANDS);
-  for (let p = 0; p < flags.length; p++) {
+  const firstPop = new Int32Array(TRAFFIC_ZONES * WEALTH_BANDS).fill(-1);
+  const nextPop = new Int32Array(flags.length);
+  /** The same of those whose commute has an end in the zones asked about. */
+  const firstCommuter = new Int32Array(TRAFFIC_ZONES * WEALTH_BANDS).fill(-1);
+  const nextCommuter = new Int32Array(flags.length);
+  for (let p = flags.length - 1; p >= 0; p--) {
     if (((flags[p] ?? 0) & POP_ALIVE) === 0) continue;
     const h = home[p] ?? NO_HOME;
     const hz = h === NO_HOME ? NO_ZONE : (zoneOf[h] ?? NO_ZONE);
     if (hz === NO_ZONE) continue;
     const at = hz * WEALTH_BANDS + (wealth[p] ?? 0);
     atHome[at] = (atHome[at] ?? 0) + householdsOf(size[p] ?? 0, buildingType[h] ?? 0);
+    nextPop[p] = firstPop[at] ?? -1;
+    firstPop[at] = p;
     const w = work[p] ?? NO_WORK;
     const wz = w === NO_WORK ? NO_ZONE : (zoneOf[w] ?? NO_ZONE);
     if (wz === NO_ZONE || (popWorkers[p] ?? 0) === 0 || (asked[hz] !== 1 && asked[wz] !== 1)) continue;
-    commuters.push(p);
+    nextCommuter[p] = firstCommuter[at] ?? -1;
+    firstCommuter[at] = p;
   }
-  const homeZone = (p: number): number => zoneOf[home[p] ?? 0] ?? NO_ZONE;
-  commuters.sort((p, q) => homeZone(p) - homeZone(q) || p - q);
-  /** By work zone and band, from the home zone `splitFrom`: walking's and the bus's shares, or -1 where no road joins them. */
-  const splits = new Map<number, readonly [number, number]>();
-  let splitFrom = NO_ZONE;
-  for (const p of commuters) {
-    const hz = homeZone(p);
-    const w = work[p] ?? 0;
-    const wz = zoneOf[w] ?? 0;
-    const band = wealth[p] ?? 0;
-    if (hz !== splitFrom) {
-      splits.clear();
-      splitFrom = hz;
-      bus?.from(hz);
-    }
-    let split = splits.get(wz * WEALTH_BANDS + band);
-    if (split === undefined) {
-      split = [0, 0];
-      if (joined(pieces, hz, wz)) {
-        splitPair(splitter, hz, wz, band, modeShares, bus ? bus.secondsTo(wz) : Infinity);
-        split = [modeShares[MODE_WALKING] ?? 0, modeShares[MODE_BUS] ?? 0];
-      }
-      splits.set(wz * WEALTH_BANDS + band, split);
-    }
-    const shift = SHIFT_WORK[buildingType[w] ?? 0] ?? 0;
-    const workers = (popWorkers[p] ?? 0) / SHARE_UNITS;
-    // For a commute `to` holds which trip it is, not a zone.
-    [MODE_WALKING, MODE_BUS].forEach((mode, i) => {
-      const n = workers * (split[i] ?? 0);
-      add(n * (outShare[shift] ?? 0), COMMUTE, p, TRIP_TO_WORK, mode);
-      add(n * (homeShare[shift] ?? 0), COMMUTE, p, TRIP_HOME, mode);
-    });
-  }
-
-  // Shopping, from the nearest home zones to those asked about.
   const shopWorkers = new Float64Array(TRAFFIC_ZONES);
+  const firstShop = new Int32Array(TRAFFIC_ZONES).fill(-1);
   const { flags: buildingFlags } = state.buildings;
-  const isShop = (id: number): boolean => (working[id] ?? 0) > 0 && ((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) === BUILDING_ALIVE && SHOP[buildingType[id] ?? 0] === 1;
-  for (let id = 0; id < buildingFlags.length; id++) {
+  const nextShop = new Int32Array(buildingFlags.length);
+  for (let id = buildingFlags.length - 1; id >= 0; id--) {
+    if ((working[id] ?? 0) <= 0 || SHOP[buildingType[id] ?? 0] !== 1 || ((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
     const z = zoneOf[id] ?? NO_ZONE;
-    if (z !== NO_ZONE && isShop(id)) shopWorkers[z] = (shopWorkers[z] ?? 0) + (working[id] ?? 0);
+    if (z === NO_ZONE) continue;
+    shopWorkers[z] = (shopWorkers[z] ?? 0) + (working[id] ?? 0);
+    nextShop[id] = firstShop[z] ?? -1;
+    firstShop[z] = id;
   }
   const shopZoneList: number[] = [];
   for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopWorkers[z] ?? 0) > 0) shopZoneList.push(z);
   const shopZones = shopZonesOf(shopZoneList, travelOf);
   const near = nearest(B.sparse.longestDriveSeconds.values.shopping, B.sparse.destinationsPerOrigin.value);
   const rate = [B.trips.shoppingPerHousehold.values.low, B.trips.shoppingPerHousehold.values.medium, B.trips.shoppingPerHousehold.values.high];
-  for (const o of nearestHomes(zones, atHome)) {
+  const shoppersFrom = new Uint8Array(TRAFFIC_ZONES);
+  const homes = nearestHomes(zones, atHome);
+  for (const z of homes.slice(0, SHOPPER_ORIGINS)) shoppersFrom[z] = 1;
+
+  /** A commute's share on foot and by bus from the home zone in hand, by work zone and band. Pops of one band on one pair split alike. */
+  const splits = new Map<number, readonly [number, number]>();
+  const commutesOf = (hz: number, band: number, times: number): void => {
+    for (let p = firstCommuter[hz * WEALTH_BANDS + band] ?? -1; p >= 0; p = nextCommuter[p] ?? -1) {
+      const w = work[p] ?? 0;
+      const wz = zoneOf[w] ?? 0;
+      let split = splits.get(wz * WEALTH_BANDS + band);
+      if (split === undefined) {
+        split = [0, 0];
+        if (joined(pieces, hz, wz)) {
+          bus?.from(hz);
+          splitPair(splitter, hz, wz, band, modeShares, bus ? bus.secondsTo(wz) : Infinity);
+          split = [modeShares[MODE_WALKING] ?? 0, modeShares[MODE_BUS] ?? 0];
+        }
+        splits.set(wz * WEALTH_BANDS + band, split);
+      }
+      const shift = SHIFT_WORK[buildingType[w] ?? 0] ?? 0;
+      const workers = ((popWorkers[p] ?? 0) * times) / SHARE_UNITS;
+      for (let i = 0; i < 2; i++) {
+        const n = workers * (split[i] ?? 0);
+        const mode = i === 0 ? MODE_WALKING : MODE_BUS;
+        // For a commute `to` holds which trip it is, not a zone.
+        add(n * (outShare[shift] ?? 0), COMMUTE, p, TRIP_TO_WORK, mode);
+        add(n * (homeShare[shift] ?? 0), COMMUTE, p, TRIP_HOME, mode);
+      }
+    }
+  };
+  const shoppingFrom = (o: number): void => {
     findShops(input, tz, pieces, travelOf, o, shopZones, near, null);
     const { dest, weight } = weighed(near, shopWorkers);
     let sum = 0;
     for (const w of weight) sum += w;
-    if (!(sum > 0) || (asked[o] !== 1 && !dest.some((d) => asked[d] === 1))) continue;
+    if (!(sum > 0) || (asked[o] !== 1 && !dest.some((d) => asked[d] === 1))) return;
     bus?.from(o);
     dest.forEach((d, i) => {
       if (asked[o] !== 1 && asked[d] !== 1) return;
@@ -219,6 +237,20 @@ export function zoneWalks(state: SimState, zones: readonly number[], period: num
         for (const mode of [MODE_WALKING, MODE_BUS]) add(trips * (modeShares[mode] ?? 0), SHOPPING, o * WEALTH_BANDS + band, d, mode);
       }
     });
+  };
+  // How many times over each home zone's commutes count: once if asked about or near, and those of the rest that are read for the others too.
+  const times = new Float64Array(TRAFFIC_ZONES);
+  const from = homes.filter((z) => firstCommuter.subarray(z * WEALTH_BANDS, (z + 1) * WEALTH_BANDS).some((p) => p >= 0));
+  const close = from.filter((z) => asked[z] === 1).length + COMMUTER_ORIGINS;
+  for (const z of from.slice(0, close)) times[z] = 1;
+  const every = Math.max(1, (from.length - close) / COMMUTER_ORIGINS);
+  const start = every > 1 ? (1 - draw(period, zones.length, state.tick, SALT_ORIGIN)) * every : 0;
+  for (let at = close + start; at < from.length; at += every) times[from[Math.floor(at)] ?? 0] = every;
+  // A home zone at a time, its commutes then its shopping, so the bus is searched from each zone once.
+  for (let z = 0; z < TRAFFIC_ZONES; z++) {
+    if (splits.size > 0) splits.clear();
+    for (let band = 0; band < WEALTH_BANDS; band++) if ((times[z] ?? 0) > 0) commutesOf(z, band, times[z] ?? 0);
+    if (shoppersFrom[z] === 1) shoppingFrom(z);
   }
 
   // The picks, at even steps of people from a start drawn from the tick.
@@ -236,23 +268,7 @@ export function zoneWalks(state: SimState, zones: readonly number[], period: num
     }
   }
 
-  // The homes a shopping pick may leave from, by home zone and band, each with its households.
-  const homes = new Map<number, number[]>();
-  const shops = new Map<number, number[]>();
-  for (const i of picks) {
-    if (kind[i] !== SHOPPING) continue;
-    homes.set(who[i] ?? 0, []);
-    shops.set(to[i] ?? 0, []);
-  }
-  if (homes.size > 0) {
-    for (let p = 0; p < flags.length; p++) {
-      if (((flags[p] ?? 0) & POP_ALIVE) === 0 || (home[p] ?? NO_HOME) === NO_HOME) continue;
-      const hz = homeZone(p);
-      if (hz !== NO_ZONE) homes.get(hz * WEALTH_BANDS + (wealth[p] ?? 0))?.push(p);
-    }
-    for (let id = 0; id < buildingFlags.length; id++) if (isShop(id)) shops.get(zoneOf[id] ?? NO_ZONE)?.push(id);
-  }
-
+  const homeZone = (p: number): number => zoneOf[home[p] ?? 0] ?? NO_ZONE;
   const n = picks.length;
   const out: ZoneWalks = { ok: true, people: total, each, pop: new Int32Array(n), trip: new Uint8Array(n), size: new Uint8Array(n), home: new Int32Array(n), place: new Int32Array(n), board: new Int32Array(n).fill(NONE), leave: new Int32Array(n).fill(NONE) };
   picks.forEach((i, k) => {
@@ -272,8 +288,8 @@ export function zoneWalks(state: SimState, zones: readonly number[], period: num
       trip = TRIP_SHOPPING;
       from = Math.floor(row / WEALTH_BANDS);
       dest = to[i] ?? 0;
-      p = pickBy(homes.get(row) ?? [], (q) => householdsOf(size[q] ?? 0, buildingType[home[q] ?? 0] ?? 0), draw(row, k, state.tick, SALT_HOME));
-      place = pickBy(shops.get(dest) ?? [], (id) => working[id] ?? 0, draw(p, k, state.tick, SALT_SHOP));
+      p = pickBy(firstPop[row] ?? -1, nextPop, (q) => householdsOf(size[q] ?? 0, buildingType[home[q] ?? 0] ?? 0), draw(row, k, state.tick, SALT_HOME));
+      place = pickBy(firstShop[dest] ?? -1, nextShop, (id) => working[id] ?? 0, draw(p, k, state.tick, SALT_SHOP));
     }
     out.pop[k] = p;
     out.trip[k] = trip;
@@ -289,7 +305,7 @@ export function zoneWalks(state: SimState, zones: readonly number[], period: num
   return out;
 }
 
-/** The zones of `asked` with anyone at home, and after them the others nearest one of them, up to `SHOPPER_ORIGINS` in all, the lower id first on a tie. */
+/** The zones of `asked` with anyone at home, and after them the others with anyone, the nearest one of them first, the lower id first on a tie. */
 function nearestHomes(asked: readonly number[], atHome: Float64Array): number[] {
   const S = TRAFFIC_ZONES_PER_SIDE;
   const found: { z: number; far: number }[] = [];
@@ -306,19 +322,21 @@ function nearestHomes(asked: readonly number[], atHome: Float64Array): number[] 
     if (far < Infinity) found.push({ z, far });
   }
   found.sort((p, q) => p.far - q.far || p.z - q.z);
-  return found.slice(0, SHOPPER_ORIGINS).map((f) => f.z);
+  return found.map((f) => f.z);
 }
 
-/** One of `ids` in proportion to `weight`, by `u` in (0, 1]; `NO_PLACE` for an empty list. */
-function pickBy(ids: readonly number[], weight: (id: number) => number, u: number): number {
+/** One of the chain from `first` on through `next`, in proportion to `weight`, by `u` in (0, 1]; `NO_PLACE` for an empty chain. */
+function pickBy(first: number, next: Int32Array, weight: (id: number) => number, u: number): number {
   let sum = 0;
-  for (const id of ids) sum += weight(id);
+  for (let id = first; id >= 0; id = next[id] ?? -1) sum += weight(id);
   let left = u * sum;
-  for (const id of ids) {
+  let last = NO_PLACE;
+  for (let id = first; id >= 0; id = next[id] ?? -1) {
     left -= weight(id);
     if (left <= 0) return id;
+    last = id;
   }
-  return ids[ids.length - 1] ?? NO_PLACE;
+  return last;
 }
 
 /**

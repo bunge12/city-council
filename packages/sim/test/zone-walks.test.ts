@@ -33,14 +33,14 @@ beforeAll(() => {
   zoneOf = tripZonesOf(tripsInput(state)).buildingZone;
 }, 600_000);
 
-/** The table's people in `period` on trips with an end in `zones`, on foot and by bus. */
-function tablePeople(zones: readonly number[], period: number): number {
+/** The table's people in `period` on trips with an end in `zones`, on foot and by bus unless `ways` says which. */
+function tablePeople(zones: readonly number[], period: number, ways: readonly (TripTable["walking"] | TripTable["bus"])[] = [table.walking, table.bus]): number {
   let sum = 0;
   const count = (t: ClassTrips | undefined): void => {
     if (!t) return;
     for (let o = 0; o < TRAFFIC_ZONES; o++) for (let k = t.first[o] ?? 0; k < (t.first[o + 1] ?? 0); k++) if (zones.includes(o) || zones.includes(t.to[k] ?? -1)) sum += t.cars[k * P + period] ?? 0;
   };
-  for (const w of [table.walking, table.bus]) {
+  for (const w of ways) {
     count(w?.commute);
     count(w?.shopping);
   }
@@ -60,17 +60,29 @@ function ask(zones: readonly number[], period: number, count: number): ZoneWalks
 }
 
 describe("the people on foot in the zones asked about (M6-15)", () => {
-  it("counts the people the trip table has on foot and by bus in and out of them, in each period", () => {
+  it("counts the people the trip table has on foot in and out of them, and on average over the ticks those by bus too", () => {
     const zones = busiest(0).slice(0, 12);
+    const tick = state.tick;
     for (let period = 0; period < P; period++) {
       const people = tablePeople(zones, period);
-      const answer = ask(zones, period, 500);
-      // The table rounds each pair to a thousandth of a person, and leaves in the shoppers from past the nearest home zones.
-      expect(answer.people / people, PERIODS[period]).toBeGreaterThan(0.99);
-      expect(answer.people / people, PERIODS[period]).toBeLessThan(1.001);
-      expect(answer.pop.length).toBe(500);
-      expect(answer.each * 500).toBeCloseTo(answer.people, 6);
+      const walking = tablePeople(zones, period, [table.walking]);
+      const ticks = 12;
+      let sum = 0;
+      for (let k = 0; k < ticks; k++) {
+        state.tick = tick + k * 37;
+        const answer = ask(zones, period, 1000);
+        expect(answer.pop.length).toBe(1000);
+        expect(answer.each * 1000).toBeCloseTo(answer.people, 6);
+        // Those on foot come from near, where every home zone is read; a pick more or less at each end.
+        const onFoot = answer.board.filter((b) => b === NONE).length * answer.each;
+        expect(Math.abs(onFoot / walking - 1), `${PERIODS[period]} on foot`).toBeLessThan(0.03);
+        // The home zones further off are a sample, counted up to all of them.
+        expect(Math.abs(answer.people / people - 1), PERIODS[period]).toBeLessThan(0.15);
+        sum += answer.people / people / ticks;
+      }
+      expect(Math.abs(sum - 1), `${PERIODS[period]} on average`).toBeLessThan(0.02);
     }
+    state.tick = tick;
   });
 
   it("picks trips with an end in them, each a live pop's own, more in a busy zone than in a quiet one", () => {
