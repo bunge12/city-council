@@ -1,0 +1,152 @@
+// M6-15 (#1069): the question a client asks for the people to draw on foot,
+// `zoneWalks`, on the 50,000 scale city, which has a bus network.
+
+import { beforeAll, describe, expect, it } from "vitest";
+import { lotCentres } from "../src/buildings/where";
+import { NONE } from "../src/roads/network";
+import { PROTOCOL_VERSION, hashState, parseToSimMessage, prepareDerived, type SimState } from "../src/index";
+import { applyAssignment, assignmentInput, prepareAssignment, runAssignment } from "../src/traffic/assign";
+import { PERIODS } from "../src/traffic/balance";
+import { NO_PLACE, TRIP_HOME, TRIP_SHOPPING } from "../src/traffic/routes";
+import { CAR_UNITS, tripZonesOf, tripsInput, type ClassTrips, type TripTable } from "../src/traffic/trips";
+import { WALKS_LIMIT, WALK_ZONES_LIMIT, zoneWalks, type ZoneWalks } from "../src/traffic/walks";
+import { TRAFFIC_ZONES } from "../src/traffic/zones";
+import { generate } from "./scale-cities";
+
+const P = PERIODS.length;
+let state: SimState;
+/** The trip table as the job would build it now, which the answers must add up to. */
+let table: TripTable;
+let zoneOf: Int32Array;
+let lots: ReturnType<typeof lotCentres>;
+
+beforeAll(() => {
+  ({ state } = generate(50_000));
+  prepareDerived(state);
+  state.jobs = { ...state.jobs, flight: [] };
+  const out = runAssignment(assignmentInput(state, PERIODS.map((_, p) => p)));
+  state.tick += 1;
+  applyAssignment(state, out);
+  table = prepareAssignment(assignmentInput(state, [0]), undefined, state.linePaths).table;
+  lots = lotCentres(state);
+  zoneOf = tripZonesOf(tripsInput(state)).buildingZone;
+}, 600_000);
+
+/** The table's people in `period` on trips with an end in `zones`, on foot and by bus. */
+function tablePeople(zones: readonly number[], period: number): number {
+  let sum = 0;
+  const count = (t: ClassTrips | undefined): void => {
+    if (!t) return;
+    for (let o = 0; o < TRAFFIC_ZONES; o++) for (let k = t.first[o] ?? 0; k < (t.first[o + 1] ?? 0); k++) if (zones.includes(o) || zones.includes(t.to[k] ?? -1)) sum += t.cars[k * P + period] ?? 0;
+  };
+  for (const w of [table.walking, table.bus]) {
+    count(w?.commute);
+    count(w?.shopping);
+  }
+  return sum / CAR_UNITS;
+}
+
+/** The zones with the most people on foot or by bus out of them, busiest first. */
+function busiest(period: number): number[] {
+  const out = Array.from({ length: TRAFFIC_ZONES }, (_, z) => ({ z, n: tablePeople([z], period) }));
+  return out.filter((x) => x.n > 0).sort((a, b) => b.n - a.n || a.z - b.z).map((x) => x.z);
+}
+
+function ask(zones: readonly number[], period: number, count: number): ZoneWalks {
+  const answer = zoneWalks(state, zones, period, count);
+  if (!answer.ok) return expect.fail(answer.reason);
+  return answer;
+}
+
+describe("the people on foot in the zones asked about (M6-15)", () => {
+  it("counts the people the trip table has on foot and by bus in and out of them, in each period", () => {
+    const zones = busiest(0).slice(0, 12);
+    for (let period = 0; period < P; period++) {
+      const people = tablePeople(zones, period);
+      const answer = ask(zones, period, 500);
+      // The table rounds each pair to a thousandth of a person, and leaves in the shoppers from past the nearest home zones.
+      expect(answer.people / people, PERIODS[period]).toBeGreaterThan(0.99);
+      expect(answer.people / people, PERIODS[period]).toBeLessThan(1.001);
+      expect(answer.pop.length).toBe(500);
+      expect(answer.each * 500).toBeCloseTo(answer.people, 6);
+    }
+  });
+
+  it("picks trips with an end in them, each a live pop's own, more in a busy zone than in a quiet one", () => {
+    const order = busiest(1);
+    const [busy, quiet] = [order[0] ?? 0, order[Math.floor(order.length * 0.8)] ?? 0];
+    const a = ask([busy, quiet], 1, 1000);
+    const touching = { [busy]: 0, [quiet]: 0 };
+    let byBus = 0;
+    let shopping = 0;
+    for (let k = 0; k < a.pop.length; k++) {
+      const p = a.pop[k] ?? -1;
+      expect(state.pops.flags[p]).not.toBe(0);
+      expect(a.home[k]).toBe(state.pops.home[p]);
+      expect(a.size[k]).toBe(state.pops.size[p]);
+      const place = a.place[k] ?? NO_PLACE;
+      if (a.trip[k] === TRIP_SHOPPING) shopping++;
+      else expect(place).toBe(state.pops.work[p]);
+      expect(place).not.toBe(NO_PLACE);
+      const ends = [zoneOf[a.home[k] ?? 0], zoneOf[place]];
+      expect(ends.includes(busy) || ends.includes(quiet)).toBe(true);
+      for (const z of [busy, quiet]) if (ends.includes(z)) touching[z] = (touching[z] ?? 0) + 1;
+      const [board, leave] = [a.board[k] ?? NONE, a.leave[k] ?? NONE];
+      expect(board === NONE).toBe(leave === NONE);
+      if (board !== NONE) byBus++;
+    }
+    expect(byBus).toBeGreaterThan(0);
+    expect(shopping).toBeGreaterThan(0);
+    // Each zone's part of the picks is its part of the people.
+    for (const z of [busy, quiet]) expect(Math.abs((touching[z] ?? 0) / 1000 - tablePeople([z], 1) / a.people)).toBeLessThan(0.02);
+    expect(touching[busy]).toBeGreaterThan(touching[quiet] ?? 0);
+  });
+
+  it("sends bus riders to a stop near where they start and from one near where they end", () => {
+    const a = ask(busiest(0).slice(0, 12), 0, 1000);
+    const { x, z } = state.stops;
+    const at = (id: number) => ({ x: lots.x[id] ?? 0, z: lots.z[id] ?? 0 });
+    let riders = 0;
+    for (let k = 0; k < a.pop.length; k++) {
+      const [board, leave] = [a.board[k] ?? NONE, a.leave[k] ?? NONE];
+      if (board === NONE) continue;
+      riders++;
+      const goesHome = a.trip[k] === TRIP_HOME;
+      const from = at((goesHome ? a.place[k] : a.home[k]) ?? 0);
+      const to = at((goesHome ? a.home[k] : a.place[k]) ?? 0);
+      // Within reach of the zone's centre, and a building up to half a zone's diagonal and its lot from that.
+      expect(Math.hypot((x[board] ?? 0) - from.x, (z[board] ?? 0) - from.z)).toBeLessThan(700);
+      expect(Math.hypot((x[leave] ?? 0) - to.x, (z[leave] ?? 0) - to.z)).toBeLessThan(700);
+    }
+    expect(riders).toBeGreaterThan(20);
+  });
+
+  it("changes nothing, and gives the same answer twice", () => {
+    const zones = busiest(2).slice(0, 4);
+    const before = hashState(state);
+    expect(ask(zones, 2, 200)).toEqual(ask(zones, 2, 200));
+    expect(hashState(state)).toBe(before);
+  });
+
+  it("answers for no zones, and for a zone with no one, with no one", () => {
+    const empty = Array.from({ length: TRAFFIC_ZONES }, (_, z) => z).find((z) => tablePeople([z], 0) === 0) ?? 0;
+    for (const zones of [[], [empty]]) {
+      const a = ask(zones, 0, 10);
+      expect(a.people).toBe(0);
+      expect(a.pop.length).toBe(0);
+    }
+  });
+
+  it("refuses a question it cannot answer, with why", () => {
+    const refused = (zones: unknown, period: unknown, count: unknown): void => {
+      const a = zoneWalks(state, zones as number[], period as number, count as number);
+      expect(a.ok, JSON.stringify([zones, period, count])).toBe(false);
+    };
+    for (const zones of [null, [-1], [TRAFFIC_ZONES], [0.5], ["1"], new Array(3), new Array(WALK_ZONES_LIMIT + 1).fill(1)]) refused(zones, 0, 10);
+    for (const period of [-1, P, 0.5, null]) refused([1], period, 10);
+    for (const count of [0, WALKS_LIMIT + 1, 1.5, null]) refused([1], 0, count);
+    const ask = { v: PROTOCOL_VERSION, type: "askZoneWalks", id: 4, zones: [1, 2], period: 0, count: 10 };
+    expect(parseToSimMessage(ask)).toEqual(ask);
+    for (const bad of [{ id: -1 }, { zones: 3 }, { zones: ["1"] }, { period: "0" }, { count: undefined }]) expect(parseToSimMessage({ ...ask, ...bad })).toBeTypeOf("string");
+  });
+});

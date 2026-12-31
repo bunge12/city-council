@@ -24,6 +24,7 @@ import type { UndoDelta } from "./undo";
 import type { TrafficDelta } from "./traffic/traffic";
 import type { SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal, ZoneWalking } from "./traffic/routes";
 import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
+import { WALK_ZONES_LIMIT, type ZoneWalks } from "./traffic/walks";
 import type { CellDelta } from "./zoning/delta";
 import type { StopState } from "./transit/stops";
 import type { LineRow } from "./transit/lines";
@@ -31,7 +32,7 @@ import type { LinePathState } from "./transit/line-paths";
 import type { BusTripState } from "./transit/bus-trips";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 61;
+export const PROTOCOL_VERSION = 62;
 
 // ---- Client to sim ----
 
@@ -142,7 +143,21 @@ export interface AskZoneWalkingMessage {
   zone: number;
 }
 
-export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage | AskHomeCommuteMessage | AskZoneWalkingMessage;
+/**
+ * Asks for up to `count` picks of the people on foot in period `period` in
+ * and out of the traffic zones `zones`, the sim's `zoneWalks` (M6-15,
+ * protocol version 62). `id` is the client's own, echoed in the answer.
+ */
+export interface AskZoneWalksMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "askZoneWalks";
+  id: number;
+  zones: number[];
+  period: number;
+  count: number;
+}
+
+export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage | AskHomeCommuteMessage | AskZoneWalkingMessage | AskZoneWalksMessage;
 
 // ---- Sim to client ----
 
@@ -481,7 +496,19 @@ export interface ZoneWalkingMessage {
   result: ZoneWalking | TripQueryRefusal;
 }
 
-export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage | HomeCommuteMessage | ZoneWalkingMessage;
+/**
+ * The answer to an `AskZoneWalksMessage`: `zoneWalks` on the sim's state at
+ * `tick`, between two steps, or why it could not be asked.
+ */
+export interface ZoneWalksMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "zoneWalks";
+  id: number;
+  tick: number;
+  result: ZoneWalks | TripQueryRefusal;
+}
+
+export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage | HomeCommuteMessage | ZoneWalkingMessage | ZoneWalksMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -571,6 +598,15 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
       if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askZoneWalking must carry its id";
       if (typeof raw.zone !== "number") return "askZoneWalking must carry a traffic zone";
       return { v: PROTOCOL_VERSION, type: "askZoneWalking", id: raw.id as number, zone: raw.zone };
+    }
+    case "askZoneWalks": {
+      if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askZoneWalks must carry its id";
+      if (typeof raw.period !== "number" || typeof raw.count !== "number") return "askZoneWalks must carry a period and a count";
+      const zones = raw.zones;
+      if (!Array.isArray(zones)) return "askZoneWalks must carry a list of traffic zones";
+      // A list too long for the sim is passed on unread, for the sim to refuse in its answer.
+      if (zones.length <= WALK_ZONES_LIMIT) for (let i = 0; i < zones.length; i++) if (typeof zones[i] !== "number") return "askZoneWalks must carry a list of traffic zones";
+      return { v: PROTOCOL_VERSION, type: "askZoneWalks", id: raw.id as number, zones: zones as number[], period: raw.period, count: raw.count };
     }
     case "command": {
       const command = raw.command;

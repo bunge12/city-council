@@ -61,6 +61,7 @@ import {
   type TripQueryRefusal,
   type HomeCommute,
   type ZoneWalking,
+  type ZoneWalks,
   upgradeClears,
   buildingTaxPerYear,
   buildingFreightDelay,
@@ -941,6 +942,16 @@ export class SimMirror {
     return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askZoneWalking", id, zone }));
   }
 
+  /**
+   * Up to `count` picks of the people on foot in period `period` in and out
+   * of the traffic zones `zones`: the sim's `zoneWalks`, asked of the sim,
+   * which holds the pops (M6-15). Resolves with the answer and the tick it
+   * is as of.
+   */
+  zoneWalks(zones: readonly number[], period: number, count: number): Promise<{ tick: number; result: ZoneWalks | TripQueryRefusal }> {
+    return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askZoneWalks", id, zones: [...zones], period, count }));
+  }
+
   private askTrips<T>(send: (id: number) => void): Promise<T> {
     const id = this.nextTripQuestion++;
     return new Promise<T>((resolve) => {
@@ -1078,7 +1089,8 @@ export class SimMirror {
       case "tripPops":
       case "tripPopsMany":
       case "homeCommute":
-      case "zoneWalking": {
+      case "zoneWalking":
+      case "zoneWalks": {
         const answer = this.tripQuestions.get(message.id);
         if (!answer) return;
         this.tripQuestions.delete(message.id);

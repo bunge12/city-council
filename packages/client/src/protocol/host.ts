@@ -32,6 +32,7 @@ import {
   segmentTrips,
   homeCommute,
   zoneWalking,
+  zoneWalks,
   tripPops,
   tripPopsMany,
   type DroppedCommand,
@@ -569,6 +570,10 @@ export class SimHost {
       case "askZoneWalking":
         // One trip table, on the sim's own state, which it only reads (M6-07).
         this.send({ v: PROTOCOL_VERSION, type: "zoneWalking", id: message.id, tick: this.state.tick, result: zoneWalking(this.state, message.zone) });
+        return;
+      case "askZoneWalks":
+        // Only the trips in and out of the zones in view, on the sim's own state, which it only reads (M6-15).
+        this.send({ v: PROTOCOL_VERSION, type: "zoneWalks", id: message.id, tick: this.state.tick, result: zoneWalks(this.state, message.zones, message.period, message.count) });
         return;
       case "deltaAck":
         // Only a delta that is out: one already counted, or never sent,
