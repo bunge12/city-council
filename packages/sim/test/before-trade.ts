@@ -229,11 +229,11 @@ export function withoutLinePaths<T extends object>(state: T, version?: number): 
 /**
  * `state` with what version 66 (M6-09, #1063) added taken out, at `version`:
  * the bus trips, the riders on each line and hop, and both in an assignment's
- * output in flight, and what version 67 added (`withoutFares`). Leaves a
- * state that has none as it is.
+ * output in flight, and what versions 67 and 68 added (`withoutLineCrowds`).
+ * Leaves a state that has none as it is.
  */
 export function withoutBusTrips<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(withoutFares(state) as Loose) };
+  const out: Loose = { ...(withoutLineCrowds(state) as Loose) };
   if (version !== undefined) out["version"] = version;
   delete out["busTrips"];
   const paths = out["linePaths"];
@@ -257,7 +257,7 @@ export function withoutBusTrips<T extends object>(state: T, version?: number): T
 }
 
 /**
- * `state` with what version 67 (M6-12, #1066) added taken out, at
+ * `state` with what version 68 (M6-12, #1066) added taken out, at
  * `version`: the transit fares line, the transit operating line, the
  * fare and the money by line. Leaves a budget that has none as it is.
  */
@@ -277,6 +277,14 @@ export function withoutFares<T extends object>(state: T, version?: number): T {
     out["budget"] = b;
   }
   return out as T;
+}
+
+/** `state` without the lines' crowding version 67 (M6-10, #1064) added last, at `version`. And what version 68 added (`withoutFares`). Leaves a state that has none as it is. */
+export function withoutLineCrowds<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["lineCrowds"];
+  return withoutFares(out as T);
 }
 
 /** `state` with its node flags in bytes, as they were before version 64 (M6-25, #1098) gave them 32 bits for the main road, at `version`. */
