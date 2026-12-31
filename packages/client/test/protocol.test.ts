@@ -1425,8 +1425,10 @@ describe("snapshot transfer", () => {
       ...Object.values(state.linePaths).map((value) => value.buffer),
       // The eight typed arrays of the trips by bus (M6-09), and not their start tick.
       ...Object.values(state.busTrips).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
-      // The six arrays of the lines' load and crowding (M6-10), last in state.
+      // The six arrays of the lines' load and crowding (M6-10).
       ...Object.values(state.lineCrowds).map((value) => value.buffer),
+      // The three typed arrays of the trips by bike (M6-11), last in state, and not their start tick.
+      ...Object.values(state.bikeTrips).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     expect(tradeBuffers).toHaveLength(2);

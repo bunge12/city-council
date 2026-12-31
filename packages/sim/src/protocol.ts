@@ -30,9 +30,10 @@ import type { LineRow } from "./transit/lines";
 import type { LinePathState } from "./transit/line-paths";
 import type { BusTripState } from "./transit/bus-trips";
 import type { LineCrowdState } from "./transit/crowding";
+import type { BikeTripState } from "./traffic/cycling";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 62;
+export const PROTOCOL_VERSION = 63;
 
 // ---- Client to sim ----
 
@@ -361,6 +362,12 @@ export interface DeltaMessage {
    * otherwise. The landing replaces them, so the host tells by reference.
    */
   lineCrowds?: LineCrowdState;
+  /**
+   * The trips by bike between zones (M6-11, protocol version 63), whole,
+   * when an assignment landed them since the last delta. Left out
+   * otherwise. The landing replaces them, so the host tells by reference.
+   */
+  bikeTrips?: BikeTripState;
   /**
    * The commands still queued, the ones waiting for the cells to settle,
    * when the queue changed since the last delta. Left out otherwise: a

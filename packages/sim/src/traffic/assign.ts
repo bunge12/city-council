@@ -90,7 +90,8 @@ import { tradeOf, type TradeBalance } from "./trade";
 import { addJunctionLoad, addMainRoads, factorAt, junctionFactorOf, packFactor, refactorJunctions, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 import { spillBack, type SpillRoads } from "./spill-back";
 import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
-import { MODES, MODE_BUS, MODE_DRIVING, MODE_WALKING } from "./modes";
+import { MODES, MODE_BUS, MODE_CYCLING, MODE_DRIVING, MODE_WALKING } from "./modes";
+import { BIKE_OUTPUT_KEYS, CyclingSearch, bikeOutputOf, bikeTripsOf, bikeTripsOfOutput, checkBikeTrips, createBikeTrips, cyclingNetworkOf, type BikeOutput } from "./cycling";
 import { BUS_OUTPUT_KEYS, BusSearch, busNetworkOf, busOutputOf, busRidersOf, busTripsOfOutput, checkBusTrips, createBusTrips, type BusOutput } from "../transit/bus-trips";
 import { landedCrowds } from "../transit/crowding";
 import { HELD_LINE_KEYS, LINE_OUTPUT_KEYS, checkLineOutput, createLinePaths, landedLinePaths, lineOutputOf, linePathsOfOutput, linesInput, routeLines, type HeldLines, type LineOutput, type LinePathState, type LinesInput } from "../transit/line-paths";
@@ -106,6 +107,8 @@ export interface AssignmentRoads extends TripsInput {
   segNextA: Int32Array;
   segNextB: Int32Array;
   segLength: Float64Array;
+  /** Each node's height, for the hills a bike climbs (M6-11, cycling.ts). */
+  nodeHeight: Float64Array;
   /** Each segment's control point, for the direction a ramp joins a highway in (roads/carriageways.ts). */
   segCX: Float64Array;
   segCZ: Float64Array;
@@ -179,7 +182,7 @@ export type RouteGraph = Pick<
  * when it started and the `k`th of the `n` periods it routed. `apply` keeps
  * the other periods' figures.
  */
-export interface AssignmentOutput extends JobData, LineOutput, BusOutput {
+export interface AssignmentOutput extends JobData, LineOutput, BusOutput, BikeOutput {
   /** The start tick, for `apply` to tell which segments changed since, and the periods routed, ascending. */
   start: Float64Array;
   periods: Float64Array;
@@ -264,6 +267,7 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     segNextA: net.segNextA.slice(0, segs),
     segNextB: net.segNextB.slice(0, segs),
     segLength: net.segLength.slice(0, segs),
+    nodeHeight: net.nodeHeight.slice(0, nodeIdLimit(net)),
     segCX: net.segCX.slice(0, segs),
     segCZ: net.segCZ.slice(0, segs),
     heldVolume: t.volume.slice(0, figures),
@@ -481,9 +485,11 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
   // The bus in the split (M6-09): the lines' stops and hops as the search rides them, where a line runs.
   const network = built ? null : busNetworkOf(input as unknown as AssignmentInput, paths, zones);
   const bus = network ? new BusSearch(network) : null;
+  // The bike in the split (M6-11): the roads it rides, searched from each origin zone once.
+  const bike = built ? null : new CyclingSearch(cyclingNetworkOf(input, zones));
   // The freight comes from the day's balance, worked out once here for both.
   const trade = built ? null : tradeOf(input, zones);
-  const table = built?.table ?? tripsOf(input, zones, trade ?? undefined, bus);
+  const table = built?.table ?? tripsOf(input, zones, trade ?? undefined, bus, bike);
   const segs = input.segFlags.length;
 
   // Each zone's own streets: the live, unfixed ground segments of a joining type at its joins.
@@ -536,6 +542,8 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     // The riders go in once counted (`countRiders`).
     ...lineOutputOf(paths),
     ...busOutputOf(createBusTrips()),
+    // The trips by bike go in with the zones' figures (`countModes`).
+    ...bikeOutputOf(createBikeTrips()),
   };
   return {
     ...routerOf(input, zones, delay, types, onMain),
@@ -915,6 +923,7 @@ export function countShopping(work: AssignmentWork): void {
     [table.shopping, 1],
     [table.walking.shopping, 1 / perCar],
     [(table.bus ?? NO_BUS).shopping, 1 / perCar],
+    [(table.cycling ?? NO_BUS).shopping, 1 / perCar],
   ] as const) {
     for (let k = 0; k < trips.to.length; k++) {
       let day = 0;
@@ -934,7 +943,8 @@ const NO_BUS = noWalking();
 /**
  * Each zone's trips a day out of it by mode, into `work.output` (M6-07):
  * commutes both ways and shopping, in thousandths of a person. A row's cars
- * carry `peoplePerCar` people each; the walking and bus tables hold people (M6-09).
+ * carry `peoplePerCar` people each; the walking, bus and bike tables hold people (M6-09, M6-11).
+ * And the pairs by bike, merged by origin and destination, for state.
  * Freight is no one's trip, and the trips with no shop in reach or no road
  * are left out: no mode made them.
  */
@@ -951,6 +961,8 @@ export function countModes(work: AssignmentWork): void {
     [table.walking.shopping, MODE_WALKING, 1],
     [(table.bus ?? NO_BUS).commute, MODE_BUS, 1],
     [(table.bus ?? NO_BUS).shopping, MODE_BUS, 1],
+    [(table.cycling ?? NO_BUS).commute, MODE_CYCLING, 1],
+    [(table.cycling ?? NO_BUS).shopping, MODE_CYCLING, 1],
   ] as const) {
     for (let o = 0; o < TRAFFIC_ZONES; o++) {
       let day = 0;
@@ -959,6 +971,9 @@ export function countModes(work: AssignmentWork): void {
       if (day > 0) out[o * M + mode] = (out[o * M + mode] ?? 0) + day * people;
     }
   }
+  // The pairs by bike, kept for state (M6-11).
+  const bike = table.cycling;
+  if (bike) Object.assign(output, bikeOutputOf(bikeTripsOf([bike.commute, bike.shopping], work.input.start[0] ?? 0)));
 }
 
 /** What `routePairs` tells a walker, pair by pair. */
@@ -1319,6 +1334,8 @@ const LEFT_OUT: readonly string[] = [
   "popWealth",
   "travelTable",
   "travelSources",
+  // The heights, which only the bike's search reads (M6-11).
+  "nodeHeight",
   // The stops and lines, which only the prepared work routes (M6-08).
   "stopSeg",
   "stopAlong",
@@ -1522,8 +1539,10 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
   state.linePaths = landedLinePaths(state.lines, state.stops, heldPaths, linePathsOfOutput(output));
   // The trips by bus (M6-09), whole.
   state.busTrips = busTripsOfOutput(output, start);
-  // Each line's crowding and extra wait (M6-10), from the riders that landed, last in state.
+  // Each line's crowding and extra wait (M6-10), from the riders that landed.
   state.lineCrowds = landedCrowds(state.lines, state.linePaths, heldPaths, state.lineCrowds, start);
+  // The trips by bike (M6-11), whole, last in state.
+  state.bikeTrips = bikeTripsOfOutput(output, start);
   // A junction the player has switched may have been the other type when the job started (M5.7-20).
   refactorJunctions(state, switchedJunctions(state.roads), false);
 }
@@ -1810,18 +1829,21 @@ const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", 
 const LINE_KEYS = Object.keys(LINE_OUTPUT_KEYS);
 /** The trips by bus's keys (M6-09, `checkBusTrips`). */
 const BUS_KEYS = Object.keys(BUS_OUTPUT_KEYS);
+/** The trips by bike's keys (M6-11, `checkBikeTrips`). */
+const BIKE_KEYS = Object.keys(BIKE_OUTPUT_KEYS);
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
   if (typeof output !== "object" || output === null) return "it is not an object";
   const o = output as Record<string, unknown>;
   if (
-    Object.keys(o).length !== OUTPUT_KEYS.length + LINE_KEYS.length + BUS_KEYS.length ||
+    Object.keys(o).length !== OUTPUT_KEYS.length + LINE_KEYS.length + BUS_KEYS.length + BIKE_KEYS.length ||
     !OUTPUT_KEYS.every((key) => o[key] instanceof (key === "spill" ? Uint16Array : Float64Array)) ||
     !LINE_KEYS.every((key) => key in o) ||
-    !BUS_KEYS.every((key) => key in o)
+    !BUS_KEYS.every((key) => key in o) ||
+    !BIKE_KEYS.every((key) => key in o)
   )
-    return "it is not the start tick, the periods, Float64Arrays by segment, the spill's Uint16Array, the zones' figures, the lines' and the trips by bus";
+    return "it is not the start tick, the periods, Float64Arrays by segment, the spill's Uint16Array, the zones' figures, the lines', the trips by bus and by bike";
   const from = (o["start"] as Float64Array)[0];
   if ((o["start"] as Float64Array).length !== 1 || !Number.isSafeInteger(from) || (from as number) < 0) return "its start tick is not a whole number";
   if (start !== undefined && from !== start) return "its start tick is not its job's";
@@ -1861,6 +1883,8 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
   if (lineProblem !== null) return `its lines' figures are malformed: ${lineProblem}`;
   const busProblem = checkBusTrips(Object.fromEntries(Object.entries(BUS_OUTPUT_KEYS).map(([key, field]) => [field, o[key]])), false);
   if (busProblem !== null) return `its trips by bus are malformed: ${busProblem}`;
+  const bikeProblem = checkBikeTrips(Object.fromEntries(Object.entries(BIKE_OUTPUT_KEYS).map(([key, field]) => [field, o[key]])), false);
+  if (bikeProblem !== null) return `its trips by bike are malformed: ${bikeProblem}`;
   return tradeProblem(o["trade"] as Float64Array, o["tradeTotals"] as Float64Array);
 }
 

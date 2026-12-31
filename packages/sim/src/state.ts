@@ -24,12 +24,13 @@ import { createLines, type LineState } from "./transit/lines";
 import { createLinePaths, type LinePathState } from "./transit/line-paths";
 import { createBusTrips, type BusTripState } from "./transit/bus-trips";
 import { createLineCrowds, type LineCrowdState } from "./transit/crowding";
+import { createBikeTrips, type BikeTripState } from "./traffic/cycling";
 
 /**
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 67;
+export const SNAPSHOT_VERSION = 68;
 
 /** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
 export type IndustryKind = "plant" | "factory";
@@ -265,6 +266,12 @@ export interface SimState {
    * Replaced, never changed in place.
    */
   lineCrowds: LineCrowdState;
+  /**
+   * The trips by bike between traffic zones a day (traffic/cycling.ts,
+   * M6-11). Written only by the assignment's landing. Replaced, never
+   * changed in place.
+   */
+  bikeTrips: BikeTripState;
 }
 
 /**
@@ -353,6 +360,8 @@ export function createBareState(seed: number): SimState {
     busTrips: createBusTrips(),
     // Last, where the version 66 migration puts them.
     lineCrowds: createLineCrowds(),
+    // Last, where the version 67 migration puts them.
+    bikeTrips: createBikeTrips(),
   };
 }
 

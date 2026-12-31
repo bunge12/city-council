@@ -74,6 +74,7 @@ import { checkLines } from "./transit/lines";
 import { checkLinePaths } from "./transit/line-paths";
 import { checkBusTrips } from "./transit/bus-trips";
 import { checkLineCrowds } from "./transit/crowding";
+import { checkBikeTrips } from "./traffic/cycling";
 
 /** Newest version of the byte layout above this build reads. Bump on any change to it. */
 export const SNAPSHOT_FORMAT_VERSION = 3;
@@ -799,7 +800,7 @@ function missingRoadType(roads: RoadNetwork, plans: PlanState, undo: readonly Un
 
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
-  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph, lastIndustry, stops, lines, linePaths, busTrips, lineCrowds } = state;
+  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph, lastIndustry, stops, lines, linePaths, busTrips, lineCrowds, bikeTrips } = state;
   if (!Number.isSafeInteger(tick) || (tick as number) < 0) throw corrupt("its tick is not a whole number");
   if (!isUint32(seed)) throw corrupt("its seed is not a 32-bit integer");
   if (tick !== header.tick || seed !== header.seed) throw corrupt("its header does not match its contents");
@@ -872,6 +873,8 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (busProblem !== null) throw corrupt(`its trips by bus are malformed: ${busProblem}`);
   const crowdProblem = checkLineCrowds(lineCrowds);
   if (crowdProblem !== null) throw corrupt(`its bus lines' crowding is malformed: ${crowdProblem}`);
+  const bikeProblem = checkBikeTrips(bikeTrips);
+  if (bikeProblem !== null) throw corrupt(`its trips by bike are malformed: ${bikeProblem}`);
 }
 
 /**

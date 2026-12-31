@@ -201,6 +201,22 @@ export interface TrafficBalance {
       fare: SourcedValue;
       crowding: Sourced & { loads: number[]; factors: number[] };
     };
+    /**
+     * The bike (M6-11, cycling.ts): metres a second, its perceived weight,
+     * the seconds at the ends of a ride, the comfort penalty by the bike
+     * lane ridden in, at each point of the road's speed, the hill penalty
+     * by the grade climbed, and how far the search rides, its weight fading
+     * over the last stretch.
+     */
+    cycling: {
+      speed: SourcedValue;
+      perceivedWeight: SourcedValue;
+      endsSeconds: SourcedValue;
+      comfort: Sourced & { speedsKmh: number[]; none: number[]; painted: number[]; protected: number[] };
+      hill: Sourced & { grades: number[]; penalties: number[] };
+      longestRideMetres: SourcedValue;
+      rideFadeMetres: SourcedValue;
+    };
   };
   /**
    * Queues that spill back (M5.7-12, spill-back.ts): the seconds a direction
@@ -431,7 +447,8 @@ function modeProblems(m: Record<string, unknown>): string[] {
     ...valueProblems(m["sameZoneWalkMetres"], { min: 0, aboveMin: true }, "modes.sameZoneWalkMetres"),
     ...valueProblems(m["sharpness"], { min: 0, aboveMin: true }, "modes.sharpness"),
     ...busProblems(m["bus"]),
-    ...unknownKeys(m, ["perceivedWeight", "valueOfTime", "drivingCostPerKm", "parking", "walkingSpeed", "detourFactor", "longestWalkMetres", "walkFadeMetres", "sameZoneWalkMetres", "sharpness", "bus"], "modes"),
+    ...cyclingProblems(m["cycling"]),
+    ...unknownKeys(m, ["perceivedWeight", "valueOfTime", "drivingCostPerKm", "parking", "walkingSpeed", "detourFactor", "longestWalkMetres", "walkFadeMetres", "sameZoneWalkMetres", "sharpness", "bus", "cycling"], "modes"),
   ];
 }
 
@@ -457,6 +474,52 @@ function crowdingProblems(value: unknown, where: string): string[] {
     if (factors.some((f) => f > 1000)) errors.push(`${where}.factors must be at most 1000`);
   }
   errors.push(...unknownKeys(value, ["loads", "factors", ...SOURCE_KEYS], where));
+  return errors;
+}
+
+/** Problems with the bike's numbers (M6-11). */
+function cyclingProblems(value: unknown): string[] {
+  const where = "modes.cycling";
+  if (!isRecord(value)) return [`${where} is missing`];
+  const errors = [
+    ...valueProblems(value["speed"], { min: 0, aboveMin: true }, `${where}.speed`),
+    ...valueProblems(value["perceivedWeight"], { min: 0, aboveMin: true }, `${where}.perceivedWeight`),
+    ...valueProblems(value["endsSeconds"], RATE, `${where}.endsSeconds`),
+    // The search rides out to it from every origin zone: past about 10 km it would cross the whole city from each.
+    ...valueProblems(value["longestRideMetres"], { min: 0, aboveMin: true, max: 10000 }, `${where}.longestRideMetres`),
+    ...valueProblems(value["rideFadeMetres"], RATE, `${where}.rideFadeMetres`),
+  ];
+  const numbers = (list: unknown): list is number[] => Array.isArray(list) && list.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+  const comfort = value["comfort"];
+  if (!isRecord(comfort)) errors.push(`${where}.comfort is missing`);
+  else {
+    errors.push(...sourceProblems(comfort, `${where}.comfort`));
+    const { speedsKmh, none, painted } = comfort;
+    const kept = comfort["protected"];
+    if (!numbers(speedsKmh) || !numbers(none) || !numbers(painted) || !numbers(kept) || speedsKmh.length < 1 || none.length !== speedsKmh.length || painted.length !== speedsKmh.length || kept.length !== speedsKmh.length) {
+      errors.push(`${where}.comfort must have a penalty for each bike lane at each speed, one or more, none below 0`);
+    } else {
+      if (speedsKmh[0] !== 0) errors.push(`${where}.comfort.speedsKmh must start at 0`);
+      for (let i = 1; i < speedsKmh.length; i++) if (!((speedsKmh[i] as number) > (speedsKmh[i - 1] as number))) errors.push(`${where}.comfort.speedsKmh must rise from each point to the next`);
+    }
+    errors.push(...unknownKeys(comfort, ["speedsKmh", "none", "painted", "protected", ...SOURCE_KEYS], `${where}.comfort`));
+  }
+  const hill = value["hill"];
+  if (!isRecord(hill)) errors.push(`${where}.hill is missing`);
+  else {
+    errors.push(...sourceProblems(hill, `${where}.hill`));
+    const { grades, penalties } = hill;
+    if (!numbers(grades) || !numbers(penalties) || grades.length < 2 || penalties.length !== grades.length) errors.push(`${where}.hill must have as many penalties as grades, two or more, none below 0`);
+    else {
+      if (grades[0] !== 0) errors.push(`${where}.hill.grades must start at 0`);
+      for (let i = 1; i < grades.length; i++) {
+        if (!((grades[i] as number) > (grades[i - 1] as number))) errors.push(`${where}.hill.grades must rise from each point to the next`);
+        if (!((penalties[i] as number) >= (penalties[i - 1] as number))) errors.push(`${where}.hill.penalties must never fall`);
+      }
+    }
+    errors.push(...unknownKeys(hill, ["grades", "penalties", ...SOURCE_KEYS], `${where}.hill`));
+  }
+  errors.push(...unknownKeys(value, ["speed", "perceivedWeight", "endsSeconds", "comfort", "hill", "longestRideMetres", "rideFadeMetres"], where));
   return errors;
 }
 

@@ -22,6 +22,7 @@ import { createLines } from "./transit/lines";
 import { LINE_OUTPUT_KEYS, createLinePaths, noLineOutput } from "./transit/line-paths";
 import { BUS_OUTPUT_KEYS, busOutputOf, createBusTrips } from "./transit/bus-trips";
 import { createLineCrowds } from "./transit/crowding";
+import { BIKE_OUTPUT_KEYS, bikeOutputOf, createBikeTrips } from "./traffic/cycling";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -429,7 +430,24 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // line until its first landing, and its jobs in flight need nothing: the
   // landing works the crowding out from the riders their output holds.
   66: (old) => ({ ...withoutKeys(old, ["lineCrowds"]), version: 67, lineCrowds: createLineCrowds() }),
+  // Version 68 (M6-11, #1065) puts the bike in the split: the trips by bike
+  // between zones, last. A city saved before has none until its first
+  // landing. An assignment in flight, whose output a save stores, found
+  // none and lands none.
+  67: (old) => ({ ...withoutKeys(old, ["bikeTrips"]), version: 68, jobs: jobsWithBikeOutput(old["jobs"]), bikeTrips: createBikeTrips() }),
 };
+
+/** Version 67 jobs with each assignment in flight's output given no trips by bike (M6-11). */
+export function jobsWithBikeOutput(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    return { ...j, output: { ...withoutKeys(j.output, Object.keys(BIKE_OUTPUT_KEYS)), ...bikeOutputOf(createBikeTrips()) } };
+  });
+  return { ...jobs, flight };
+}
 
 /** Version 65 line figures with no riders on any hop or line (M6-09). */
 function linePathsWithRiders(value: unknown): unknown {

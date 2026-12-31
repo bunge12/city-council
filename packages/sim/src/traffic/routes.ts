@@ -60,6 +60,7 @@ import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair, type ModeSplitter } from "
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, modeSplitterFor, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, type TrafficZones } from "./zones";
 import { BusSearch, busNetworkOf } from "../transit/bus-trips";
+import { CyclingSearch, cyclingNetworkOf } from "./cycling";
 import { lineExtraWaits } from "../transit/crowding";
 
 const P = TRAFFIC_PERIODS;
@@ -487,7 +488,8 @@ export function tripPops(state: SimState, origin: number, destination: number, p
   const input = tripsInput(state);
   const zones = tripZonesOf(input);
   const bus = landedBusSearch(state, zones);
-  return pickPops(state, zones.buildingZone, tripsOf(input, zones, undefined, bus), modeSplitterFor(input, zones), bus, [origin], [destination], period, count)[0] as TripPops;
+  const bike = bikeSearch(state, zones);
+  return pickPops(state, zones.buildingZone, tripsOf(input, zones, undefined, bus, bike), modeSplitterFor(input, zones), bus, bike, [origin], [destination], period, count)[0] as TripPops;
 }
 
 /** The most pairs one `tripPopsMany` question may list. A limit on the question, not a balance figure. */
@@ -545,7 +547,8 @@ export function tripPopsMany(state: SimState, pairs: readonly (readonly [number,
     const input = tripsInput(state);
     const zones = tripZonesOf(input);
     const bus = landedBusSearch(state, zones);
-    const picked = pickPops(state, zones.buildingZone, tripsOf(input, zones, undefined, bus), modeSplitterFor(input, zones), bus, origins, destinations, period, count);
+    const bike = bikeSearch(state, zones);
+    const picked = pickPops(state, zones.buildingZone, tripsOf(input, zones, undefined, bus, bike), modeSplitterFor(input, zones), bus, bike, origins, destinations, period, count);
     // A pair listed twice gets an answer of its own, equal to the first.
     const given = new Set<number>();
     at.forEach((s, i) => {
@@ -585,7 +588,12 @@ function landedBusSearch(state: SimState, zones: TrafficZones): BusSearch | null
   return net ? new BusSearch(net) : null;
 }
 
-function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitter: ModeSplitter, bus: BusSearch | null, origins: readonly number[], destinations: readonly number[], period: number, count: number): TripPops[] {
+/** The bike's search on the roads as they are now (M6-11), for a question that builds its own trip table, as the job builds it. */
+function bikeSearch(state: SimState, zones: TrafficZones): CyclingSearch {
+  return new CyclingSearch(cyclingNetworkOf(state.roads, zones));
+}
+
+function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitter: ModeSplitter, bus: BusSearch | null, bike: CyclingSearch, origins: readonly number[], destinations: readonly number[], period: number, count: number): TripPops[] {
   const n = origins.length;
   const B = TRAFFIC_BALANCE;
   const { flags, home, work, size, children, wealth } = state.pops;
@@ -610,6 +618,18 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
       bus.from(o);
       seconds = bus.secondsTo(d);
       busSeconds.set(key, seconds);
+    }
+    return seconds;
+  };
+  // And by bike (M6-11).
+  const bikeSeconds = new Map<number, number>();
+  const bikeTo = (o: number, d: number): number => {
+    const key = o * TRAFFIC_ZONES + d;
+    let seconds = bikeSeconds.get(key);
+    if (seconds === undefined) {
+      bike.from(o);
+      seconds = bike.secondsTo(d);
+      bikeSeconds.set(key, seconds);
     }
     return seconds;
   };
@@ -640,7 +660,7 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
     });
     if (commuteCars > 0) commutePair.set(origin * most + destination, k);
     // The origin's shopping trips in every mode, walkers as cars' worth: each pop's offer below takes its own driving share (M6-07).
-    const shopRow = shoppingCars > 0 ? rowCars(table.shopping, origin, period) + (rowCars(table.walking.shopping, origin, period) + (table.bus ? rowCars(table.bus.shopping, origin, period) : 0)) / B.trips.peoplePerCar.values.shopping : 0;
+    const shopRow = shoppingCars > 0 ? rowCars(table.shopping, origin, period) + (rowCars(table.walking.shopping, origin, period) + (table.bus ? rowCars(table.bus.shopping, origin, period) : 0) + (table.cycling ? rowCars(table.cycling.shopping, origin, period) : 0)) / B.trips.peoplePerCar.values.shopping : 0;
     shopShare[k] = shopRow > 0 ? ((B.periods.share.shopping[periodName] / B.trips.peoplePerCar.values.shopping) * shoppingCars) / shopRow : 0;
     if ((shopShare[k] ?? 0) > 0) {
       const list = shoppingPairs.get(origin);
@@ -674,7 +694,7 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
           const back = commutePair.get(wz * most + hz);
           if (out !== undefined || back !== undefined) {
             // Only its band's driving share drives, both ways, by the split of its trip to work (M6-07).
-            splitPair(splitter, hz, wz, wealth[p] ?? 0, modeShares, busTo(hz, wz));
+            splitPair(splitter, hz, wz, wealth[p] ?? 0, modeShares, busTo(hz, wz), bikeTo(hz, wz));
             const workers = (workersFor(size[p] ?? 0, children[p] ?? 0) * (modeShares[MODE_DRIVING] ?? 0)) / SHARE_UNITS;
             const shift = SHIFT_WORK[buildingType[w] ?? 0] ?? 0;
             if (out !== undefined) offer(out, p, TRIP_TO_WORK, workers * (outShare[shift] ?? 0));
@@ -688,7 +708,7 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
         const households = (DENSITY[buildingType[h] ?? 0] ?? 1) <= 1 || s <= perHousehold ? 1 : s / perHousehold;
         const rate = households * (shoppingRate[wealth[p] ?? 0] ?? 0);
         for (const k of shopping) {
-          splitPair(splitter, hz, destinations[k] ?? 0, wealth[p] ?? 0, modeShares, busTo(hz, destinations[k] ?? 0));
+          splitPair(splitter, hz, destinations[k] ?? 0, wealth[p] ?? 0, modeShares, busTo(hz, destinations[k] ?? 0), bikeTo(hz, destinations[k] ?? 0));
           offer(k, p, TRIP_SHOPPING, (rate * (shopShare[k] ?? 0) * (modeShares[MODE_DRIVING] ?? 0)) / SHARE_UNITS);
         }
       }
@@ -872,7 +892,7 @@ export function zoneWalking(state: SimState, zone: number): ZoneWalking | TripQu
   if (!whole(zone) || zone < 0 || zone >= TRAFFIC_ZONES) return { ok: false, reason: "the zone is not a traffic zone" };
   const input = tripsInput(state);
   const zones = tripZonesOf(input);
-  const { commute, shopping } = tripsOf(input, zones, undefined, landedBusSearch(state, zones)).walking;
+  const { commute, shopping } = tripsOf(input, zones, undefined, landedBusSearch(state, zones), bikeSearch(state, zones)).walking;
   const P = TRAFFIC_PERIODS;
   const day = (trips: ClassTrips, k: number): number => {
     let sum = 0;

@@ -255,11 +255,35 @@ export function withoutBusTrips<T extends object>(state: T, version?: number): T
   return out as T;
 }
 
-/** `state` without the lines' crowding version 67 (M6-10, #1064) added last, at `version`. Leaves a state that has none as it is. */
+/** `state` without the lines' crowding version 67 (M6-10, #1064) added last, nor what came after, at `version`. Leaves a state that has none as it is. */
 export function withoutLineCrowds<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withoutBikeTrips(state) as Loose) };
   if (version !== undefined) out["version"] = version;
   delete out["lineCrowds"];
+  return out as T;
+}
+
+/**
+ * `state` without the trips by bike version 68 (M6-11, #1065) added last,
+ * at `version`, nor their part of an assignment's output in flight. Leaves a
+ * state that has none as it is.
+ */
+export function withoutBikeTrips<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["bikeTrips"];
+  const jobs = out["jobs"] as { flight?: { kind: string; output: Loose | null }[] } | undefined;
+  if (jobs?.flight) {
+    out["jobs"] = {
+      ...jobs,
+      flight: jobs.flight.map((job) => {
+        if (job.kind !== "assignment" || !job.output) return job;
+        const { bikeFirst, bikeTo, bikePeople, ...output } = job.output;
+        void [bikeFirst, bikeTo, bikePeople];
+        return { ...job, output };
+      }),
+    };
+  }
   return out as T;
 }
 
