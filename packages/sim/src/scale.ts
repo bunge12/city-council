@@ -34,6 +34,9 @@ import { BUILD_LEVELS, rampLength } from "./roads/levels";
 import { ROAD_TYPES, roadTypeIndex, type RoadType } from "./roads/balance";
 import { createState, type IndustryKind, type SimState } from "./state";
 import { fundCity } from "./economy/budget";
+import { ECONOMY } from "./economy/balance";
+import { isLine } from "./transit/lines";
+import { planPlaceStop } from "./transit/stops";
 import { creditMilestones } from "./progression/milestones";
 import { step } from "./step";
 import { terrainOf } from "./terrain/cache";
@@ -441,6 +444,9 @@ export interface ScaleCityTotals {
   joins: number;
   /** Diamond interchanges on the highway across the middle (#478). */
   interchanges: number;
+  /** The bus network along the avenues (M6-09): stops placed and lines made. */
+  stops: number;
+  lines: number;
 }
 
 export interface GeneratedScaleCity extends ScaleCity {
@@ -610,6 +616,10 @@ function buildHighway(run: (type: string, payload: unknown) => boolean): number 
  *    MATCHING_DAYS game days of slices.
  * 5. Unpauses it.
  *
+ * Between 2 and 3 it places a bus network along the long avenues
+ * (`buildBusNetwork`, M6-09), the same on all three cities, since they
+ * share their roads.
+ *
  * Every command goes through `submit` and `step` and is in the log, so a
  * replay gives the roads and the zoning; the buildings and pops are in the
  * state, which a city file saves. Everything is laid out from fixed numbers
@@ -713,6 +723,8 @@ export function generateScaleCity(residents: ScaleCityResidents, base?: ScaleCit
     }
   }
   if (behind() !== null) throw new Error(`the map ran out of room for a city of ${residents}: ${behind()} is short (${JSON.stringify({ reach: segmentsReachingOutside(state), joins, room, mixedRoom, jobs, zoneCommands })})`);
+  // The bus network along the avenues (M6-09), once the roads are done.
+  const network = buildBusNetwork(state, run);
 
   // The city centre, as the land value system would work it out on the
   // month's first tick, so the homes newcomers draw, and their wealth,
@@ -765,8 +777,97 @@ export function generateScaleCity(residents: ScaleCityResidents, base?: ScaleCit
       zoneCommands,
       joins,
       interchanges,
+      stops: network.stops,
+      lines: network.lines,
     },
   };
+}
+
+/** The bus network of a scale city (M6-09): a stop about every `BUS_STOP_SPACING` metres along each avenue of at least `BUS_AVENUE_LENGTH`, a parallel one within `BUS_AVENUE_GAP` of the last kept left out, and a line for each `BUS_LINE_STOPS` stops, each sharing its first stop with the line before so riders can change. */
+const BUS_STOP_SPACING = 400;
+const BUS_AVENUE_LENGTH = 3000;
+const BUS_AVENUE_GAP = 700;
+const BUS_LINE_STOPS = 9;
+/** Buses on each line: a wait of a few minutes on a line about 3 km long. */
+const BUS_LINE_BUSES = 6;
+/** How far in from the end of a stretch of avenue a stop may stand, clear of the junction there. */
+const BUS_STOP_INSET = 20;
+
+/**
+ * Places the scale city's bus network through `run` (M6-09). The avenues
+ * are the generator's straight ground avenues, grouped by the line they lie
+ * on: those running north and south by their x, east and west by their z.
+ * Each kept avenue line, west to east and then north to south, gets stops
+ * from its first stretch's start, one every `BUS_STOP_SPACING` metres
+ * where avenue runs, and its stops are cut into lines, up to the caps on
+ * stops and lines. A stop the stop tool refuses, as one too near another,
+ * is left out. Returns what it placed and made.
+ */
+function buildBusNetwork(state: SimState, run: (type: string, payload: unknown) => boolean): { stops: number; lines: number } {
+  const net = state.roads;
+  const avenue = roadTypeIndex("avenue");
+  /** By line: `x` or `z`, its coordinate, and the stretches along it from low to high. */
+  const byLine = new Map<string, { axis: "x" | "z"; at: number; spans: [number, number][] }>();
+  for (let seg = 0; seg < segmentIdLimit(net); seg++) {
+    if (!isSegment(net, seg) || net.segType[seg] !== avenue) continue;
+    if (net.segLevelA[seg] !== LEVEL_GROUND || net.segLevelB[seg] !== LEVEL_GROUND) continue;
+    const a = net.segA[seg] ?? 0;
+    const b = net.segB[seg] ?? 0;
+    const ax = net.nodeX[a] ?? 0;
+    const az = net.nodeZ[a] ?? 0;
+    const bx = net.nodeX[b] ?? 0;
+    const bz = net.nodeZ[b] ?? 0;
+    const axis = ax === bx ? "x" : az === bz ? "z" : null;
+    if (axis === null) continue;
+    const at = axis === "x" ? ax : az;
+    const span: [number, number] = axis === "x" ? [Math.min(az, bz), Math.max(az, bz)] : [Math.min(ax, bx), Math.max(ax, bx)];
+    const key = `${axis}${at}`;
+    const line = byLine.get(key);
+    if (line) line.spans.push(span);
+    else byLine.set(key, { axis, at, spans: [span] });
+  }
+  const kept: { axis: "x" | "z"; at: number; spans: [number, number][] }[] = [];
+  for (const axis of ["x", "z"] as const) {
+    const lines = [...byLine.values()].filter((l) => l.axis === axis).sort((p, q) => p.at - q.at);
+    let last = -Infinity;
+    for (const line of lines) {
+      let length = 0;
+      for (const [lo, hi] of line.spans) length += hi - lo;
+      if (length < BUS_AVENUE_LENGTH || line.at - last < BUS_AVENUE_GAP) continue;
+      line.spans.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+      kept.push(line);
+      last = line.at;
+    }
+  }
+  const stopsMax = ECONOMY.stops.max;
+  const linesMax = ECONOMY.lines.max;
+  let stops = 0;
+  let made = 0;
+  for (const line of kept) {
+    if (made >= linesMax) break;
+    const ids: number[] = [];
+    let next = -Infinity;
+    for (const [lo, hi] of line.spans) {
+      for (let t = Math.max(lo + BUS_STOP_INSET, next); t <= hi - BUS_STOP_INSET && stops < stopsMax; t += BUS_STOP_SPACING) {
+        next = t + BUS_STOP_SPACING;
+        const where = line.axis === "x" ? { x: line.at, z: t } : { x: t, z: line.at };
+        const plan = planPlaceStop(state, where);
+        if (!plan.ok || !run("PlaceStop", where)) continue;
+        ids.push(plan.plan.id);
+        stops++;
+      }
+    }
+    for (let i = 0; i + 1 < ids.length && made < linesMax; i += BUS_LINE_STOPS - 1) {
+      const list = ids.slice(i, i + BUS_LINE_STOPS);
+      if (list.length < 2) break;
+      let id = 0;
+      while (isLine(state.lines, id)) id++;
+      if (!run("CreateLine", { stops: list })) continue;
+      run("SetLineBuses", { line: id, buses: BUS_LINE_BUSES });
+      made++;
+    }
+  }
+  return { stops, lines: made };
 }
 
 /**

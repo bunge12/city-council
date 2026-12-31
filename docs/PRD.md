@@ -2649,6 +2649,7 @@ The bus joined the split in #1063.
 - **In the split** the bus is offered to every pair the search reaches, beside driving and walking, at its cost plus `modes.bus.fare`, one fare a trip however many changes, turned into seconds by the band's value of time. The fare is one in-game dollar until M6-12 puts the player's fare in state. Every line runs both ways, so a zone reaches another by bus exactly when it is reached from it, and a commute's bus is offered on its way out alone.
 - **Riders.** Each pair's people by bus go on every hop of each line they ride, by period, and on the stops where they board, change and leave, in whole thousandths of a person as the trip table holds them, so the hops and stops add up to the table exactly. A rider changing lines counts at the stop of the line they change onto. A line takes every rider until capacity comes in M6-10.
 - **In state.** The line paths gain the riders on each hop by period and each line's riders a day. `busTrips`, last in state, holds each stop's people boarding, leaving and changing by period, and the pairs by bus, sparse by origin, each with its people and the stops it boards first and leaves last (snapshot version 66, protocol version 61). The trips by mode and the statistics count the bus.
+- **The scale cities' network.** `generateScaleCity` places a stop about every 400 m along each avenue line at least 3 km long, one in every 700 m each way, and cuts them into lines of nine stops with six buses, each sharing its first stop with the line before. The three cities share their roads, so each gets the same 406 stops and 56 lines. After two landings 2.6% of the 50,000 city's trips go by bus, 1.7% of the 200,000's and 3.2% of the 500,000's.
 - **What it does in the commute town.** With bus lanes on its jammed avenue and a line down it, most commuters leave their cars within days and the avenue's morning cars fall by a third or more. The same line in a town zoned at density 1, whose avenue is empty, takes under a tenth of the riders. Parking at dense offices, ten minutes and more at its weight, is most of a car trip's cost there, so a line that serves both ends wins big. M6-21 sets the levels.
 
 #### What the M6 spec decided and proposes
@@ -2667,7 +2668,7 @@ The bus joined the split in #1063.
 - **A line's path is found in the job** and lands with the traffic figures, so a new line carries riders from the next landing.
 - **A pop's commute stays its drive** for job matching, the residential bar and satisfaction. Shop sales count customers by every mode.
 - **Buses are open from the start**, with no milestone to unlock them, and a bus adds nothing to a road's volume.
-- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
+- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. The bus in the split (#1063) took the longest path about 14% higher on the scale city of 500,000 with 56 lines, and the project owner raised the budget to 1,350 ms, leaving the Low class about 1.8 times the development container's time where it had 2. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
 
 #### Issues
 
@@ -2679,7 +2680,7 @@ The bus joined the split in #1063.
 - [x] The line tool and the line panel
 - [ ] Mode choice in the trip table, with walking as the first new mode
 - [x] A line's path, its ride times and its wait, from the job
-- [ ] The bus in the split: the search over stops, riders by line and by stop
+- [x] The bus in the split: the search over stops, riders by line and by stop
 - [ ] Capacity: a full line adds waiting
 - [ ] Cycling in the split, with riders by segment
 - [ ] Fares, operating cost and the fare control
