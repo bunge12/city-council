@@ -1,12 +1,12 @@
-import { isStop, lineLoad, type LineState, type SimState, type StopState } from "@city-council/sim";
+import { isStop, type LineState, type StopState } from "@city-council/sim";
 import { TRANSIT_LOOK } from "../render/config";
 import { PERIOD_LABELS } from "../render/traffic-colours";
 import { discRadius, ribbonWidth } from "../render/transit-geometry";
 import { formatDuration } from "../tools/route-tool";
-import { linesCalling } from "../tools/transit-use";
+import { lineUse, linesCalling } from "../tools/transit-use";
 import { useServices, useSim } from "./hooks";
 import { IconLabel, OVERLAY_ICONS } from "./icons";
-import { formatPeople, lineCss, sumOf } from "./line-rows";
+import { formatPeople, fullWaitText, isFull, lineCss, sumOf } from "./line-rows";
 import { selectLine, setPanel, setTransitStop, useTransitHover, useUi } from "./store";
 import { PeriodPicker, roadName } from "./Traffic";
 
@@ -84,8 +84,11 @@ function StopLine({ id }: { id: number }) {
   const { mirror, lineRoutes } = useServices();
   const state = mirror.state;
   if (!state) return null;
-  const wait = lineRoutes.landed(state, id)?.wait ?? null;
-  const extra = wait === null ? 0 : (lineLoad(state as SimState, id)?.extraWait ?? 0);
+  const landed = lineRoutes.landed(state, id);
+  const wait = landed?.wait ?? null;
+  const use = lineUse(state, id, landed);
+  const full = wait !== null && isFull(use);
+  const extra = full ? (use?.load?.extraWait ?? 0) : 0;
   return (
     <li data-line={String(id)} data-wait={wait === null ? undefined : String(wait)} data-extra-wait={String(extra)}>
       <button type="button" className="stop-line" title="Open this line in the bus line panel" onClick={() => openLine(id)}>
@@ -94,7 +97,7 @@ function StopLine({ id }: { id: number }) {
       </button>
       <span className="stop-wait">
         {wait === null ? "wait –" : `wait ${formatDuration(wait)}`}
-        {extra > 0 && <span className="line-full">full, {formatDuration(extra)} more</span>}
+        {full && <span className="line-full">full, {fullWaitText(extra)} more</span>}
       </span>
     </li>
   );

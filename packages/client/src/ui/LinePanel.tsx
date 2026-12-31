@@ -2,10 +2,10 @@ import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardE
 import { LINES_BALANCE, LINE_NAME_LENGTH, readLine, type CommandResult, type LineRow, type LineState } from "@city-council/sim";
 import { shownRoadType } from "../protocol/road-types-shown";
 import { openStops, stopPoint } from "../tools/line-routes";
-import { formatDistance, formatDuration } from "../tools/route-tool";
+import { formatDistance } from "../tools/route-tool";
 import { formatMoneyShort } from "./format";
 import { useServices, useSim } from "./hooks";
-import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, isFull, lineUseText, moved, stopsToSend, turnsBackText, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
+import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, fullWaitText, isFull, lineUseText, moved, stopsToSend, turnsBackText, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
 import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 
 // The bus line panel (M6-06, PRD "Buses"): every line of the city, and the
@@ -260,15 +260,15 @@ function LineItem({ line, selected }: { line: LineEntry; selected: boolean }) {
   const use = lineUseText(line.use);
   const load = line.use?.load ?? null;
   return (
-    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))} data-wait={line.wait === null ? undefined : String(line.wait)} data-riders={line.use ? String(line.use.riders) : undefined} data-load={load ? String(load.load) : undefined} data-capacity={load ? String(load.capacity) : undefined} data-full={String(isFull(line.use))}>
+    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))} data-wait={line.wait === null ? undefined : String(line.wait)} data-riders={line.use ? String(line.use.riders) : undefined} data-load={load ? String(load.load) : undefined} data-capacity={load ? String(load.capacity) : undefined} data-full={String(line.wait !== null && isFull(line.use))}>
       <button type="button" className="line-row" aria-expanded={selected} onClick={() => selectLine(selected ? null : line.id)}>
         <span className="line-swatch" style={{ background: lineCss(line.colour) }} />
         <span className="line-name">{line.name}</span>
         <span className="line-figures">{lineFigures(line)}</span>
         {use !== null && <span className="line-use">{use}</span>}
-        {load && isFull(line.use) && (
+        {load && line.wait !== null && isFull(line.use) && (
           <span className="line-crowd">
-            <span className="line-full">Full</span> riders wait {formatDuration(load.extraWait)} more. The busiest period sets it for the whole day.
+            <span className="line-full">Full</span> riders wait {fullWaitText(load.extraWait)} more. The busiest period sets it for the whole day.
           </span>
         )}
         {(why ?? broken) !== null && <span className="line-why">{why ?? broken}</span>}

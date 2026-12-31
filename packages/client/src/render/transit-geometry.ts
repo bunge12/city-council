@@ -119,23 +119,29 @@ export function buildStopDiscs(discs: readonly StopDisc[], metresPerPixel: numbe
   const positions = new Float32Array(discs.length * 2 * (sides + 1) * 3);
   const colours = new Float32Array(positions.length);
   const indices = new Uint32Array(discs.length * 2 * sides * 3);
+  const cos = Array.from({ length: sides }, (_, i) => Math.cos((2 * Math.PI * i) / sides));
+  const sin = Array.from({ length: sides }, (_, i) => Math.sin((2 * Math.PI * i) / sides));
+  const parts = [{ less: 0, rgb: linearRgb(rim) }, { less: rimPx, rgb: linearRgb(fill) }];
   let v = 0;
   let k = 0;
   for (const d of discs) {
-    for (const [radius, colour] of [[d.radiusPx, rim], [d.radiusPx - rimPx, fill]] as const) {
-      const [r, g, b] = linearRgb(colour);
+    for (const { less, rgb } of parts) {
+      const reach = (d.radiusPx - less) * metresPerPixel;
       const middle = v;
-      for (let i = 0; i <= sides; i++) {
-        const a = (2 * Math.PI * (i - 1)) / sides;
-        const reach = i === 0 ? 0 : radius * metresPerPixel;
-        positions.set([d.x + Math.cos(a) * reach, d.y + lift, d.z + Math.sin(a) * reach], v * 3);
-        colours.set([r, g, b], v * 3);
-        v++;
+      // The middle, then round the edge.
+      for (let i = -1; i < sides; i++, v++) {
+        positions[v * 3] = d.x + (i < 0 ? 0 : (cos[i] ?? 0) * reach);
+        positions[v * 3 + 1] = d.y + lift;
+        positions[v * 3 + 2] = d.z + (i < 0 ? 0 : (sin[i] ?? 0) * reach);
+        colours[v * 3] = rgb[0];
+        colours[v * 3 + 1] = rgb[1];
+        colours[v * 3 + 2] = rgb[2];
       }
       // Counter-clockwise from above.
       for (let i = 0; i < sides; i++) {
-        indices.set([middle, middle + 1 + ((i + 1) % sides), middle + 1 + i], k);
-        k += 3;
+        indices[k++] = middle;
+        indices[k++] = middle + 1 + ((i + 1) % sides);
+        indices[k++] = middle + 1 + i;
       }
     }
   }
@@ -145,19 +151,56 @@ export function buildStopDiscs(discs: readonly StopDisc[], metresPerPixel: numbe
 /** A point in the scene put on the screen, in CSS pixels, or null behind the camera. */
 export type ToScreen = (x: number, y: number, z: number) => { x: number; y: number } | null;
 
+/** The box round each ribbon of `ribbons` in the scene, as x0, y0, z0, x1, y1, z1: `ribbonAt` looks only along those the pointer may be on. */
+export function ribbonBoxes(ribbons: readonly TransitRibbon[], positions: Float32Array): Float64Array {
+  const out = new Float64Array(ribbons.length * 6);
+  let v = 0;
+  for (const [i, ribbon] of ribbons.entries()) {
+    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    const end = v + (ribbon.points.length / 3) * 2;
+    for (; v < end; v++) {
+      for (let c = 0; c < 3; c++) {
+        const at = positions[v * 3 + c] ?? 0;
+        if (at < (box[c] ?? 0)) box[c] = at;
+        if (at > (box[c + 3] ?? 0)) box[c + 3] = at;
+      }
+    }
+    out.set(box, i * 6);
+  }
+  return out;
+}
+
+/** Whether screen point `at` may be within `slackPx` of what is in box `i` of `boxes`: yes for one reaching behind the camera. */
+function mayHold(boxes: Float64Array, i: number, at: { x: number; y: number }, toScreen: ToScreen, slackPx: number): boolean {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let c = 0; c < 8; c++) {
+    const p = toScreen(boxes[i * 6 + (c & 1 ? 3 : 0)] ?? 0, boxes[i * 6 + (c & 2 ? 4 : 1)] ?? 0, boxes[i * 6 + (c & 4 ? 5 : 2)] ?? 0);
+    if (!p) return true;
+    x0 = Math.min(x0, p.x);
+    x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y);
+    y1 = Math.max(y1, p.y);
+  }
+  return at.x >= x0 - slackPx && at.x <= x1 + slackPx && at.y >= y0 - slackPx && at.y <= y1 + slackPx;
+}
+
 /**
  * The ribbon of `ribbons` under screen point `at`, or the nearest within
  * `slackPx` of it, as an index, or -1. `positions` is what
- * `buildRouteLines` made of them, so it is found where it is drawn, on a
+ * `buildRouteLines` made of them, and `boxes` what `ribbonBoxes` did, so it is found where it is drawn, on a
  * hill or a bridge and however the camera is tilted.
  */
-export function ribbonAt(ribbons: readonly TransitRibbon[], positions: Float32Array, at: { x: number; y: number }, toScreen: ToScreen, slackPx: number): number {
+export function ribbonAt(ribbons: readonly TransitRibbon[], positions: Float32Array, boxes: Float64Array, at: { x: number; y: number }, toScreen: ToScreen, slackPx: number): number {
   let best = -1;
   let least = slackPx;
   let v = 0;
   for (const [i, ribbon] of ribbons.entries()) {
     let last: { x: number; y: number; half: number } | null = null;
     const n = ribbon.points.length / 3;
+    if (!mayHold(boxes, i, at, toScreen, slackPx)) {
+      v += n * 2;
+      continue;
+    }
     for (let k = 0; k < n; k++, v += 2) {
       const p = toScreen(positions[v * 3] ?? 0, positions[v * 3 + 1] ?? 0, positions[v * 3 + 2] ?? 0);
       const q = toScreen(positions[v * 3 + 3] ?? 0, positions[v * 3 + 4] ?? 0, positions[v * 3 + 5] ?? 0);

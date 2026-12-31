@@ -1734,9 +1734,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     // With the transit overlay on and no tool, a click on a stop's disc opens its panel, one on a line opens the line in the line panel, and one on neither shuts the stop's (M6-17). They are drawn over the cars, so they are picked first.
     if (useUi.getState().tool === null && useUi.getState().overlay === "transit") {
       const over = transitUnder(controls.pointer());
-      setTransitStop(over && "stop" in over ? over.stop : null);
+      // A stop's sign and shelter stand beside its disc, and answer the pointer too.
+      const stop = over ? ("stop" in over ? over.stop : -1) : stopUnder(controls.pointer());
+      setTransitStop(stop >= 0 ? stop : null);
       if (over && "ribbon" in over) openLine(over.ribbon.line);
-      if (over) return;
+      if (over || stop >= 0) return;
     }
     // With no tool on, a click on a car opens its panel (M5-19). Cars are drawn below CARS.highest only (#547).
     if (useUi.getState().tool === null && !useUi.getState().underground && rig.heightAboveGround() < CARS.highest) {
@@ -2129,9 +2131,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (key !== transitKey || transitDrawn !== transitShown) {
       transitKey = key;
       transitDrawn = transitShown;
+      // Read once: the pick asks for many points.
+      const [width, height] = [canvas.clientWidth, canvas.clientHeight];
       transitOver = transitLayer.pick(p, (x, y, z) => {
         v.set(x, y, z).project(view.camera);
-        return v.z > 1 || v.z < -1 ? null : { x: ((v.x + 1) / 2) * canvas.clientWidth, y: ((1 - v.y) / 2) * canvas.clientHeight };
+        return v.z > 1 || v.z < -1 ? null : { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
       });
     }
     return transitOver;

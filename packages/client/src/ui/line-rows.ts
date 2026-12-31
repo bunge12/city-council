@@ -141,6 +141,11 @@ export function isFull(use: LineUse | null): boolean {
   return (use?.load?.crowding ?? 0) > 1;
 }
 
+/** How much longer a full line's riders wait: its extra wait is in whole seconds, and is 0 where the line is barely over. */
+export function fullWaitText(extraWait: number): string {
+  return extraWait < 1 ? "under 1 s" : formatDuration(extraWait);
+}
+
 /** `stops` with the one at `from` moved to `to`. */
 export function moved(stops: readonly number[], from: number, to: number): number[] {
   const out = [...stops];

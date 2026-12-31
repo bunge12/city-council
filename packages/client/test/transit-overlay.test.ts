@@ -19,10 +19,10 @@ import {
 import { TRANSIT_LOOK } from "../src/render/config";
 import type { RoadNet } from "../src/render/road-geometry";
 import { buildRouteLines } from "../src/render/route-line-geometry";
-import { buildStopDiscs, discAt, discRadius, layTransit, ribbonAt, ribbonWidth, type TransitLine } from "../src/render/transit-geometry";
+import { buildStopDiscs, discAt, discRadius, layTransit, ribbonAt, ribbonBoxes, ribbonWidth, type TransitLine } from "../src/render/transit-geometry";
 import { LineRoutes } from "../src/tools/line-routes";
 import { TransitUse, lineUse, linesCalling, stopDay } from "../src/tools/transit-use";
-import { isFull, lineEntries, lineUseText } from "../src/ui/line-rows";
+import { fullWaitText, isFull, lineEntries, lineUseText } from "../src/ui/line-rows";
 import { OVERLAYS, showsCells, toggledOverlay } from "../src/ui/overlays";
 import { SHORTCUTS } from "../src/ui/shortcuts";
 import { setTransitStop, toggleOverlay, useUi } from "../src/ui/store";
@@ -101,7 +101,7 @@ describe("what is under the pointer", () => {
   it("finds the ribbon the pointer is on, or the nearest within reach", () => {
     const ribbons = layTransit([lineOn(0, 1000, [0]), lineOn(1, 1000, [0])]);
     const { positions } = buildRouteLines(ribbons, SCALE, { gapPx: 0, lift: 0 });
-    const at = (px: number) => ribbonAt(ribbons, positions, { x: 100, y: px }, down, 4);
+    const at = (px: number) => ribbonAt(ribbons, positions, ribbonBoxes(ribbons, positions), { x: 100, y: px }, down, 4);
     const w = ribbonWidth(1000);
     expect(at(ribbon.gapPx + w / 2)).toBe(0);
     expect(at(2 * ribbon.gapPx + 1.5 * w)).toBe(1);
@@ -110,7 +110,7 @@ describe("what is under the pointer", () => {
     expect(at(2 * ribbon.gapPx + 2 * w + 3)).toBe(1);
     expect(at(2 * ribbon.gapPx + 2 * w + 5)).toBe(-1);
     // Past its end.
-    expect(ribbonAt(ribbons, positions, { x: 220, y: 5 }, down, 4)).toBe(-1);
+    expect(ribbonAt(ribbons, positions, ribbonBoxes(ribbons, positions), { x: 220, y: 5 }, down, 4)).toBe(-1);
   });
 
   it("finds the disc on top, and none where the pointer is off them", () => {
@@ -234,6 +234,11 @@ describe("a line's riders in the panel", () => {
     // Its stops change: until the next landing the figures are not for the line as it is.
     must(state, "SetLineStops", { line: 0, stops: [0, 2] });
     expect(lineEntries(state, routes).entries[0]?.use).toBeNull();
+  });
+
+  it("says how much longer a full line's riders wait, under a second too", () => {
+    expect(fullWaitText(130)).toBe("2 min 10 s");
+    expect(fullWaitText(0)).toBe("under 1 s");
   });
 
   it("says them in words", () => {

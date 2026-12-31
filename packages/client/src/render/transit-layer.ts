@@ -9,7 +9,7 @@ import { TRANSIT_LOOK } from "./config";
 import { keepNormalUnder } from "./pipeline";
 import { buildRouteLines } from "./route-line-geometry";
 import { hazeLess } from "./sky";
-import { buildStopDiscs, discAt, ribbonAt, type StopDisc, type ToScreen, type TransitRibbon } from "./transit-geometry";
+import { buildStopDiscs, discAt, ribbonAt, ribbonBoxes, type StopDisc, type ToScreen, type TransitRibbon } from "./transit-geometry";
 
 /** What the overlay shows: a new object whenever any of it changes. */
 export interface TransitDrawing {
@@ -49,6 +49,8 @@ export function createTransitLayer(scene: Scene): TransitLayer {
   let shown: TransitDrawing | null = null;
   let step = 0;
   let positions: Float32Array = new Float32Array(0);
+  /** Round each ribbon, worked out at the first pick after they are built. */
+  let boxes: Float64Array | null = null;
 
   const put = (mesh: Mesh, arrays: { positions: Float32Array; colours: Float32Array; indices: Uint32Array } | null): void => {
     mesh.geometry.dispose();
@@ -70,6 +72,7 @@ export function createTransitLayer(scene: Scene): TransitLayer {
       const scale = Math.exp(now / 20);
       const lines = drawing ? buildRouteLines(drawing.ribbons, scale, { gapPx: 0, lift: TRANSIT_LOOK.ribbon.lift }) : null;
       positions = lines?.positions ?? new Float32Array(0);
+      boxes = null;
       put(ribbons, lines);
       put(discs, drawing ? buildStopDiscs(drawing.discs, scale) : null);
     },
@@ -77,7 +80,8 @@ export function createTransitLayer(scene: Scene): TransitLayer {
       if (!shown) return null;
       const disc = shown.discs[discAt(shown.discs, Math.exp(step / 20), at, toScreen, TRANSIT_LOOK.catchPx)];
       if (disc) return { stop: disc.stop };
-      const ribbon = shown.ribbons[ribbonAt(shown.ribbons, positions, at, toScreen, TRANSIT_LOOK.catchPx)];
+      boxes ??= ribbonBoxes(shown.ribbons, positions);
+      const ribbon = shown.ribbons[ribbonAt(shown.ribbons, positions, boxes, at, toScreen, TRANSIT_LOOK.catchPx)];
       return ribbon ? { ribbon } : null;
     },
     counts: () => ({ ribbons: shown?.ribbons.length ?? 0, discs: shown?.discs.length ?? 0 }),
