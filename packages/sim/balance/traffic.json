@@ -433,6 +433,12 @@
         "source": "Placeholder (M6-09): the straight line from a traffic zone's centre to a stop that its people walk to take the bus, and from a stop to the zone they walk on to. About a quarter mile, the walk transit planners most often draw round a bus stop. The client draws a stop's catchment at this radius.",
         "placeholder": true
       },
+      "stationAccessMetres": {
+        "value": 600,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-23): the straight line people walk from a traffic zone's centre to a bus station, and from one to the zone they walk on to, in place of `accessMetres`. A station's many lines and the change with no walk draw riders from further than a kerb stop does.",
+        "placeholder": true
+      },
       "transferMetres": {
         "value": 200,
         "sourceYear": 2026,

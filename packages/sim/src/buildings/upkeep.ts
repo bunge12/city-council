@@ -31,8 +31,7 @@
 import type { SimState } from "../state";
 import { cellsSettled } from "../zoning/cell-index";
 import { moveMoney } from "../economy/budget";
-import { buildingIdLimit, isBuilding, isLandmark, removeBuilding, removeBuildings } from "./buildings";
-import { LANDMARKS } from "./landmarks";
+import { buildingIdLimit, cityKindOf, isBuilding, isLandmark, removeBuilding, removeBuildings } from "./buildings";
 import { buildingWorkDue, lotStands, takeBuildingsToCheck, takeLostBuildings } from "./where";
 
 /**
@@ -71,7 +70,7 @@ export function removeBuildingsOffTheirLots(state: SimState): number {
     ids.push(id);
     if ((b.paid[id] ?? 0) !== 0) continue;
     counted++;
-    if (isLandmark(b, id)) refund += LANDMARKS[b.type[id] ?? 0]?.price ?? 0;
+    if (isLandmark(b, id)) refund += cityKindOf(b, id)?.price ?? 0;
   }
   removeBuildings(state, ids);
   // A refund is a demolition that paid out, as a landmark's clearing is (M4-13).

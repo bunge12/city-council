@@ -21,6 +21,7 @@ import { trimName } from "../plans/plans";
 import { ROAD_CUSTOM_TYPES } from "../roads/balance";
 import type { SimState } from "../state";
 import { isStop } from "./stops";
+import { lineCapProblem } from "./stations";
 import { logLength } from "../log";
 
 /** The lines' numbers from economy.json (M6-04). */
@@ -195,15 +196,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Why `value` is not a list of stops a line may run through, or null: 2 to
  * `lines.maxStops` ids of stops the city holds, none twice except the first
- * as the last.
+ * as the last, and none that has as many lines as it takes, unless line
+ * `line` calls at it already (M6-23, stations.ts). -1 for a new line.
  */
-export function stopListProblem(state: SimState, value: unknown): string | null {
+export function stopListProblem(state: SimState, value: unknown, line = -1): string | null {
   if (!Array.isArray(value)) return "A line needs a list of stops";
   if (value.length < 2) return "A line needs at least two stops";
   if (value.length > LINES_BALANCE.maxStops) return `A line can run through at most ${LINES_BALANCE.maxStops} stops`;
   for (const id of value) if (typeof id !== "number" || !isStop(state.stops, id)) return "One of those stops is gone";
   const list = value as number[];
-  return repeatProblem(list);
+  return repeatProblem(list) ?? lineCapProblem(state, list, line);
 }
 
 /** Why a list repeats a stop it may not, or null: only the first may come again, and only as the last. */
@@ -339,7 +341,7 @@ export function planLineEdit(state: SimState, type: string, payload: unknown): {
   const row = readLine(state.lines, id);
   switch (type) {
     case "SetLineStops": {
-      const problem = stopListProblem(state, p["stops"]);
+      const problem = stopListProblem(state, p["stops"], id);
       if (problem !== null) return { ok: false, reason: problem };
       return {
         ok: true,

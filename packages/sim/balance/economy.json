@@ -303,7 +303,7 @@
     }
   ],
   "stops": {
-    "_about": "Bus stops (M6-03). A stop stands on a ground road of kind road and serves both directions. `price` is charged on the construction line when it is placed and nothing comes back when it is removed. `upkeepPerYear` is charged a day at a time on the transit operating line (M6-12). `snapMetres` is how far from the click the sim looks for a road to stand the stop on, `spacingMetres` how close another stop may stand, in a straight line, `followMetres` how far a road may lie from a stop's place for the stop to follow it after the road is split, upgraded or widened (a piece of a split road runs through the same points, so this only absorbs rounding), and `max` the most stops a city may hold. Design figures, not measured ones.",
+    "_about": "Bus stops (M6-03). A stop stands on a ground road of kind road and serves both directions. `price` is charged on the construction line when it is placed and nothing comes back when it is removed. `upkeepPerYear` is charged a day at a time on the transit operating line (M6-12). `snapMetres` is how far from the click the sim looks for a road to stand the stop on, `spacingMetres` how close another stop may stand, in a straight line, `followMetres` how far a road may lie from a stop's place for the stop to follow it after the road is split, upgraded or widened (a piece of a split road runs through the same points, so this only absorbs rounding), and `max` the most stops a city may hold, and `mostLines` the most lines that may call at one kerb stop: a line that would be the next is refused, and a city saved with more keeps them (M6-23). A bus station takes the lines its kind names in `busStations`. Design figures, not measured ones.",
     "price": {
       "amount": 25000,
       "sourceYear": 2024,
@@ -321,7 +321,61 @@
     "snapMetres": 20,
     "spacingMetres": 100,
     "followMetres": 0.5,
-    "max": 1024
+    "max": 1024,
+    "mostLines": 4
+  },
+  "busStations": {
+    "_about": "Bus stations (M6-23). A station is a city-owned building the player places beside a ground road of kind road, as a landmark is, with a stop of its own on that road, where lines start, end and pass through and riders change lines with no walk. Each kind has its lot in cells, its price on the construction line, its floor space, which its demolition is priced on, its upkeep as a share of its price a year on the building upkeep line, and `lines`, the most lines that may call at it. A kerb stop takes `stops.mostLines`. Placeholders: the figures for a real bus transfer centre are still to find.",
+    "kinds": [
+      {
+        "id": "busStation6",
+        "name": "Bus station",
+        "lines": 6,
+        "width": 4,
+        "depth": 4,
+        "price": {
+          "amount": 6000000,
+          "sourceYear": 2024,
+          "index": "construction",
+          "source": "Placeholder. A small off-street bus transfer centre with a few bays, platforms and a shelter building. No single figure read; a US transit agency's project budget for one is still to find.",
+          "placeholder": true
+        },
+        "floorSpace": {
+          "squareMetres": 400,
+          "source": "Placeholder. A waiting hall, toilets and a staff room. Its demolition is priced on it.",
+          "placeholder": true
+        },
+        "upkeepShare": {
+          "share": 0.02,
+          "source": "Placeholder. Two percent of the build cost a year, as for a landmark; no single source read.",
+          "placeholder": true
+        }
+      },
+      {
+        "id": "busStation12",
+        "name": "Large bus station",
+        "lines": 12,
+        "width": 6,
+        "depth": 6,
+        "price": {
+          "amount": 15000000,
+          "sourceYear": 2024,
+          "index": "construction",
+          "source": "Placeholder. A large off-street bus terminal with a dozen bays and a waiting hall. No single figure read; a US transit agency's project budget for one is still to find.",
+          "placeholder": true
+        },
+        "floorSpace": {
+          "squareMetres": 1200,
+          "source": "Placeholder. A waiting hall with a ticket office, shops, toilets and staff rooms. Its demolition is priced on it.",
+          "placeholder": true
+        },
+        "upkeepShare": {
+          "share": 0.02,
+          "source": "Placeholder. Two percent of the build cost a year, as for a landmark; no single source read.",
+          "placeholder": true
+        }
+      }
+    ]
   },
   "lines": {
     "_about": "Bus lines (M6-04). A line is an ordered list of stops and a count of buses. `busPrice` is charged on the construction line for each bus added, the first one by CreateLine, and nothing comes back for one taken away. `mostBuses` is the most buses one line may run, `max` the most lines a city may hold, `maxStops` the most stops in one line's list, a loop's first stop counted twice, and `colours` how many fixed colours a line may take. Design figures, not measured ones, apart from the price.",
