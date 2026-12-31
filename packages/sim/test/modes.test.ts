@@ -62,7 +62,9 @@ describe("the modes' balance (M6-07)", () => {
   it("gives every figure a source, and the walking share no US survey", () => {
     for (const [key, figure] of Object.entries(M)) {
       if (key.startsWith("_")) continue;
-      expect((figure as { source: string }).source.length, key).toBeGreaterThan(20);
+      // A bus's numbers (M6-08) are a group of figures, each with its own source.
+      const figures = key === "bus" ? Object.entries(figure as Record<string, unknown>) : [[key, figure] as const];
+      for (const [name, one] of figures) expect((one as { source: string }).source.length, name).toBeGreaterThan(20);
     }
     expect(JSON.stringify(M)).not.toMatch(/NHTS|National Household Travel Survey/);
   });

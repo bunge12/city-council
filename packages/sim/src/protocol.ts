@@ -27,9 +27,10 @@ import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
 import type { CellDelta } from "./zoning/delta";
 import type { StopState } from "./transit/stops";
 import type { LineRow } from "./transit/lines";
+import type { LinePathState } from "./transit/line-paths";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 59;
+export const PROTOCOL_VERSION = 60;
 
 // ---- Client to sim ----
 
@@ -340,6 +341,12 @@ export interface DeltaMessage {
    * change, so the host tells by reference and then compares line by line.
    */
   lines?: { rows: LineRow[]; freed: number[] };
+  /**
+   * Every line's path and hop times (M6-08, protocol version 59), whole,
+   * when an assignment landed them since the last delta. Left out
+   * otherwise. The landing replaces them, so the host tells by reference.
+   */
+  linePaths?: LinePathState;
   /**
    * The commands still queued, the ones waiting for the cells to settle,
    * when the queue changed since the last delta. Left out otherwise: a

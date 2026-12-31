@@ -19,6 +19,7 @@ import { freeFlowTime } from "./roads/routing";
 import { unzonedCells } from "./zoning/cells";
 import { createStops } from "./transit/stops";
 import { createLines } from "./transit/lines";
+import { LINE_OUTPUT_KEYS, createLinePaths, noLineOutput } from "./transit/line-paths";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -410,11 +411,28 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // Version 64 (M6-25, #1098) keeps a junction's main road in its node's
   // flags, which take 32 bits for it. No junction saved before has one.
   63: (old) => ({ ...old, version: 64, ...withWideNodeFlags(old["roads"] as RoadNetwork | undefined) }),
+  // Version 65 (M6-08, #1062) keeps each line's path and hop times, last: a
+  // city saved before has none until its first landing. An assignment in
+  // flight, whose output a save stores, found none and lands none, so every
+  // line keeps what it had.
+  64: (old) => ({ ...old, version: 65, jobs: jobsWithLineOutput(old["jobs"]), linePaths: createLinePaths() }),
 };
 
 /** Version 63 roads with their node flags in 32 bits (M6-25). */
 function withWideNodeFlags(roads: RoadNetwork | undefined): { roads?: RoadNetwork } {
   return roads ? { roads: { ...roads, nodeFlags: Int32Array.from(roads.nodeFlags) } } : {};
+}
+
+/** Version 64 jobs with each assignment in flight's output given no line figures (M6-08): empty, which lands none. */
+export function jobsWithLineOutput(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    return { ...j, output: { ...withoutKeys(j.output, Object.keys(LINE_OUTPUT_KEYS)), ...noLineOutput() } };
+  });
+  return { ...jobs, flight };
 }
 
 /** Version 62 statistics with a mode history of 0s as long as the rest (M6-07). */

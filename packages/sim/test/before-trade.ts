@@ -12,8 +12,8 @@ type Loose = Record<string, unknown>;
  * added to the traffic and to an assignment's output in flight, taken out,
  * at `version`. Leaves a state that has none as it is. The bus stops,
  * which version 61 (M6-03, #1057) added, the bus lines version 62
- * (M6-04, #1058) added, and the trips by mode version 63 (M6-07, #1061)
- * added last, go too.
+ * (M6-04, #1058) added, the trips by mode version 63 (M6-07, #1061)
+ * added and the lines' paths version 64 (M6-08, #1062) added last, go too.
  */
 export function withoutSpill<T extends object>(state: T, version?: number): T {
   const out: Loose = { ...withoutModeTrips(state as Loose) };
@@ -176,7 +176,7 @@ export function withoutTrade<T extends object>(state: T, version?: number): T {
  * it is. The node flags version 64 widened go back to bytes too.
  */
 export function withoutModeTrips<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(withByteNodeFlags(state) as Loose) };
+  const out: Loose = { ...(withByteNodeFlags(withoutLinePaths(state)) as Loose) };
   if (version !== undefined) out["version"] = version;
   const traffic = out["traffic"];
   if (traffic && typeof traffic === "object") {
@@ -197,6 +197,28 @@ export function withoutModeTrips<T extends object>(state: T, version?: number): 
       if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
       const o: Loose = { ...(j.output as Loose) };
       delete o["modeTrips"];
+      return { ...j, output: o };
+    });
+    out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/**
+ * `state` with the lines' paths, which version 65 (M6-08, #1062) added
+ * last, and an assignment in flight's line figures, taken out, at
+ * `version`. Leaves a state that has none as it is.
+ */
+export function withoutLinePaths<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["linePaths"];
+  const jobs = out["jobs"] as { flight?: unknown } | undefined;
+  if (jobs && Array.isArray(jobs.flight)) {
+    const flight = jobs.flight.map((job: unknown) => {
+      const j = job as { kind?: unknown; output?: unknown };
+      if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+      const o: Loose = Object.fromEntries(Object.entries(j.output as Loose).filter(([key]) => !key.startsWith("line")));
       return { ...j, output: o };
     });
     out["jobs"] = { ...jobs, flight };

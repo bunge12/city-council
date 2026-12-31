@@ -1419,8 +1419,10 @@ describe("snapshot transfer", () => {
       ...(state.travelBasis ? [state.travelBasis.buffer] : []),
       // The six arrays of the bus stops (M6-03).
       ...Object.values(state.stops).map((value) => value.buffer),
-      // The seven typed arrays of the bus lines (M6-04), last in state, and not their names.
+      // The seven typed arrays of the bus lines (M6-04), and not their names.
       ...Object.values(state.lines).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
+      // The thirteen arrays of the lines' paths and ride times (M6-08), last in state.
+      ...Object.values(state.linePaths).map((value) => value.buffer),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     expect(tradeBuffers).toHaveLength(2);

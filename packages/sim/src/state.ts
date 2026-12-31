@@ -21,12 +21,13 @@ import type { UndoRecord } from "./undo";
 import { unzonedCells, type CellState } from "./zoning/cells";
 import { createStops, type StopState } from "./transit/stops";
 import { createLines, type LineState } from "./transit/lines";
+import { createLinePaths, type LinePathState } from "./transit/line-paths";
 
 /**
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 64;
+export const SNAPSHOT_VERSION = 65;
 
 /** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
 export type IndustryKind = "plant" | "factory";
@@ -244,6 +245,12 @@ export interface SimState {
    * or an undo puts it back. Replaced, never changed in place.
    */
   lines: LineState;
+  /**
+   * Each line's path, the ride time of each hop by period and the start of
+   * the job they came from (transit/line-paths.ts, M6-08). Written only by
+   * the assignment's landing. Replaced, never changed in place.
+   */
+  linePaths: LinePathState;
 }
 
 /**
@@ -326,6 +333,8 @@ export function createBareState(seed: number): SimState {
     stops: createStops(),
     // Last, where the version 62 migration puts them.
     lines: createLines(),
+    // Last, where the version 63 migration puts them.
+    linePaths: createLinePaths(),
   };
 }
 

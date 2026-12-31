@@ -177,6 +177,13 @@ export interface TrafficBalance {
     walkFadeMetres: SourcedValue;
     sameZoneWalkMetres: SourcedValue;
     sharpness: SourcedValue;
+    /**
+     * A bus (M6-08, transit/line-paths.ts): seconds it stands at each stop
+     * it serves, the riders it carries at most, how near a road that changed
+     * must be for a line's path to be looked for again, and the longest ride
+     * at free flow a line's path is looked for between two stops.
+     */
+    bus: { dwellSeconds: SourcedValue; capacity: SourcedValue; rerouteMetres: SourcedValue; longestHopSeconds: SourcedValue };
   };
   /**
    * Queues that spill back (M5.7-12, spill-back.ts): the seconds a direction
@@ -406,7 +413,21 @@ function modeProblems(m: Record<string, unknown>): string[] {
     ...valueProblems(m["walkFadeMetres"], RATE, "modes.walkFadeMetres"),
     ...valueProblems(m["sameZoneWalkMetres"], { min: 0, aboveMin: true }, "modes.sameZoneWalkMetres"),
     ...valueProblems(m["sharpness"], { min: 0, aboveMin: true }, "modes.sharpness"),
-    ...unknownKeys(m, ["perceivedWeight", "valueOfTime", "drivingCostPerKm", "parking", "walkingSpeed", "detourFactor", "longestWalkMetres", "walkFadeMetres", "sameZoneWalkMetres", "sharpness"], "modes"),
+    ...busProblems(m["bus"]),
+    ...unknownKeys(m, ["perceivedWeight", "valueOfTime", "drivingCostPerKm", "parking", "walkingSpeed", "detourFactor", "longestWalkMetres", "walkFadeMetres", "sameZoneWalkMetres", "sharpness", "bus"], "modes"),
+  ];
+}
+
+/** Problems with a bus's numbers (M6-08). */
+function busProblems(value: unknown): string[] {
+  if (!isRecord(value)) return ["modes.bus is missing"];
+  return [
+    ...valueProblems(value["dwellSeconds"], { min: 0 }, "modes.bus.dwellSeconds"),
+    ...valueProblems(value["capacity"], { min: 1, whole: true }, "modes.bus.capacity"),
+    ...valueProblems(value["rerouteMetres"], { min: 0 }, "modes.bus.rerouteMetres"),
+    // A search with no bound would cross the whole city for a hop that has no route.
+    ...valueProblems(value["longestHopSeconds"], { min: 0, aboveMin: true, max: 7200 }, "modes.bus.longestHopSeconds"),
+    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds"], "modes.bus"),
   ];
 }
 

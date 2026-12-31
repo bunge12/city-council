@@ -107,7 +107,8 @@ describe("the balance stamp", () => {
     // #1057 moved it again: economy.json's bus stops, their price, upkeep, reach, spacing and cap.
     // #1058 moved it again: economy.json's bus lines, a bus's price and the lines' caps.
     // #1098 moved it again: traffic.json's delay, curve, turn factors and load for a junction with a main road.
-    expect(BALANCE_STAMP).toBe("b7b6b5612e4f7441");
+    // #1062 moved it again: traffic.json's bus, its dwell at a stop, its riders, how near a changed road re-routes a line and the longest hop a line's path is looked for.
+    expect(BALANCE_STAMP).toBe("918f879316aeed2c");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {
