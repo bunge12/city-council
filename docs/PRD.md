@@ -2668,7 +2668,7 @@ The bus joined the split in #1063.
 - **A line's path is found in the job** and lands with the traffic figures, so a new line carries riders from the next landing.
 - **A pop's commute stays its drive** for job matching, the residential bar and satisfaction. Shop sales count customers by every mode.
 - **Buses are open from the start**, with no milestone to unlock them, and a bus adds nothing to a road's volume.
-- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
+- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. The bus in the split (#1063) took the longest path about 14% higher on the scale city of 500,000 with 56 lines, and the project owner raised the budget to 1,350 ms, leaving the Low class about 1.8 times the development container's time where it had 2. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
 
 #### Issues
 
