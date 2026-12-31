@@ -92,6 +92,7 @@ import { spillBack, type SpillRoads } from "./spill-back";
 import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
 import { MODES, MODE_BUS, MODE_DRIVING, MODE_WALKING } from "./modes";
 import { BUS_OUTPUT_KEYS, BusSearch, busNetworkOf, busOutputOf, busRidersOf, busTripsOfOutput, checkBusTrips, createBusTrips, type BusOutput } from "../transit/bus-trips";
+import { landedCrowds } from "../transit/crowding";
 import { HELD_LINE_KEYS, LINE_OUTPUT_KEYS, checkLineOutput, createLinePaths, landedLinePaths, lineOutputOf, linePathsOfOutput, linesInput, routeLines, type HeldLines, type LineOutput, type LinePathState, type LinesInput } from "../transit/line-paths";
 
 const P = TRAFFIC_PERIODS;
@@ -276,7 +277,7 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     blendAge: t.blendAge.slice(),
     junctionFactor: t.junctionFactor.slice(),
     // The stops and lines, whose paths the job finds (M6-08).
-    ...linesInput(state.stops, state.lines, state.linePaths),
+    ...linesInput(state.stops, state.lines, state.linePaths, state.lineCrowds),
   };
 }
 
@@ -1327,6 +1328,7 @@ const LEFT_OUT: readonly string[] = [
   "lineFirst",
   "lineCount",
   "lineStops",
+  "lineExtraWait",
   ...HELD_LINE_KEYS,
 ];
 /** The figures a part carries by period, and what it gives back. */
@@ -1517,8 +1519,10 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
   };
   // Each line's path and hop times (M6-08), for the lines as they are now: one changed since the job started keeps what it had.
   state.linePaths = landedLinePaths(state.lines, state.stops, state.linePaths, linePathsOfOutput(output));
-  // The trips by bus (M6-09), whole, last in state.
+  // The trips by bus (M6-09), whole.
   state.busTrips = busTripsOfOutput(output, start);
+  // Each line's crowding and extra wait (M6-10), from the riders that landed, last in state.
+  state.lineCrowds = landedCrowds(state.lines, state.linePaths, state.lineCrowds, start);
   // A junction the player has switched may have been the other type when the job started (M5.7-20).
   refactorJunctions(state, switchedJunctions(state.roads), false);
 }

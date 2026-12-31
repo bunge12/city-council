@@ -60,6 +60,7 @@ import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair, type ModeSplitter } from "
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, modeSplitterFor, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, type TrafficZones } from "./zones";
 import { BusSearch, busNetworkOf } from "../transit/bus-trips";
+import { lineExtraWaits } from "../transit/crowding";
 
 const P = TRAFFIC_PERIODS;
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
@@ -577,7 +578,7 @@ function checkCount(count: unknown): string | null {
  * Null where no line runs.
  */
 function landedBusSearch(state: SimState, zones: TrafficZones): BusSearch | null {
-  const net = busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses }, state.linePaths, zones);
+  const net = busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses, lineExtraWait: lineExtraWaits(state.lines, state.lineCrowds) }, state.linePaths, zones);
   return net ? new BusSearch(net) : null;
 }
 

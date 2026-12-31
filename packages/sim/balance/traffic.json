@@ -449,6 +449,15 @@
         "sourceYear": 2026,
         "source": "Placeholder (M6-09), in in-game dollars a trip, however many changes. A constant until issue 12 puts the fare in state and the budget panel, with its default in economy.json. Lower than a US city's $2 to $3, since the split turns money into perceived time at the poorest band's $8 an hour, and has no cost of owning a car to set against it. Issue 21 tunes it.",
         "placeholder": true
+      },
+      "crowding": {
+        "_about": "A full line (M6-10, transit/crowding.ts). A hop's capacity in a period is the buses that pass in it, the period's hours over the line's wait, times `capacity`. After each landing a line's load, its fullest hop's riders an hour in the period where that is most, is blended into what it had at the road volumes' share (`assignment.blendShare`, halving after `blendHold` passes down to `blendFloor`), counted from the line's last change of buses. Its crowding is that load over the riders its buses carry an hour. A line over 1 waits its wait times the factor at its crowding more, at every boarding, on the next pass: the points joined by straight lines, 0 at 1 and below, and the last factor past the last point.",
+        "loads": [1, 1.5, 2, 3, 5, 10],
+        "factors": [0, 1, 2.5, 6, 15, 40],
+        "sourceYear": 2013,
+        "source": "Placeholder. Where more riders come to a stop over a period than its buses have room for, those left behind wait for the next bus, and the queue grows over the period: a rider arriving a fraction t of the way through waits about t (1 - 1/c) of the period more at crowding c, so the mean extra wait is half the period times (1 - 1/c), many buses' waits on a busy line. Pass-ups and the waits they add are in the Transit Capacity and Quality of Service Manual, 3rd edition (TCRP Report 165, 2013), chapter 5. The points here grow more slowly than that at first, since riders spread their trips over the period and some ride a stop back to board, and faster past twice the capacity, where whole buses arrive full. One more wait at 1.5, two and a half at twice.",
+        "placeholder": true,
+        "note": "Issue 21 (#1075) tunes the points."
       }
     }
   }
