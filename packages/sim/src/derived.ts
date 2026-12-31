@@ -118,5 +118,6 @@ export function catchUpDerived(state: SimState): void {
  * catches up changes nothing the sim decides.
  */
 export function catchUpAfterJobs(state: SimState): void {
-  catchUpLandGrids(state);
+  // The step calls this only once a part has landed on this tick.
+  catchUpLandGrids(state, true);
 }
