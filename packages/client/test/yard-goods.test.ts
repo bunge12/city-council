@@ -173,6 +173,7 @@ describe("the building layer's stacks and yards", () => {
       vacant: filled === 0,
       abandoned: false,
       landmark: false,
+      station: false,
     };
     const source: BuildingSource = {
       buildingsInChunk: (chunk) => (chunk === info.chunk ? [info] : []),

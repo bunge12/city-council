@@ -341,7 +341,7 @@ describe("what the review asked for (#1057)", () => {
     const state = city();
     street(state, 5500 - 900, 1500, 5500 + 900, 1500, "highway");
     const highway = [...Array(segmentIdLimit(state.roads)).keys()].find((s) => isSegment(state.roads, s)) ?? -1;
-    state.stops = { seg: Int32Array.from([highway]), along: Int32Array.from([0]), x: Float64Array.from([5500]), z: Float64Array.from([1500]), flags: Uint8Array.from([1]), placed: new Float64Array(1) };
+    state.stops = { seg: Int32Array.from([highway]), along: Int32Array.from([0]), x: Float64Array.from([5500]), z: Float64Array.from([1500]), flags: Uint8Array.from([1]), placed: new Float64Array(1), building: Int32Array.from([-1]) };
     expect(() => deserialize(serialize(state))).toThrow(/bus stops/);
     const other = city();
     street(other, X - 300, Z, X + 300, Z);
