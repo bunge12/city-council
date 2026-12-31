@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { ECONOMY, LEDGER_LINES, formatMoneyShort } from "../packages/sim/src/index";
-import { TAX_STEP, formatRate } from "../packages/client/src/ui/budget-table";
+import { ECONOMY, LEDGER_LINES, TIME_BALANCE, formatMoneyShort } from "../packages/sim/src/index";
+import { FARE_STEP, TAX_STEP, formatFare, formatRate } from "../packages/client/src/ui/budget-table";
 import { openCity } from "./helpers";
 import { budgetCity } from "./money-fixtures";
 
@@ -18,6 +18,9 @@ interface Budget {
   lastMonth: ArrayLike<number>;
   taxRates: ArrayLike<number>;
   loans: ArrayLike<number>;
+  fare: number;
+  lineMonth: ArrayLike<number>;
+  lineLastMonth: ArrayLike<number>;
 }
 declare const window: {
   cityCouncil: {
@@ -49,7 +52,7 @@ function budget(page: Page) {
   return page.evaluate(() => {
     const b = window.cityCouncil.mirror.state?.budget;
     if (!b) throw new Error("no city");
-    return { treasury: b.treasury, opening: b.opening, month: Array.from(b.month), lastMonth: Array.from(b.lastMonth), taxRates: Array.from(b.taxRates), loans: Array.from(b.loans) };
+    return { treasury: b.treasury, opening: b.opening, month: Array.from(b.month), lastMonth: Array.from(b.lastMonth), taxRates: Array.from(b.taxRates), loans: Array.from(b.loans), fare: b.fare, lineMonth: Array.from(b.lineMonth), lineLastMonth: Array.from(b.lineLastMonth) };
   });
 }
 
@@ -80,7 +83,7 @@ test("the budget panel shows the sim's ledger, moves a tax rate, and takes and r
   await expect(panel).toBeVisible();
 
   // It opens on the budget tab, and only that tab's content is drawn.
-  await expect(panel.getByRole("tab")).toHaveText(["Budget", "Charts", "Loans", "Taxes", "Dev charges"]);
+  await expect(panel.getByRole("tab")).toHaveText(["Budget", "Charts", "Loans", "Taxes & fare", "Dev charges"]);
   await expect(page.locator("#budget-tab-budget")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#budget-ledger")).toBeVisible();
   for (const id of ["#budget-flow-graph", "#budget-credit", "#tax-residential", "#charge-residential"]) await expect(page.locator(id), id).toHaveCount(0);
@@ -94,9 +97,9 @@ test("the budget panel shows the sim's ledger, moves a tax rate, and takes and r
     await expect(row.locator("td").first(), line).toHaveText(formatMoneyShort(b.lastMonth[i] ?? 0));
     await expect(row.locator("td").nth(1), line).toHaveText(formatMoneyShort(b.month[i] ?? 0));
   }
-  // The town's last month had tax, a development charge and road upkeep on it.
+  // The town's last month had tax, a development charge, road upkeep and a bus line on it.
   const lastOf = async (line: string) => Number(await page.locator(`#budget-ledger tr[data-line="${line}"]`).getAttribute("data-last"));
-  for (const line of ["taxResidential", "taxCommercial", "roadUpkeep"]) expect(await lastOf(line), line).toBeGreaterThan(0);
+  for (const line of ["taxResidential", "taxCommercial", "roadUpkeep", "transitFares", "transitOperating"]) expect(await lastOf(line), line).toBeGreaterThan(0);
   let charges = 0;
   for (const line of LEDGER_LINES.filter((l) => l.startsWith("charge"))) charges += await lastOf(line);
   expect(charges).toBeGreaterThan(0);
@@ -209,6 +212,65 @@ test("the budget panel shows the sim's ledger, moves a tax rate, and takes and r
   await page.locator("#game-date").click();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
+});
+
+test("the fare slider sets the city's fare, and the line panel's money is the budget's", async ({ page }, testInfo) => {
+  await openCity(page, budgetCity().bytes, { query: "webgl&heldclock", name: "Fares" });
+  const panel = page.locator("#budget-panel");
+  await page.locator("#treasury").click();
+  await openTab(page, "taxes");
+  const fare = page.locator("#bus-fare");
+  const shown = panel.locator('label[for="bus-fare"] output');
+  const { fareCents, maxFareCents } = ECONOMY.transit;
+  await expect(fare).toHaveAttribute("min", "0");
+  await expect(fare).toHaveAttribute("max", String(maxFareCents));
+  await expect(fare).toHaveValue(String(fareCents));
+  await expect(shown).toHaveText(formatFare(fareCents));
+  await fare.scrollIntoViewIfNeeded();
+  await attach(page, testInfo, "budget-panel-fare", panel);
+
+  // The line panel: the network's figures are the ledger's two lines, and the line's are its own.
+  await page.locator("#lines-toggle").click();
+  await page.locator('#lines-list > [data-line="0"] .line-row').click();
+  const money = async (id: string, month: "last" | "now") => {
+    const row = page.locator(`#${id} tr[data-month="${month}"]`);
+    const [fares, cost, net] = await Promise.all(["data-fares", "data-cost", "data-net"].map(async (a) => Number(await row.getAttribute(a))));
+    return { fares, cost, net };
+  };
+  const at = (line: (typeof LEDGER_LINES)[number]) => LEDGER_LINES.indexOf(line);
+  const figures = (fares = 0, cost = 0) => ({ fares, cost, net: fares - cost });
+  const b = await budget(page);
+  expect(await money("lines-money", "last")).toEqual(figures(b.lastMonth[at("transitFares")], b.lastMonth[at("transitOperating")]));
+  expect(await money("lines-money", "now")).toEqual(figures(b.month[at("transitFares")], b.month[at("transitOperating")]));
+  expect(await money("line-money", "last")).toEqual(figures(b.lineLastMonth[0], b.lineLastMonth[1]));
+  expect(await money("line-money", "now")).toEqual(figures(b.lineMonth[0], b.lineMonth[1]));
+  await expect(page.locator('#line-money tr[data-month="last"] td').first()).toHaveText(formatMoneyShort(b.lineLastMonth[0] ?? 0));
+  await expect(page.locator('#lines-list > [data-line="0"] .line-net')).toContainText(formatMoneyShort((b.lineMonth[0] ?? 0) - (b.lineMonth[1] ?? 0)));
+  await expect(page.locator("#lines-fare")).toContainText(`${formatFare(fareCents)} a trip`);
+  await attach(page, testInfo, "line-panel-money", page.locator("#lines-panel"));
+
+  // An arrow key is one step of the slider and one command.
+  await fare.focus();
+  await fare.press("ArrowRight");
+  await stepOnce(page);
+  await expect.poll(async () => (await budget(page)).fare).toBe(fareCents + FARE_STEP);
+  await expect(shown).toHaveText(formatFare(fareCents + FARE_STEP));
+  await expect(page.locator("#lines-fare")).toContainText(`${formatFare(fareCents + FARE_STEP)} a trip`);
+
+  // Free to ride: a day later the buses have cost more and the fares have brought in nothing.
+  await fare.fill("0");
+  await stepOnce(page);
+  await expect.poll(async () => (await budget(page)).fare).toBe(0);
+  await expect(shown).toHaveText("Free");
+  await expect(page.locator("#lines-fare")).toContainText("free to ride");
+  const before = await money("line-money", "now");
+  await page.evaluate((day) => {
+    // The city was saved paused, and the clock is held: it runs these steps and no more.
+    void window.cityCouncil.sendCommand("SetSpeed", { speed: 1 });
+    return window.cityCouncil.advance(day + 1);
+  }, TIME_BALANCE.ticksPerDay);
+  await expect.poll(async () => (await money("line-money", "now")).cost).toBeGreaterThan(before.cost ?? 0);
+  expect((await money("line-money", "now")).fares).toBe(before.fares);
 });
 
 test("the statistics panel graphs the treasury, income and expenses", async ({ page }, testInfo) => {

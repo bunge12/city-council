@@ -9,7 +9,7 @@
 // saved paused. Stepping is the same on every host (CLAUDE.md rule 3), so
 // the page reaches the milestone at the same tick Node did.
 
-import { CHARGE_LINES, LINE, MILESTONES, TIME_BALANCE, createState, creditLeft, deserialize, fundCity, isMonthStart, previewBuildRoad, serialize, step, submit, type SimState } from "../packages/sim/src/index";
+import { CHARGE_LINES, LINE, MILESTONES, TIME_BALANCE, createState, creditLeft, deserialize, fundCity, isMonthStart, planPlaceStop, previewBuildRoad, serialize, step, submit, type SimState } from "../packages/sim/src/index";
 import { zoneSides } from "./building-fixtures";
 
 const SEED = 2026;
@@ -111,6 +111,20 @@ export interface BudgetCity {
   creditLeft: number;
 }
 
+/** The stops of the budget town's bus line, north to south: main street, down the spine, and the south street. */
+const BUS_STOPS = [[320, 3608], [440, 3700], [440, 3900], [440, 4100], [440, 4300], [560, 4400]] as const;
+
+/** Places the stops and runs a line of one bus through them (M6-12). */
+function busLine(state: SimState): void {
+  const stops = BUS_STOPS.map(([x, z]) => {
+    const plan = planPlaceStop(state, { x, z });
+    if (!plan.ok) throw new Error(`no stop at ${x},${z}: ${plan.reason}`);
+    send(state, "PlaceStop", { x, z });
+    return plan.plan.id;
+  });
+  send(state, "CreateLine", { stops });
+}
+
 /** Closed months the budget panel's city has behind it, so its graph has a line to draw. */
 const BUDGET_MONTHS = 2;
 
@@ -131,11 +145,16 @@ export function budgetCity(): BudgetCity {
     if (isMonthStart(state.tick)) {
       closes++;
       lastMonthOpening = before;
+      // The bus runs through the whole of the last month and this one's few days.
+      if (closes === BUDGET_MONTHS - 1) busLine(state);
     }
   }
   for (let i = 0; i < 5 * DAY; i++) step(state);
   state.speed = 0;
   if (state.budget.lastMonth[LINE.taxResidential] === 0) throw new Error("the budget city's last month has no residential tax");
   if (CHARGE_LINES.every((line) => state.budget.lastMonth[LINE[line]] === 0)) throw new Error("the budget city's last month has no development charge");
+  for (const month of [state.budget.lastMonth, state.budget.month]) {
+    for (const line of ["transitFares", "transitOperating"] as const) if (!month[LINE[line]]) throw new Error(`the budget city has a month with nothing on ${line}`);
+  }
   return { bytes: serialize(state), state, lastMonthOpening, creditLeft: creditLeft(state) };
 }

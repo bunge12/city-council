@@ -3004,7 +3004,7 @@ kbd {
 #ui .line-row[aria-expanded="true"],
 #ui .line-row[aria-expanded="true"]:hover:not(:disabled) {
   display: grid;
-  grid-template-columns: 14px minmax(0, 1fr);
+  grid-template-columns: 14px minmax(0, 1fr) auto;
   align-items: center;
   justify-items: start;
   gap: 1px 8px;
@@ -3036,7 +3036,7 @@ kbd {
 
 .line-figures,
 .line-why {
-  grid-column: 2;
+  grid-column: 2 / -1;
   font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
@@ -3045,6 +3045,45 @@ kbd {
 
 .line-why {
   color: var(--bad);
+}
+
+/* The line's fares less its buses' cost this month so far, right of its name (M6-12). */
+.line-net {
+  grid-column: 3;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Fares, cost and their difference, of one line and of them all (M6-12). */
+.line-money {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.line-money th {
+  font-weight: var(--weight-regular);
+  text-align: left;
+}
+
+.line-money thead th {
+  border-bottom: 1px solid var(--line);
+  font-weight: var(--weight-strong);
+}
+
+.line-money td,
+.line-money thead th:not(:first-child) {
+  padding-left: 8px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+#lines-fare {
+  margin: 4px 0 0;
 }
 
 .line-detail {
