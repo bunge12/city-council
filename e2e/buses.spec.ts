@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { serialize } from "../packages/sim/src/index";
+import { TRAFFIC_BALANCE, hopRiders, lineRoundTrip, serialize } from "../packages/sim/src/index";
 import { BUS_TOWN, busTown } from "../packages/client/test/bus-town";
 import { lookAt, setSpeed } from "./cars-steps";
 import { frames, openCity, settle } from "./helpers";
@@ -18,6 +18,7 @@ interface BusRow {
   x: number;
   y: number;
   z: number;
+  hop: number;
   to: number;
   standing: boolean;
 }
@@ -53,7 +54,10 @@ async function look(page: Page, height: number, x: number = X, z: number = Z): P
 
 test("draws each line's buses, as buses at street level and bars higher up, and a click on one opens its card and follows it", async ({ page }, testInfo) => {
   test.setTimeout(240_000);
-  await openCity(page, serialize(busTown()), { query: "webgl&heldclock&preset=low", name: "Buses" });
+  const town = busTown();
+  // Nobody lives here, so riders are put on the hops as a landing would, in thousandths of a person.
+  town.linePaths.hopRiders.fill(400_000);
+  await openCity(page, serialize(town), { query: "webgl&heldclock&preset=low", name: "Buses" });
   await page.evaluate(() => window.cityCouncil.freezeClock());
   const running = (rows: readonly BusRow[], line: number) => rows.filter((b) => b.line === line).length;
 
@@ -86,6 +90,11 @@ test("draws each line's buses, as buses at street level and bars higher up, and 
     await expect(page.locator("#bus-line")).toHaveText(`Line ${bus.line + 1}`);
     await expect(page.locator("#bus-number")).toHaveText(`${bus.index + 1} of ${bus.line === 0 ? 4 : 3}`);
     await expect(page.locator("#bus-stop")).toHaveText(`Stop ${(bus.to % 4) + 1} of 4`);
+    // The hop's riders in the morning peak, shared between the buses that pass in it.
+    const passes = ((town.lines.buses[bus.line] ?? 0) * TRAFFIC_BALANCE.periods.hours.morningPeak * 3600) / (lineRoundTrip(town, bus.line, 0) ?? 0);
+    const aboard = Math.round(hopRiders(town, bus.line, bus.hop, 0) / passes);
+    expect(aboard).toBeGreaterThan(1);
+    await expect(page.locator("#bus-riders")).toHaveText(String(aboard));
     await shot(page, testInfo, "card", "a bus and its card");
 
     await page.locator("#bus-follow").click();

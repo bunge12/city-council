@@ -4,7 +4,7 @@ import { lineCss } from "./line-rows";
 import { showBus, useBusPanel, type BusCard } from "./store";
 
 // The bus card (M6-14): a click on a bus says which line it is, which of the
-// line's buses, and the stop it is heading for or stands at. Follow keeps
+// line's buses, the stop it is heading for or stands at, and the riders aboard. Follow keeps
 // the camera on it, as the car panel's does, and a pan lets it go. The card
 // closes with Escape, and when the line stops running that bus. It sends
 // nothing.
@@ -17,6 +17,11 @@ export function busStopLabel(bus: Pick<BusCard, "stop" | "stops">): string {
 /** What it is doing, before the stop's name: heading for it, or standing at it. */
 export function busGoing(bus: Pick<BusCard, "standing">): string {
   return bus.standing ? "Now at" : "Next stop";
+}
+
+/** The people aboard, a whole number, or "Under 1" for a line with riders too few to put one on every bus. */
+export function busRiders(bus: Pick<BusCard, "riders">): string {
+  return bus.riders > 0 && bus.riders < 1 ? "Under 1" : Math.round(bus.riders).toLocaleString("en-US");
 }
 
 export function BusPanel() {
@@ -58,6 +63,10 @@ export function BusPanel() {
           ) : (
             <span id="bus-stop">{busStopLabel(bus)}</span>
           )}
+        </dd>
+        <dt>Riders</dt>
+        <dd id="bus-riders" title="People aboard on this stretch, on average over the traffic period shown">
+          {busRiders(bus)}
         </dd>
       </dl>
       <div className="actions">

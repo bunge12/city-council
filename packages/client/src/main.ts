@@ -184,7 +184,7 @@ import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-li
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { NORTH_AMERICAN } from "./theme/north-american";
-import { createBuses, pickBus, type Bus, type BusesReport } from "./cars/buses";
+import { createBuses, pickBus, ridersAboard, type Bus, type BusesReport } from "./cars/buses";
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
@@ -608,7 +608,7 @@ function carCard(car: Car): CarCard {
 
 /** Whether two bus cards say the same, so one that would not change is not drawn again each frame. */
 function sameCard(a: BusCard, b: BusCard): boolean {
-  return a.id === b.id && a.name === b.name && a.colour === b.colour && a.buses === b.buses && a.stop === b.stop && a.stops === b.stops && a.standing === b.standing && a.at?.x === b.at?.x && a.at?.z === b.at?.z;
+  return a.id === b.id && a.name === b.name && a.colour === b.colour && a.buses === b.buses && a.stop === b.stop && a.stops === b.stops && a.standing === b.standing && a.riders === b.riders && a.at?.x === b.at?.x && a.at?.z === b.at?.z;
 }
 
 /** What the bus card shows of `bus` now (M6-14), or null once its line is gone. */
@@ -622,7 +622,7 @@ function busCard(bus: Bus): BusCard | null {
   const { stops } = openStops(row.stops);
   const place = bus.to % Math.max(1, stops.length);
   const at = stopPoint(state.stops, stops[place] ?? -1);
-  return { id: bus.id, line: bus.line, made: line.made, name: line.name, colour: line.colour, number: bus.index + 1, buses: line.buses, stop: place + 1, stops: stops.length, standing: bus.standing, at: at ? { x: at.x, z: at.z } : null };
+  return { id: bus.id, line: bus.line, made: line.made, name: line.name, colour: line.colour, number: bus.index + 1, buses: line.buses, stop: place + 1, stops: stops.length, standing: bus.standing, riders: ridersAboard(state as unknown as Parameters<typeof ridersAboard>[0], bus.line, bus.hop, useUi.getState().trafficPeriod), at: at ? { x: at.x, z: at.z } : null };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.

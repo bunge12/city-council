@@ -2,8 +2,8 @@
 // out and back and one round a loop, on the paths an assignment landed.
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { TRAFFIC_BALANCE, generateTerrain, linePathOf, type SimState } from "@city-council/sim";
-import { busAt, busId, createBuses, pickBus, standsAt, type Buses, type BusesView } from "../src/cars/buses";
+import { TRAFFIC_BALANCE, generateTerrain, linePathOf, lineRoundTrip, type SimState } from "@city-council/sim";
+import { busAt, busId, createBuses, pickBus, ridersAboard, standsAt, type Buses, type BusesView } from "../src/cars/buses";
 import { keepGaps, type Car } from "../src/cars/traffic-cars";
 import { BUSES, BUS_COUNTS, BUS_STOPS, CARS } from "../src/render/config";
 import { segPath, type RoadNet } from "../src/render/road-geometry";
@@ -279,6 +279,25 @@ describe("cars behind a bus", () => {
     const list = [car(1, 60)];
     keepGaps(list, FRAME, undefined, [{ x: 75, y: 0, z: 0, heading: Math.PI, half: LENGTH / 2, speed: 0 }]);
     expect(list[0]?.rate).toBe(1);
+  });
+});
+
+describe("ridersAboard", () => {
+  it("shares a hop's riders in the period between the buses that pass in it", () => {
+    const state = busTown();
+    const line = 1;
+    const hop = 2;
+    const period = 1;
+    expect(ridersAboard(state, line, hop, period)).toBe(0);
+    const periods = Object.keys(TRAFFIC_BALANCE.periods.hours).length;
+    state.linePaths.hopRiders[((state.linePaths.hopFirst[line] ?? 0) + hop) * periods + period] = 600_000;
+    const passes = (3 * TRAFFIC_BALANCE.periods.hours.midday * 3600) / (lineRoundTrip(state, line, period) ?? 0);
+    const aboard = ridersAboard(state, line, hop, period);
+    expect(aboard).toBeCloseTo(600 / passes, 9);
+    expect(ridersAboard(state, line, hop + 1, period)).toBe(0);
+    // Twice the buses carry half as many each.
+    state.lines.buses[line] = 6;
+    expect(ridersAboard(state, line, hop, period)).toBeCloseTo(aboard / 2, 9);
   });
 });
 

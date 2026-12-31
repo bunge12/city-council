@@ -888,6 +888,8 @@ export interface BusCard {
   stop: number;
   stops: number;
   standing: boolean;
+  /** The people aboard, on average over the traffic period shown (cars/buses.ts, `ridersAboard`). */
+  riders: number;
   /** Where that stop is, or null once it is gone. */
   at: { x: number; z: number } | null;
 }

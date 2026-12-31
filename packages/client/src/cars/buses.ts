@@ -22,7 +22,7 @@
 // it: its buses run on the part of the round before that road, and none is
 // drawn past it until the next landing routes the line again.
 
-import { BACKWARD, FORWARD, TRAFFIC_BALANCE, bridgeDeckLevel, freeFlowTime, hopIndices, isStop, linePathOf, roadTypeOf, trafficSpill, trafficTime, type LinePathRow, type RoadNetwork, type Terrain } from "@city-council/sim";
+import { BACKWARD, FORWARD, TRAFFIC_BALANCE, bridgeDeckLevel, freeFlowTime, hopIndices, hopRiders, isStop, linePathOf, lineRoundTrip, roadTypeOf, trafficSpill, trafficTime, type LinePathRow, type RoadNetwork, type Terrain } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { BUSES, BUS_COUNTS, BUS_STOPS, CARS, type Preset } from "../render/config";
 import { carPath, distanceAt, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
@@ -31,7 +31,7 @@ import { busOffset } from "../render/road-strips";
 import { zoomBand } from "../camera/zoom-band";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance } from "../render/building-pick";
-import { drawnSpeed, type RoadObstacle } from "./traffic-cars";
+import { drawnSpeed, periodSeconds, type RoadObstacle } from "./traffic-cars";
 
 type SimState = Parameters<typeof trafficTime>[0];
 
@@ -52,6 +52,19 @@ export interface BusesView {
   running: boolean;
   /** Seconds the motion clock moved this frame. */
   clock: number;
+}
+
+/**
+ * The people aboard one bus of `line` on its hop `hop`, on average over
+ * `period`: the hop's riders in the period, shared between the buses that
+ * pass in it. A line's buses each go round as often as the period holds its
+ * round trip. 0 while the line has no landed path, or no riders.
+ */
+export function ridersAboard(state: Parameters<typeof lineRoundTrip>[0], line: number, hop: number, period: number): number {
+  const trip = lineRoundTrip(state, line, period);
+  const buses = state.lines.buses[line] ?? 0;
+  if (trip === null || !(trip > 0) || buses < 1) return 0;
+  return hopRiders(state, line, hop, period) / ((buses * periodSeconds(period)) / trip);
 }
 
 /** A bus on screen. */
