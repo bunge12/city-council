@@ -3,6 +3,7 @@
 // types' and the landmarks' lot sizes from the sim's balance, and nothing
 // else from the sim.
 
+import { CITY_BUS } from "./bus";
 import { BUILDING_TYPES, LANDMARKS, ZONING_BALANCE } from "@city-council/sim";
 import { SURFACE, type ModelArrays } from "../model";
 import { MATERIAL_FINISHES, ROOF_KINDS, ROOF_MATERIALS, WALL_MATERIALS, landmarkTypeId, type CarPaint, type Finish, type MaterialFinish, type Palette, type PaletteMaterials, type RoofFinish, type Theme } from "../theme";
@@ -202,6 +203,7 @@ export const NORTH_AMERICAN: Theme = {
   },
   kits: KITS,
   carPaints: CAR_PAINTS,
+  bus: CITY_BUS,
   materials: MATERIALS,
   surfaces: SURFACES,
 };

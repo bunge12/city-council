@@ -23,6 +23,7 @@ import { heightAt, type StopState, type Terrain } from "@city-council/sim";
 import { BUILDINGS, BUILDING_PARTS, BUS_STOPS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
+import { createBusLayer, type BusDraw } from "./bus-meshes";
 import { createCarLayer, type CarDraw } from "./car-meshes";
 import { createBuildingLayer, setBlockShade, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
@@ -214,6 +215,10 @@ export interface View {
   setCars(cars: readonly CarDraw[]): void;
   /** Cars drawn in the last frame. */
   carCount(): number;
+  /** The buses on screen (M6-14, cars/buses.ts): buses in the street band, bars in the district band, and none above it or in the underground view. */
+  setBuses(buses: readonly BusDraw[]): void;
+  /** Buses and bars drawn in the last frame. */
+  busCounts(): { buses: number; bars: number };
   /**
    * Counts what the next frame of the animation loop draws (M5.5-01):
    * passes, full-screen passes, render target bytes, draw calls and
@@ -440,6 +445,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let trafficOverlay = false;
   const cars = createCarLayer(scene, NORTH_AMERICAN.carPaints);
   let carsShown = 0;
+  const buses = createBusLayer(scene, NORTH_AMERICAN.bus);
   // Drawn below CARS.highest, fading out above CARS.fadeFrom (#547).
   const carsVisible = (): boolean => height < CARS.highest && !underground;
   const carsOpacity = (): number => Math.min(1, Math.max(0, (CARS.highest - height) / (CARS.highest - CARS.fadeFrom)));
@@ -883,6 +889,11 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       carsShown = cars.count();
     },
     carCount: () => cars.count(),
+    setBuses(list) {
+      // What it writes changes the frame's signature, so a bus that moves draws a frame under cheap frames and one that stands does not.
+      buses.draw(list, underground || band === "city" ? "none" : band === "street" ? "bus" : "bar", camera, canvas.clientHeight);
+    },
+    busCounts: () => buses.counts(),
     frameFigures() {
       // The next frame of the loop, not one drawn beside it: a shadow map redraws once per frame of the loop, so a frame drawn out of it would leave its pass out.
       return new Promise<FrameFigures>((resolve) => {
@@ -1007,6 +1018,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         terrainRoot?.decor.setLook(decorLook(preset));
         // Every car, parked or in traffic, in paint and glass above Low.
         cars.setPaint(featureOn("carPaint", preset, backend));
+        buses.setPlain(!featureOn("carPaint", preset, backend));
         // The fences and hedges round yards are the end of each model's triangles: Low leaves them out (M5.5-09).
         terrainRoot?.buildings?.setYardDetail(featureOn("yardDetail", preset, backend));
         // Once the layers have their new look: what the switch made, and what the scene's own lights need built.

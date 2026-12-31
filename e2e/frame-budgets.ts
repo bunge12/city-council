@@ -2,6 +2,7 @@ import { expect, type Page, type TestInfo } from "@playwright/test";
 import { attachCanvas, openTown, poseAndSettle, scaleCity, townWithStops, writeReport } from "./building-lod-helpers";
 import { frames, settle } from "./helpers";
 import { perfFigures } from "./measure";
+import { BUS_COUNTS } from "../packages/client/src/render/config";
 import budgets from "../packages/client/src/render/frame-budgets.json" with { type: "json" };
 
 // M5.5-04 (#657): what a frame asks of the GPU at each graphics preset, held
@@ -37,6 +38,7 @@ type GpuTime = { state: "off"; reason: string } | { state: "timing"; frameMs: nu
 declare const window: {
   cityCouncil: {
     view: Promise<{ setPreset(preset: string): Promise<void>; frameFigures(): Promise<Figures>; pipeline(): { on: boolean }; stopCounts(): { signs: number; shelters: number } }>;
+    buses(): { waiting: number; drawn: { buses: number; bars: number } };
     gpuTime(): GpuTime | null;
   };
 };
@@ -67,10 +69,11 @@ async function figuresAt1080p(page: Page): Promise<Figures> {
 /** Opens the scale town and holds `preset`'s passes, full-screen passes and render target memory, and each band's draw calls and triangles, to the frame budgets. */
 export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Preset): Promise<void> {
   const { bands } = scaleCity();
-  // With the most bus stops a city holds, nearest the poses first (M6-05).
-  const { bytes, stops } = townWithStops();
+  // With the most bus stops a city holds, nearest the poses first (M6-05), and buses on every line through them (M6-14).
+  const { bytes, stops, buses } = townWithStops();
   await openTown(page, bytes);
   const measured = {} as Record<Band, Figures>;
+  const drawnBuses = {} as Record<Band, { buses: number; bars: number }>;
   const drawnStops = {} as Record<Band, { signs: number; shelters: number }>;
   await page.evaluate(async (p) => (await window.cityCouncil.view).setPreset(p), preset);
   await settle(page, { timeout: 300_000 });
@@ -81,7 +84,9 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
     if (!pose) throw new Error(`no ${band} band pose`);
     await poseAndSettle(page, pose.position, pose.target);
     expect(await page.evaluate(() => document.body.dataset["zoomBand"])).toBe(band);
+    await page.waitForFunction(() => window.cityCouncil.buses().waiting === 0, null, { timeout: 120_000 });
     measured[band] = await figuresAt1080p(page);
+    drawnBuses[band] = await page.evaluate(() => window.cityCouncil.buses().drawn);
     drawnStops[band] = await page.evaluate(async () => (await window.cityCouncil.view).stopCounts());
     if (band === "district") {
       // The mean of the last 3 s of frames: on a slow software adapter some were drawn before the 1080p resize.
@@ -89,7 +94,7 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
       await attachCanvas(page, testInfo, `scale town, district band, ${preset}, 1080p`);
     }
   }
-  await writeReport(testInfo, `#657 frame budgets on the scale town at 1080p, ${preset}`, `frame-budgets-report-${preset}.json`, { viewport: VIEWPORT_1080P, preset, stops, drawnStops, figures: measured, gpuTime: gpu });
+  await writeReport(testInfo, `#657 frame budgets on the scale town at 1080p, ${preset}`, `frame-budgets-report-${preset}.json`, { viewport: VIEWPORT_1080P, preset, stops, drawnStops, buses, drawnBuses, figures: measured, gpuTime: gpu });
 
   const district = measured.district;
   const figures: Record<string, number | null> = {
@@ -113,6 +118,11 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
     expect(drawnStops[band].shelters).toBe(preset === "low" ? 0 : stops);
   }
   expect(drawnStops.city).toEqual({ signs: 0, shelters: 0 });
+
+  // As many buses as the preset draws: every line through these poses has more near than that.
+  expect(drawnBuses.street.buses).toBe(BUS_COUNTS[preset].street);
+  expect(drawnBuses.district.bars).toBe(BUS_COUNTS[preset].district);
+  expect(drawnBuses.city).toEqual({ buses: 0, bars: 0 });
 
   // The budgets, after the report is written. Passes and memory are the same in every band; each is held in all three.
   const budget = presetBudgets[preset];

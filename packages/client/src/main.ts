@@ -2,6 +2,7 @@ import {
   AssignedRoutes,
   LINE_IN_USE,
   isLine,
+  linePathOf,
   readLine,
   type LineState,
   ROAD_LEVELS,
@@ -96,7 +97,7 @@ import { crossingDirection, routeCentreLine, type RouteLine } from "./render/rou
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
 import { junctionUnder } from "./protocol/junction-hover";
-import { BOTTLENECK_LOOK, BUILDINGS, CARS, LANDMARK_PREVIEW, LINE_LOOK, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
+import { BOTTLENECK_LOOK, BUILDINGS, BUSES, CARS, LANDMARK_PREVIEW, LINE_LOOK, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -159,8 +160,10 @@ import {
   setTrafficTrips,
   setViewReadout,
   setZoneHover,
+  showBus,
   showCar,
   useCameraYaw,
+  useBusPanel,
   useCarPanel,
   useGraphics,
   useSound,
@@ -169,6 +172,7 @@ import {
   useUi,
   type BlockLabel,
   type LineMark,
+  type BusCard,
   type CarCard,
   type StopRoad,
 } from "./ui/store";
@@ -179,6 +183,8 @@ import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
+import { NORTH_AMERICAN } from "./theme/north-american";
+import { createBuses, pickBus, type Bus, type BusesReport } from "./cars/buses";
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
@@ -529,8 +535,17 @@ const trafficCars = createTrafficCars({
 });
 // The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
 trafficCars.setPeriod(useUi.getState().trafficPeriod);
+/** The buses and bars the last frame drew, once the view is up. */
+let drawnBuses: () => { buses: number; bars: number } = () => ({ buses: 0, bars: 0 });
+/** Where a stop is drawn, once the view is up: the buses stand at its sign. */
+let stopDrawnAt: (id: number) => { seg: number; t: number } | null = () => null;
+// The buses on screen (M6-14): each line's, on the path its last landing gave it, in the same period. They send nothing either.
+const buses = createBuses({ state: () => mirror.state, terrain: () => shownTerrain, stopAt: (id) => stopDrawnAt(id) }, NORTH_AMERICAN.bus.length);
+buses.setPeriod(useUi.getState().trafficPeriod);
 useUi.subscribe((now, before) => {
-  if (now.trafficPeriod !== before.trafficPeriod) trafficCars.setPeriod(now.trafficPeriod);
+  if (now.trafficPeriod === before.trafficPeriod) return;
+  trafficCars.setPeriod(now.trafficPeriod);
+  buses.setPeriod(now.trafficPeriod);
 });
 /**
  * For tests: `driveCars` steps the motion clock (render/motion-clock.ts) by
@@ -589,6 +604,25 @@ function carCard(car: Car): CarCard {
     };
   }
   return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip), freight: null };
+}
+
+/** Whether two bus cards say the same, so one that would not change is not drawn again each frame. */
+function sameCard(a: BusCard, b: BusCard): boolean {
+  return a.id === b.id && a.name === b.name && a.colour === b.colour && a.buses === b.buses && a.stop === b.stop && a.stops === b.stops && a.standing === b.standing && a.at?.x === b.at?.x && a.at?.z === b.at?.z;
+}
+
+/** What the bus card shows of `bus` now (M6-14), or null once its line is gone. */
+function busCard(bus: Bus): BusCard | null {
+  const state = mirror.state;
+  if (!state || !isLine(state.lines as LineState, bus.line)) return null;
+  const line = readLine(state.lines as LineState, bus.line);
+  const row = linePathOf(state as unknown as Parameters<typeof linePathOf>[0], bus.line);
+  if (!row) return null;
+  // The list the bus drives, which a line changed since the landing no longer has. A loop's closing stop is its first.
+  const { stops } = openStops(row.stops);
+  const place = bus.to % Math.max(1, stops.length);
+  const at = stopPoint(state.stops, stops[place] ?? -1);
+  return { id: bus.id, line: bus.line, made: line.made, name: line.name, colour: line.colour, number: bus.index + 1, buses: line.buses, stop: place + 1, stops: stops.length, standing: bus.standing, at: at ? { x: at.x, z: at.z } : null };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
@@ -949,10 +983,12 @@ const services: AppServices = {
     }
     // Going to a place lets a followed car go, as moving the camera by hand does.
     useCarPanel.setState({ following: false });
+    useBusPanel.setState({ following: false });
     panCameraTo(x / (corners.length / 2), z / (corners.length / 2));
   },
   showPlace(x, z, extent) {
     useCarPanel.setState({ following: false });
+    useBusPanel.setState({ following: false });
     panCameraTo(x, z);
     fitCameraTo(extent);
   },
@@ -1202,10 +1238,13 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       view.showRoads(state.roads);
       // A snapshot may be another city: nothing asked about the last one is used.
       trafficCars.reset();
+      buses.reset();
+      showBus(null);
     }
     else if (update.roadNodes.length > 0 || update.roadSegs.length > 0) view.updateRoads(update.roadNodes, update.roadSegs);
     else return;
     trafficCars.roadsChanged();
+    buses.roadsChanged();
     const roads = view.roadStats();
     if (roads) {
       setViewReadout({
@@ -1723,6 +1762,16 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const item = planItemUnder(hit);
       if (item >= 0) planMode.toggleSelected(item);
       return;
+    }
+    // With no tool on, a click on a bus opens its card (M6-14), and before a car's: it is drawn over the cars it meets.
+    if (useUi.getState().tool === null) {
+      const pointer = controls.pointer();
+      const bus = pointer ? busAtPointer(pointer) : null;
+      const card = bus ? busCard(bus) : null;
+      if (card) {
+        showBus(card);
+        return;
+      }
     }
     // With no tool on, a click on a car opens its panel (M5-19). Cars are drawn below CARS.highest only (#547).
     if (useUi.getState().tool === null && !useUi.getState().underground && rig.heightAboveGround() < CARS.highest) {
@@ -2753,12 +2802,16 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
    * or anything else that moves the target, lets it go.
    */
   let followMark: { pans: number; x: number; z: number } | null = null;
-  const followKept = (): boolean => followMark !== null && followMark.pans === controls.panned() && followMark.x === rig.pose.target.x && followMark.z === rig.pose.target.z;
+  const cameraMark = (): { pans: number; x: number; z: number } => ({ pans: controls.panned(), x: rig.pose.target.x, z: rig.pose.target.z });
+  const markKept = (mark: { pans: number; x: number; z: number } | null): boolean => mark !== null && mark.pans === controls.panned() && mark.x === rig.pose.target.x && mark.z === rig.pose.target.z;
+  const followKept = (): boolean => markKept(followMark);
   const markFollow = (): void => {
-    followMark = { pans: controls.panned(), x: rig.pose.target.x, z: rig.pose.target.z };
+    followMark = cameraMark();
   };
-  // While a car is followed the wheel and + and - zoom on it, not on the ground under the pointer.
-  controls.holdTarget(() => trafficCars.followed() !== null);
+  /** The same for a followed bus (M6-14). */
+  let busMark: { pans: number; x: number; z: number } | null = null;
+  // While a car or a bus is followed the wheel and + and - zoom on it, not on the ground under the pointer.
+  controls.holdTarget(() => trafficCars.followed() !== null || useBusPanel.getState().following);
   /** The route still to drive and the pins of the car panel's car (#619). */
   const carRouteLayer = createGpsRouteLayer(view.scene, "car route");
   const pinLayer = createMapPinLayer(view.scene);
@@ -2850,8 +2903,68 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
     return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
   }
+  /** The bus drawn under screen point `p`, or null: not one behind a building or the ground, but for a bar, which is drawn over both. */
+  function busAtPointer(p: { x: number; y: number }): Bus | null {
+    const { buses: models, bars } = view.busCounts();
+    if (models > 0) {
+      const ray = rig.ray(p.x, p.y);
+      const ground = rig.pickGround(p.x, p.y);
+      const hit = pickBus(ray, buses.buses(), NORTH_AMERICAN.bus, ground ? ground.distance + 1 : Infinity);
+      return hit && view.pickBuilding(ray, hit.distance) < 0 ? hit.bus : null;
+    }
+    if (bars === 0) return null;
+    let best: Bus | null = null;
+    let bestD: number = BUSES.pickPixels;
+    for (const bus of buses.buses()) {
+      const s = projectAhead(bus.x, bus.y, bus.z);
+      const d = s ? Math.hypot(s.x - p.x, s.y - p.y) : Infinity;
+      if (d <= bestD) {
+        best = bus;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+  /**
+   * The buses' frame (M6-14): moved on by the clock, the card's bus kept up to date, and the camera kept over it while it
+   * is followed, until the player pans.
+   */
+  const busesFrame = (moved: number): void => {
+    const target = rig.pose.target;
+    const open = useBusPanel.getState();
+    buses.keep(open.bus?.id ?? null);
+    buses.update({ height: rig.heightAboveGround(), x: target.x, z: target.z, preset: view.lighting().preset, running: (mirror.state?.speed ?? 0) > 0, clock: moved });
+    if (open.bus) {
+      const lines = mirror.state?.lines;
+      const { line, made, number } = open.bus;
+      const bus = buses.bus(open.bus.id);
+      const next = bus ? busCard(bus) : null;
+      // Nor a line a landing left with nowhere to run.
+      // On a part of its round not drawn, past a road that changed, the card keeps what it last said.
+      const driven = mirror.state ? linePathOf(mirror.state as unknown as Parameters<typeof linePathOf>[0], line) : null;
+      if (!lines || !driven || driven.hops.length === 0 || !isLine(lines as LineState, line) || lines.made[line] !== made || number > (lines.buses[line] ?? 0)) showBus(null);
+      else if (next && !sameCard(next, open.bus)) useBusPanel.setState({ bus: next });
+      if (!open.following) busMark = null;
+      else if (busMark !== null && !markKept(busMark)) {
+        busMark = null;
+        useBusPanel.setState({ following: false });
+      } else {
+        if (bus) rig.pan(bus.x - rig.pose.target.x, bus.z - rig.pose.target.z);
+        busMark = cameraMark();
+      }
+    } else busMark = null;
+    view.setBuses(buses.buses().map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, pitch: b.pitch, colour: lineHex(b.colour) })));
+  };
   const moveCars = (seconds: number, moved: number): void => {
     if (!carsOn) return;
+    try {
+      busesFrame(moved);
+    } catch (error) {
+      // As for the cars below: every bus goes, and the lines are read again.
+      console.error("buses:", error);
+      buses.reset();
+      view.setBuses([]);
+    }
     try {
       carsFrame(seconds, moved);
     } catch (error) {
@@ -2875,7 +2988,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     trafficCars.keep(panel.car && !panel.arrived ? panel.car.id : null);
     const wasFollowed = trafficCars.followed();
     const target = rig.pose.target;
-    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen() });
+    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen(), obstacles: buses.obstacles() });
     const arrived = trafficCars.takeArrived();
     // The camera ends where the followed car stopped, unless the player panned it since the last frame.
     if (arrived && arrived.id === wasFollowed && (followMark === null || followKept())) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
@@ -2905,6 +3018,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   carsFrameHook = moveCars;
   motionClock = view.clock;
+  stopDrawnAt = (id) => view.stopPlace(id);
+  drawnBuses = () => view.busCounts();
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
   /** What traffic, industry and the hum hear (M5-20): the cars every frame, the buildings every `HUM.countEvery` seconds. */
@@ -3383,6 +3498,12 @@ function cruiseOf(path: CarPath): CarCruise[] {
   return [...out.values()];
 }
 
+/** The buses for tests (M6-14): those near the point looked at, and how many were drawn as buses and as bars. */
+interface BusesState extends BusesReport {
+  drawn: { buses: number; bars: number };
+  buses: readonly Bus[];
+}
+
 function carsState(): CarsState {
   return {
     ...trafficCars.report(),
@@ -3457,6 +3578,8 @@ declare global {
       simPace: () => Promise<{ tick: number; pacedMs: number }>;
       /** The cars on screen and what they stand for (M5-19). Read only. */
       cars: () => CarsState;
+      /** The buses near the point looked at and those drawn (M6-14). Read only. */
+      buses: () => BusesState;
       /**
        * Stands the motion clock still, at `at` seconds if given (M5.5-01): the cars stand, and once a view has
        * filled from its answer no car comes or goes. The view is still asked about and filled.
@@ -3509,6 +3632,7 @@ window.cityCouncil = {
   simPace: () => simClock.pace(),
   sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
   cars: carsState,
+  buses: () => ({ ...buses.report(), drawn: drawnBuses(), buses: buses.buses() }),
   freezeClock: (at) => motionClock?.freeze(at),
   freeClock: () => motionClock?.free(),
   motionClock: () => (motionClock ? { seconds: motionClock.now(), frozen: motionClock.frozen() } : null),

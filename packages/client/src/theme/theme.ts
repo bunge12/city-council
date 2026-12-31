@@ -63,6 +63,29 @@ export interface CarPaint {
   metallic: boolean;
 }
 
+/** What each face of a bus's model is (M6-14). `band` is painted in its line's colour, and `sign` is its lit destination sign. */
+export const BUS_SURFACES = ["band", "body", "glass", "trim", "headLamp", "tailLamp", "wheel", "sign"] as const;
+export type BusSurface = (typeof BUS_SURFACES)[number];
+
+/** A bus's model: flat shaded triangles, three floats a corner, along +x with its nose at +x and its doors toward +z, standing on y = 0. */
+export interface BusModel {
+  positions: number[];
+  normals: number[];
+  /** One for each corner. */
+  surfaces: BusSurface[];
+}
+
+/** A theme's bus (M6-14): its size in metres, the paints no line tints, as sRGB hex, and its model. */
+export interface BusLook {
+  length: number;
+  width: number;
+  height: number;
+  body: number;
+  sign: number;
+  /** `plain` is the one Low draws, without pillars, doors and round wheels. */
+  model(plain: boolean): BusModel;
+}
+
 /** What a flat roof is covered in (M5.5-13). */
 export type RoofKind = "gravel" | "membrane" | "tar";
 export const ROOF_KINDS: readonly RoofKind[] = ["gravel", "membrane", "tar"];
@@ -113,6 +136,8 @@ export interface Theme {
    * which the car paint at Balanced and High draws with a flop and a little more metal (render/car-meshes.ts).
    */
   carPaints: readonly CarPaint[];
+  /** The bus every line runs (M6-14). */
+  bus: BusLook;
   /**
    * Each of the model's surfaces' finish, at a preset with physically based
    * materials (render/materials.ts, M5.5-05). One material draws every
