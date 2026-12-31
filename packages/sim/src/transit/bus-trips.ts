@@ -10,6 +10,7 @@
 //   between in the order a bus drives them. Riding a hop costs its morning
 //   ride time at the riding weight.
 // - Boarding a line costs half its wait at the waiting weight, the first
+//   time, and a full line's extra wait (crowding.ts, M6-10) whole, every
 //   time. Changing onto another costs the next line's whole wait, at a stop
 //   both lines call at, or after a walk at the walking weight to a stop
 //   within `modes.bus.transferMetres`. No station is needed. A trip rides
@@ -124,7 +125,7 @@ function walkSeconds(metres: number): number {
  * zones. A line with no hop, or no bus, runs nowhere. Null where no line
  * runs, so a city with no bus pays nothing.
  */
-export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFlags" | "lineBuses">, paths: LinePathState, zones: TrafficZones): BusNetwork | null {
+export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFlags" | "lineBuses" | "lineExtraWait">, paths: LinePathState, zones: TrafficZones): BusNetwork | null {
   const M = modes();
   const W = M.perceivedWeight.values;
   const lines = paths.from.length;
@@ -159,10 +160,12 @@ export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFl
     for (let h = first; h < first + count; h++) trip += paths.hopTime[h * P + MORNING_PEAK] ?? 0;
     // The wait as the line panel reads it (`lineWait`), in whole seconds.
     const wait = Math.floor(trip / buses + 0.5);
+    // A full line's riders wait more at every boarding (M6-10, crowding.ts). An input from before version 67 has none.
+    const extra = line < (input.lineExtraWait?.length ?? 0) ? (input.lineExtraWait[line] ?? 0) : 0;
     hopFirst[line] = first;
     hopCount[line] = count;
-    halfWait[line] = (W.waiting * wait) / 2;
-    fullWait[line] = W.waiting * wait;
+    halfWait[line] = W.waiting * (wait / 2 + extra);
+    fullWait[line] = W.waiting * (wait + extra);
     for (let k = 0; k < count; k++) {
       const h = first + k;
       const stop = starts[k] ?? NONE;
