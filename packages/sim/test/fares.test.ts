@@ -9,9 +9,11 @@ import { TIME_BALANCE, yearDays } from "../src/calendar";
 import { ECONOMY } from "../src/economy/balance";
 import { LINE, dailyShare } from "../src/economy/budget";
 import { busesCostPerDay, chargeTransit, farePayload, faresPerYear, lineCostPerDay, stopsUpkeepPerYear } from "../src/economy/fares";
-import { linesFrom } from "../src/transit/lines";
+import { deleteLine, linesFrom } from "../src/transit/lines";
 import { STOP_IN_USE, createStops } from "../src/transit/stops";
 import { createBusTrips } from "../src/transit/bus-trips";
+import { createLinePaths } from "../src/transit/line-paths";
+import { closeMonth } from "../src/economy/budget";
 import { COMMANDS } from "../src/commands";
 import { MODES, MODE_BUS, NOT_OFFERED, SHARE_UNITS, WEALTH_BANDS, modeSplitterOf, splitPairBandsWithBus } from "../src/traffic/modes";
 import { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type TrafficZones } from "../src/traffic/zones";
@@ -19,12 +21,14 @@ import { TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, type TrafficZ
 const DAY = TIME_BALANCE.ticksPerDay;
 const T = ECONOMY.transit;
 
-/** A new city with `stops` stops, the lines `rows` give, and `people` thousandths of a person a day by bus, in pairs of the given sizes. */
-function town(stops: number, lines: { stops: number[]; buses: number }[], people: number[]): SimState {
+/** A new city with `stops` stops, the lines `rows` give, each with the riders a day it says, landed, and `people` thousandths of a person a day by bus, in pairs of the given sizes. */
+function town(stops: number, lines: { stops: number[]; buses: number; riders?: number }[], people: number[]): SimState {
   const state = createState(7);
   const s = createStops();
   state.stops = { ...s, seg: new Int32Array(stops), along: new Int32Array(stops), x: new Float64Array(stops), z: new Float64Array(stops), flags: new Uint8Array(stops).fill(STOP_IN_USE), placed: new Float64Array(stops) };
   state.lines = linesFrom(lines.map((l, id) => ({ id, name: `Line ${id + 1}`, colour: id, buses: l.buses, made: id, stops: l.stops })));
+  const n = lines.length;
+  state.linePaths = { ...createLinePaths(), from: new Float64Array(n), made: Float64Array.from(lines, (_, id) => id), riders: Float64Array.from(lines, (l) => l.riders ?? 0) };
   state.busTrips = { ...createBusTrips(), people: Float64Array.from(people), to: new Int32Array(people.length), board: new Int32Array(people.length), leave: new Int32Array(people.length) };
   return state;
 }
@@ -68,6 +72,36 @@ describe("fares and running cost (M6-12)", () => {
     expect(state.budget.month[LINE.transitOperating]).toBe(yearDays() * 8 * T.busPerDay + 7 * ECONOMY.stops.upkeepPerYear);
     // The treasury moved by exactly the two lines.
     expect(state.budget.treasury - state.budget.opening).toBe(yearlyFares - (state.budget.month[LINE.transitOperating] ?? 0));
+  });
+
+  it("keeps each line's fares and cost for the month, which add up to the ledger's lines less the stops' upkeep, and files them at the month's close", () => {
+    // Line 1's riders count those changing onto it from line 0, so the lines' riders are more than the trips.
+    const state = town(6, [{ stops: [0, 1, 2], buses: 3, riders: 700_000 }, { stops: [2, 3], buses: 2, riders: 300_000 }, { stops: [4, 4], buses: 9, riders: 0 }], [450_000, 400_001]);
+    state.budget.fare = 311;
+    chargeDays(state, 0, 31);
+    const m = state.budget.lineMonth;
+    // The line that does not run never had a figure, so the array stops before it.
+    expect(m.length).toBe(4);
+    const fares = (m[0] ?? 0) + (m[2] ?? 0) + (m[4] ?? 0);
+    const cost = (m[1] ?? 0) + (m[3] ?? 0) + (m[5] ?? 0);
+    expect(fares).toBe(state.budget.month[LINE.transitFares]);
+    expect(cost).toBe((state.budget.month[LINE.transitOperating] ?? 0) - monthFigure(6 * ECONOMY.stops.upkeepPerYear, 0, 31));
+    // Shared by riders, 7 to 3, to within a dollar a day; the line that does not run takes nothing.
+    expect(Math.abs((m[0] ?? 0) - 0.7 * fares)).toBeLessThanOrEqual(31);
+    expect(m[1]).toBe(31 * 3 * T.busPerDay);
+    expect(m[3]).toBe(31 * 2 * T.busPerDay);
+    expect([m[4] ?? 0, m[5] ?? 0]).toEqual([0, 0]);
+    // The close files them as last month's and starts the month at 0.
+    const kept = Array.from(m);
+    closeMonth(state.budget);
+    expect(Array.from(state.budget.lineLastMonth)).toEqual(kept);
+    expect(Array.from(state.budget.lineMonth)).toEqual([0, 0, 0, 0]);
+    // A line deleted takes its figures with it, so a line made later under its id starts at 0.
+    chargeDays(state, 31, 1);
+    expect(state.budget.lineMonth[0]).toBeGreaterThan(0);
+    deleteLine(state, 0);
+    expect([state.budget.lineMonth[0], state.budget.lineMonth[1], state.budget.lineLastMonth[0], state.budget.lineLastMonth[1]]).toEqual([0, 0, 0, 0]);
+    expect(state.budget.lineMonth[3]).toBe(2 * T.busPerDay);
   });
 
   it("charges a line that does not run nothing for its buses, and a stop its upkeep whether a line calls there or not", () => {

@@ -258,8 +258,8 @@ export function withoutBusTrips<T extends object>(state: T, version?: number): T
 
 /**
  * `state` with what version 67 (M6-12, #1066) added taken out, at
- * `version`: the transit fares line, the transit operating line and the
- * fare. Leaves a budget that has none as it is.
+ * `version`: the transit fares line, the transit operating line, the
+ * fare and the money by line. Leaves a budget that has none as it is.
  */
 export function withoutFares<T extends object>(state: T, version?: number): T {
   const out: Loose = { ...(state as Loose) };
@@ -268,6 +268,8 @@ export function withoutFares<T extends object>(state: T, version?: number): T {
   if (budget && "fare" in budget) {
     const b: Loose = { ...budget };
     delete b["fare"];
+    delete b["lineMonth"];
+    delete b["lineLastMonth"];
     // The fares line after the loans taken, the operating line last.
     const drop = (ledger: Float64Array) => Float64Array.from([...ledger.subarray(0, 11), ...ledger.subarray(12, ledger.length - 1)]);
     b["month"] = drop(b["month"] as Float64Array);

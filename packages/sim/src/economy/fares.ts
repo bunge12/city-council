@@ -20,6 +20,10 @@
 //   the transit operating line. A line that does not run, with fewer than
 //   two different stops, costs nothing for its buses. A stop costs its
 //   upkeep whether a line calls at it or not.
+// - Each line's own figures for the month, kept beside the ledger for the
+//   line panel: its buses' cost, and its share of the day's fares by its
+//   riders (`chargeLines`). They add up to the two ledger lines, less the
+//   stops' upkeep.
 //
 // Only whole numbers, products and one floored division (CLAUDE.md rule 6).
 
@@ -28,7 +32,7 @@ import type { SimState } from "../state";
 import { isLine, lineRunning } from "../transit/lines";
 import { stopCount } from "../transit/stops";
 import { ECONOMY } from "./balance";
-import { dailyShare, moveMoney } from "./budget";
+import { addLineMoney, dailyShare, moveMoney } from "./budget";
 
 /** Whole thousandths of a person a trip by bus is counted in (transit/bus-trips.ts), times the cents in a dollar. */
 const THOUSANDTH_CENTS = 1000 * 100;
@@ -83,6 +87,46 @@ export function chargeTransit(state: SimState): void {
   if (fares !== 0) moveMoney(state, "transitFares", fares);
   const operating = busesCostPerDay(state) + dailyShare(stopsUpkeepPerYear(state), day);
   if (operating !== 0) moveMoney(state, "transitOperating", operating);
+  chargeLines(state, fares);
+}
+
+/** Line `id`'s riders a day as the last landing put them, whole thousandths, boardings, a rider changing onto it among them. 0 for a line changed since. */
+export function lineRidersLanded(state: Pick<SimState, "lines" | "linePaths">, id: number): number {
+  const paths = state.linePaths;
+  if (id >= paths.from.length || (paths.from[id] ?? -1) < 0 || paths.made[id] !== state.lines.made[id]) return 0;
+  return paths.riders[id] ?? 0;
+}
+
+/**
+ * Puts the day's `fares` and each running line's buses' cost on the lines'
+ * own figures for the month (`BudgetState.lineMonth`). A trip pays one fare
+ * however many lines it rides, so the fares are shared by each line's
+ * riders as the last landing counted them, boardings, a change counted on
+ * the line changed onto: line k of n takes floor(F × R(k) / R) less
+ * floor(F × R(k - 1) / R), R(k) the riders of the lines up to k, so the
+ * shares add up to the day's fares exactly. With no riders on any line,
+ * as after the lines that carried them were deleted, the day's fares are
+ * on no line.
+ */
+function chargeLines(state: SimState, fares: number): void {
+  const lines = state.lines;
+  let riders = 0;
+  for (let id = 0; id < lines.flags.length; id++) if (isLine(lines, id)) riders += lineRidersLanded(state, id);
+  let before = 0;
+  let given = 0;
+  for (let id = 0; id < lines.flags.length; id++) {
+    if (!isLine(lines, id)) continue;
+    let share = 0;
+    const r = lineRidersLanded(state, id);
+    if (fares > 0 && riders > 0 && r > 0) {
+      before += r;
+      // Exact while F × R stays below 2^53: a day's fares in dollars times a day's boardings in thousandths.
+      const upTo = Math.floor((fares * before) / riders);
+      share = upTo - given;
+      given = upTo;
+    }
+    addLineMoney(state.budget, id, share, lineCostPerDay(state, id));
+  }
 }
 
 // ---- SetFare ----

@@ -447,8 +447,8 @@ describe("the version 67 migration (M6-12, #1066)", () => {
     const fresh = createState(3);
     // Version 66's 19 lines, each holding a figure of its own, and a treasury they add up to.
     const old = (base: number) => Float64Array.from({ length: 19 }, (_, i) => base + i);
-    const { fare, ...rest } = fresh.budget;
-    void fare;
+    const { fare, lineMonth, lineLastMonth, ...rest } = fresh.budget;
+    void [fare, lineMonth, lineLastMonth];
     const month = old(100);
     const lastMonth = old(500);
     let income = 0;
@@ -458,7 +458,9 @@ describe("the version 67 migration (M6-12, #1066)", () => {
     const state = migrateState({ ...withoutFares(fresh, 66), budget } as never);
     expect(state.version).toBe(67);
     expect(state.budget.fare).toBe(ECONOMY.transit.fareCents);
-    expect(Object.keys(state.budget).at(-1)).toBe("fare");
+    expect(Object.keys(state.budget).slice(-3)).toEqual(["fare", "lineMonth", "lineLastMonth"]);
+    expect(state.budget.lineMonth).toEqual(new Float64Array(0));
+    expect(state.budget.lineLastMonth).toEqual(new Float64Array(0));
     for (const [ledger, base] of [[state.budget.month, 100], [state.budget.lastMonth, 500]] as const) {
       expect(ledger.length).toBe(21);
       // Every old line keeps its figure under its name; only the two new ones are 0.

@@ -1547,13 +1547,14 @@ describe("committed snapshots", () => {
     expect(Array.from(snapshot.state.connections)).toEqual(v65Fixture.connections);
   });
 
-  it("loads the version 66 fixture and migrates it to version 67, adding only the version, the two transit lines at 0 in their places and the fare at its default, last (#1066)", () => {
+  it("loads the version 66 fixture and migrates it to version 67, adding only the version, the two transit lines at 0 in their places, the fare at its default and no money by line, last (#1066)", () => {
     const snapshot = deserialize(fromHex(v66Fixture.hex));
     expect(snapshot.header.stateVersion).toBe(66);
     expect(snapshot.state.version).toBe(67);
     const { budget } = snapshot.state;
     expect(budget.fare).toBe(ECONOMY.transit.fareCents);
-    expect(Object.keys(budget).at(-1)).toBe("fare");
+    expect(Object.keys(budget).slice(-3)).toEqual(["fare", "lineMonth", "lineLastMonth"]);
+    expect(budget.lineMonth).toEqual(new Float64Array(0));
     expect(budget.month[LINE.transitFares]).toBe(0);
     expect(budget.month[LINE.transitOperating]).toBe(0);
     expect(budget.lastMonth[LINE.transitFares]).toBe(0);
@@ -2366,8 +2367,8 @@ describe("snapshots with a road network", () => {
     expect(digest(serialize(beforeFares))).toBe("35160:e35f49626a0ebd40");
     expect(digest(serializeDetached(beforeFares))).toBe("35136:7ef7deb48e091b2a");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("35208:16beac1c1cc4a9a6");
-    expect(digest(serializeDetached(withTypes))).toBe("35184:c6a5e099df833ad9");
+    expect(digest(serialize(withTypes))).toBe("35496:f298df74e920dae6");
+    expect(digest(serializeDetached(withTypes))).toBe("35472:56978e828a217366");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 
