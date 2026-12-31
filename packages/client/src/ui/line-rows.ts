@@ -6,6 +6,7 @@
 import { LINES_BALANCE, lineRows, lineRunning, type LineRow, type LineState } from "@city-council/sim";
 import { closedStops, linePoints, openStops, type LandedState, type LineLength, type LineRoutes } from "../tools/line-routes";
 import { formatDistance, formatDuration } from "../tools/route-tool";
+import { lineUse, type LineUse, type TransitState } from "../tools/transit-use";
 import type { LineDraft, LinePreview } from "../tools/line-tool";
 import { formatMoneyShort } from "./format";
 
@@ -64,6 +65,8 @@ export interface LineEntry extends LineRow, LineLength {
   wait: number | null;
   /** The stop its buses turn back at, counted from 1, where the sim found no way on though the copy's roads have one, or null. 0 where they get no further than the first. */
   turnsBack: number | null;
+  /** Who rides it and its load against its capacity (M6-17), or null until a landing has counted it as it is. */
+  use: LineUse | null;
 }
 
 /** A line's length as last worked out, by the log entry that made the line. */
@@ -77,7 +80,7 @@ export type LineLengths = Map<number, LineLength>;
  * and the rest only while `more` says so. Until its turn a line shows the
  * length in `lengths`, its last. `whole` is false while any waits.
  */
-export function lineEntries(state: LandedState, routes: LineRoutes, lengths: LineLengths = new Map(), more: () => boolean = () => true): { entries: LineEntry[]; whole: boolean } {
+export function lineEntries(state: LandedState & TransitState, routes: LineRoutes, lengths: LineLengths = new Map(), more: () => boolean = () => true): { entries: LineEntry[]; whole: boolean } {
   const lines = state.lines as LineState;
   let whole = true;
   let routed = 0;
@@ -91,7 +94,7 @@ export function lineEntries(state: LandedState, routes: LineRoutes, lengths: Lin
     else whole = false;
     const length = lengths.get(row.made) ?? { metres: 0, broken: null };
     const turnsBack = landed?.broken && length.broken === null ? landed.served : null;
-    return { ...row, open, loop, running, ...length, wait: landed?.wait ?? null, turnsBack };
+    return { ...row, open, loop, running, ...length, wait: landed?.wait ?? null, turnsBack, use: lineUse(state, row.id, landed) };
   });
   return { entries, whole };
 }
@@ -117,6 +120,25 @@ export function turnsBackText(stop: number | null): string | null {
 /** A line's figures on one row: its stops, length, buses and wait. The wait is a dash while the sim has none for it. */
 export function lineFigures(line: Pick<LineEntry, "open" | "metres" | "buses" | "loop" | "wait">): string {
   return [`${plural(line.open.length, "stop", "stops")}${line.loop ? ", loop" : ""}`, formatDistance(line.metres), plural(line.buses, "bus", "buses"), `wait ${line.wait === null ? "–" : formatDuration(line.wait)}`].join(" · ");
+}
+
+/** Whole people, with thousands marked. */
+export function formatPeople(n: number): string {
+  return Math.round(n).toLocaleString("en-US");
+}
+
+export const sumOf = (a: readonly number[]): number => a.reduce((x, y) => x + y, 0);
+
+/** What a line carries, on one row (M6-17): "8,300 riders a day · fullest 1,120 of 2,050 an hour", or null before a landing has counted it. */
+export function lineUseText(use: LineUse | null): string | null {
+  if (!use) return null;
+  const riders = `${formatPeople(use.riders)} ${Math.round(use.riders) === 1 ? "rider" : "riders"} a day`;
+  return use.load ? `${riders} · fullest ${formatPeople(use.load.load)} of ${formatPeople(use.load.capacity)} an hour` : riders;
+}
+
+/** Whether a line is asked to carry more than its buses can. */
+export function isFull(use: LineUse | null): boolean {
+  return (use?.load?.crowding ?? 0) > 1;
 }
 
 /** `stops` with the one at `from` moved to `to`. */

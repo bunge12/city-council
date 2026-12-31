@@ -192,6 +192,35 @@ export function lineExtraWait(state: Pick<SimState, "lines" | "lineCrowds">, id:
   return lineCrowds.extraWait[id] ?? 0;
 }
 
+/** What line `id` carries against what it can, for a readout. */
+export interface LineLoad {
+  /** People an hour on its fullest hop in the busiest period, blended over its landings. */
+  load: number;
+  /** People an hour its buses can carry past a stop. */
+  capacity: number;
+  /** The one over the other. Over 1 the line is full. */
+  crowding: number;
+  /** Seconds a full line adds to its wait at each boarding, 0 where it is not. */
+  extraWait: number;
+}
+
+/**
+ * Line `id`'s load against its capacity at the buses it runs now, or null
+ * where no landing has counted it. As `lineWait` does, it follows a bus
+ * bought or taken off at once: right after a landing it is what
+ * `lineCrowding` and `lineExtraWait` hold, and after the buses change it is
+ * what the next landing would make of the same riders.
+ */
+export function lineLoad(state: Pick<SimState, "lines" | "linePaths" | "lineCrowds">, id: number): LineLoad | null {
+  const { lines, linePaths, lineCrowds } = state;
+  if (!isLine(lines, id) || id >= lineCrowds.made.length || lineCrowds.made[id] !== lines.made[id] || linePaths.made[id] !== lines.made[id]) return null;
+  const wait = waitOf(linePaths, id, lines.buses[id] ?? 0);
+  if (wait <= 0) return null;
+  const load = lineCrowds.load[id] ?? 0;
+  const crowding = crowdingAt(load, wait) / 1000;
+  return { load: load / 1000, capacity: (3600 / wait) * TRAFFIC_BALANCE.modes.bus.capacity.value, crowding, extraWait: Math.floor(wait * crowdFactor(crowding) + 0.5) };
+}
+
 /** Why `value` is not a city's line crowding, or null: typed arrays of the right kinds and one length up to `lines.max`, and whole figures of at least 0. */
 export function checkLineCrowds(value: unknown): string | null {
   if (typeof value !== "object" || value === null) return "they are not an object";
