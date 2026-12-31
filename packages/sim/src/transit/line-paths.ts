@@ -644,7 +644,11 @@ export function segmentSeconds(roads: LineRoads, seg: number, period: number, di
  * The figures state holds once `routed`, a job's, lands (M6-08): for each
  * line in use now, the job's where its `made` and list of stops are what
  * the job copied, else what it held before where that was routed for it,
- * else none. A deleted line's go.
+ * else none. A deleted line's go. A line that keeps what it held keeps no
+ * riders (M6-09): the riders are the job's, on the lines as it copied them,
+ * and that line has changed since. So the riders on the hops add up to the
+ * job's bus trips (`SimState.busTrips`) only while no line changed in
+ * between; those of a line changed or deleted since are left out.
  */
 export function landedLinePaths(lines: LineState, stops: StopState, old: LinePathState, routed: LinePathState): LinePathState {
   const rows: LinePathRow[] = [];
@@ -654,7 +658,10 @@ export function landedLinePaths(lines: LineState, stops: StopState, old: LinePat
     const list = lineStops(lines, id);
     const now = { stops: list, placeSeg: list.map((s) => (isStop(stops, s) ? (stops.seg[s] ?? NONE) : NONE)), placeAlong: list.map((s) => (isStop(stops, s) ? (stops.along[s] ?? 0) : 0)) };
     if ((routed.from[id] ?? -1) >= 0 && routed.made[id] === made && samePlaces(readLinePath(routed, id), now)) rows.push(readLinePath(routed, id));
-    else if ((old.from[id] ?? -1) >= 0 && old.made[id] === made) rows.push(readLinePath(old, id));
+    else if ((old.from[id] ?? -1) >= 0 && old.made[id] === made) {
+      const kept = readLinePath(old, id);
+      rows.push({ ...kept, riders: 0, hops: kept.hops.map((hop) => ({ ...hop, riders: NO_RIDERS.slice() })) });
+    }
   }
   return linePathsFrom(rows);
 }

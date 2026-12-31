@@ -637,6 +637,11 @@ export function weighed(n: Nearest, shopWorkers: Float64Array): { dest: number[]
  * split between the modes by its shares there (M6-07), the drivers as cars
  * and the walkers as people, spread over the periods by `share`.
  */
+/** The bus's perceived seconds from one origin to each zone (M6-09): its search run from there, or a row kept from it. */
+interface BusCosts {
+  secondsTo(d: number): number;
+}
+
 function addSplit(
   out: { dest: number; cars: number[]; walkers: number[]; riders: number[] }[],
   splitter: ModeSplitter,
@@ -647,8 +652,8 @@ function addSplit(
   /** Scratch for `splitPairBandsWithBus`. */
   shares: Uint16Array,
   share: readonly number[],
-  /** The bus's search, run from `o` (M6-09), or null where no bus reaches it. */
-  bus: BusSearch | null,
+  /** The bus's costs from `o` (M6-09), or null where no line runs. */
+  bus: BusCosts | null,
 ): void {
   const perCar = TRAFFIC_BALANCE.trips.peoplePerCar.values.shopping;
   let total = 0;
@@ -847,6 +852,31 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
   // By band, driving's share, walking's and the bus's (`splitPairBandsWithBus`).
   const bandShares = new Uint16Array(3 * WEALTH_BANDS);
 
+  // Each zone's office freight and shop workers, for shopping and freight below; the shop zones' bus costs are kept from the commutes' searches.
+  const freightRate = officeFreightRates();
+  const officeFreight = new Float64Array(TRAFFIC_ZONES);
+  const shopWorkers = new Float64Array(TRAFFIC_ZONES);
+  for (let id = 0; id < buildingFlags.length; id++) {
+    if (((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
+    const people = working[id] ?? 0;
+    if (people === 0) continue;
+    const type = buildingType[id] ?? 0;
+    const zone = zoneOf[id] ?? NO_ZONE;
+    const freight = people * (freightRate[type] ?? 0);
+    if (zone === NO_ZONE) {
+      dropped[2] = (dropped[2] ?? 0) + freight;
+      continue;
+    }
+    officeFreight[zone] = (officeFreight[zone] ?? 0) + freight;
+    if (SHOP[type] === 1) shopWorkers[zone] = (shopWorkers[zone] ?? 0) + people;
+  }
+  // By shop zone: its place in a row of bus costs, -1 for a zone with no shop (M6-09).
+  const shopIndex = new Int32Array(TRAFFIC_ZONES).fill(-1);
+  let shopCount = 0;
+  for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopWorkers[z] ?? 0) > 0) shopIndex[z] = shopCount++;
+  // By origin the commutes searched from: the bus's seconds to each shop zone, so shopping need not search from it again.
+  const busToShops = new Map<number, Float64Array>();
+
   // By work zone and wealth band, `zone * WEALTH_BANDS + band`: the workers on day hours and the workers on shifts, kept apart so each sum is taken in pop order alone.
   const sum = new Float64Array(TRAFFIC_ZONES * WEALTH_BANDS);
   const sumShift = new Float64Array(TRAFFIC_ZONES * WEALTH_BANDS);
@@ -880,6 +910,11 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     touched.sort((x, y) => x - y);
     // The bus from the home zone: a zone it reaches reaches it back, so the way home is there too (transit/bus-trips.ts).
     bus?.from(a);
+    if (bus) {
+      const row = new Float64Array(shopCount);
+      for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopIndex[z] ?? -1) >= 0) row[shopIndex[z] ?? 0] = bus.secondsTo(z);
+      busToShops.set(a, row);
+    }
     for (const b of touched) {
       // Each band's workers split by the band's shares: the drivers go by car, the walkers on foot, the riders by bus.
       let drive = 0;
@@ -946,23 +981,6 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     if (zone === NO_ZONE) droppedShopTrips += trips;
     else shopTrips[zone * WEALTH_BANDS + band] = (shopTrips[zone * WEALTH_BANDS + band] ?? 0) + trips;
   }
-  const freightRate = officeFreightRates();
-  const officeFreight = new Float64Array(TRAFFIC_ZONES);
-  const shopWorkers = new Float64Array(TRAFFIC_ZONES);
-  for (let id = 0; id < buildingFlags.length; id++) {
-    if (((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
-    const people = working[id] ?? 0;
-    if (people === 0) continue;
-    const type = buildingType[id] ?? 0;
-    const zone = zoneOf[id] ?? NO_ZONE;
-    const freight = people * (freightRate[type] ?? 0);
-    if (zone === NO_ZONE) {
-      dropped[2] = (dropped[2] ?? 0) + freight;
-      continue;
-    }
-    officeFreight[zone] = (officeFreight[zone] ?? 0) + freight;
-    if (SHOP[type] === 1) shopWorkers[zone] = (shopWorkers[zone] ?? 0) + people;
-  }
   dropped[1] = droppedShopTrips / B.trips.peoplePerCar.values.shopping;
   const shopZoneList: number[] = [];
   for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopWorkers[z] ?? 0) > 0) shopZoneList.push(z);
@@ -996,8 +1014,11 @@ export function tripsOf(input: TripsInput, zones: TrafficZones = tripZonesOf(inp
     if (trips > 0) {
       const cars = trips / B.trips.peoplePerCar.values.shopping;
       const { dest, weight } = weighed(shopNear, shopWorkers);
-      bus?.from(o);
-      if (weight.some((w) => w > 0)) addSplit(row, splitter, o, dest, weight, bandTrips, bandShares, shoppingShare, bus);
+      // The commutes' search from this zone where it ran, the search again where it did not.
+      const kept = bus ? busToShops.get(o) : undefined;
+      if (bus && !kept) bus.from(o);
+      const busFrom: BusCosts | null = kept ? { secondsTo: (d) => ((shopIndex[d] ?? -1) >= 0 ? (kept[shopIndex[d] ?? 0] ?? Infinity) : (bus?.from(o), bus?.secondsTo(d) ?? Infinity)) } : bus;
+      if (weight.some((w) => w > 0)) addSplit(row, splitter, o, dest, weight, bandTrips, bandShares, shoppingShare, busFrom);
       else if (roaded) unserved[1] = (unserved[1] ?? 0) + cars;
       else dropped[1] = (dropped[1] ?? 0) + cars;
       for (const { dest: d, cars: c, walkers: w, riders: r } of row) {

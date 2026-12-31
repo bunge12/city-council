@@ -256,9 +256,12 @@ const SCALE = new Float64Array(MODE_COUNT);
  * `o` to zone `d` by a pop of wealth band `band`. Commutes and shopping read
  * the same costs today; the purpose is kept so they can part. Walking is
  * offered by distance alone: the caller asks only for pairs the travel table
- * joins (a commute's `joined`, shopping's nearest destinations).
+ * joins (a commute's `joined`, shopping's nearest destinations). The bus is
+ * offered where `busSeconds`, the bus search's perceived seconds for the
+ * pair (M6-09), is given: the same shares `splitPairBandsWithBus` gives
+ * the band.
  */
-export function splitPair(s: ModeSplitter, o: number, d: number, band: number, out: Uint16Array): void {
+export function splitPair(s: ModeSplitter, o: number, d: number, band: number, out: Uint16Array, busSeconds = NOT_OFFERED): void {
   const W = M.perceivedWeight.values;
   const metres = straightMetres(s.zones, o, d) * M.detourFactor.value;
   const v = M.valueOfTime.values;
@@ -275,6 +278,7 @@ export function splitPair(s: ModeSplitter, o: number, d: number, band: number, o
     const fade = M.walkFadeMetres.value;
     if (fade > 0 && metres > longest - fade) SCALE[MODE_WALKING] = (longest - metres) / fade;
   }
+  if (busSeconds < NOT_OFFERED) COST[MODE_BUS] = busSeconds + M.bus.fare.value * perDollar;
   splitShares(COST, out, SCALE);
 }
 

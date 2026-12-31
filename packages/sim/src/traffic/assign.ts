@@ -92,7 +92,7 @@ import { spillBack, type SpillRoads } from "./spill-back";
 import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
 import { MODES, MODE_BUS, MODE_DRIVING, MODE_WALKING } from "./modes";
 import { BUS_OUTPUT_KEYS, BusSearch, busNetworkOf, busOutputOf, busRidersOf, busTripsOfOutput, checkBusTrips, createBusTrips, type BusOutput } from "../transit/bus-trips";
-import { HELD_LINE_KEYS, LINE_OUTPUT_KEYS, checkLineOutput, createLinePaths, landedLinePaths, lineOutputOf, linePathsOfOutput, linesInput, routeLines, type HeldLines, type LineOutput, type LinesInput } from "../transit/line-paths";
+import { HELD_LINE_KEYS, LINE_OUTPUT_KEYS, checkLineOutput, createLinePaths, landedLinePaths, lineOutputOf, linePathsOfOutput, linesInput, routeLines, type HeldLines, type LineOutput, type LinePathState, type LinesInput } from "../transit/line-paths";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -459,8 +459,11 @@ export interface AssignmentWork extends Router {
  * The trips, the zones, the junction delays and each zone's own streets,
  * from the input. The zones and the trip table are built from it unless
  * `built` hands them over, as a part on another worker has them (#569).
+ * An input with state's figures routes the lines; one routed on a pass's
+ * times, as the trip questions build, reads `landed`, the paths that
+ * landed, so its table offers the bus as the job's did (M6-09).
  */
-export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: { zones: TrafficZones; table: TripTable }): AssignmentWork {
+export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: { zones: TrafficZones; table: TripTable }, landed?: LinePathState): AssignmentWork {
   const input = routedFigures(given);
   const zones = built?.zones ?? tripZonesOf(input);
   // The copy has every field the junction rule reads.
@@ -470,7 +473,8 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
   // By way, 1 where it drives into a junction on its main road (M6-25): the cars' router and the lines' ride times both cost it no delay there.
   const onMain = mainRoadEdges(input as unknown as RoadNetwork, types);
   // Each line's path, hop times and wait (M6-08), found once where the work is prepared from state's copy: a part on another worker has none to find.
-  const paths = !built && "heldTime" in given ? routeLines(given as AssignmentInput, delay, onMain) : createLinePaths();
+  // A question that routes on state's figures hands over the paths that landed instead (`landed`).
+  const paths = !built && "heldTime" in given ? routeLines(given as AssignmentInput, delay, onMain) : (landed ?? createLinePaths());
   // The bus in the split (M6-09): the lines' stops and hops as the search rides them, where a line runs.
   const network = built ? null : busNetworkOf(input as unknown as AssignmentInput, paths, zones);
   const bus = network ? new BusSearch(network) : null;

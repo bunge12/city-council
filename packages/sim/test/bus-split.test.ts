@@ -13,10 +13,11 @@ import { INLINE_JOBS, TIME_BALANCE, hashState, planPlaceStop, step, type SimStat
 import { MODES, MODE_BUS, MODE_DRIVING } from "../src/traffic/modes";
 import { MORNING_PEAK, TRAFFIC_PERIODS, trafficVolume } from "../src/traffic/traffic";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
-import { assignmentInput } from "../src/traffic/assign";
-import { tripZonesOf } from "../src/traffic/trips";
+import { applyAssignment, assignmentInput, passOf, prepareAssignment, runAssignment } from "../src/traffic/assign";
+import { CAR_UNITS, TRIP_CLASSES, tripZonesOf, type ClassTrips } from "../src/traffic/trips";
+import { segmentTrips, tripPops } from "../src/traffic/routes";
 import { TRAFFIC_ZONES } from "../src/traffic/zones";
-import { BusSearch, busNetworkOf, legHops } from "../src/transit/bus-trips";
+import { BusSearch, busNetworkOf, checkBusTrips, legHops } from "../src/transit/bus-trips";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
 import { cloneState } from "../src/state";
 import { isSegment, segmentIdLimit } from "../src/roads/network";
@@ -84,6 +85,13 @@ function tripsByMode(state: SimState): number[] {
   for (let i = 0; i < m.length; i++) out[i % MODES.length] = (out[i % MODES.length] ?? 0) + (m[i] ?? 0);
   return out;
 }
+
+/** The zones the bus trips start from, ascending. */
+const trips = (state: SimState): number[] => {
+  const out: number[] = [];
+  for (let o = 0; o < TRAFFIC_ZONES; o++) if ((state.busTrips.first[o + 1] ?? 0) > (state.busTrips.first[o] ?? 0)) out.push(o);
+  return out;
+};
 
 const busShare = (state: SimState): number => {
   const t = tripsByMode(state);
@@ -296,6 +304,73 @@ describe("the bus in the split (M6-09)", () => {
         expect(was, `line ${l} day ${day}`).toBeGreaterThan(0);
         expect(Math.abs(now - was), `line ${l} day ${day}`).toBeLessThanOrEqual(0.1 * was);
       }
+    }
+  });
+
+  it("keeps no riders on a line whose stops changed while the job ran, only the path it had", () => {
+    const state = cloneState(jammed.state);
+    const s = jammed.stops;
+    const changed = line(state, s);
+    days(state, 3);
+    expect(state.linePaths.riders[changed]).toBeGreaterThan(0);
+    const hops = state.linePaths.hopCount[changed];
+    // A job starts, then the line loses its last stop while it runs: the job's riders are for the line as it was.
+    const input = assignmentInput(state);
+    send(state, "SetLineStops", { line: changed, stops: s.slice(0, -1) });
+    applyAssignment(state, runAssignment(input));
+    expect(state.linePaths.hopCount[changed]).toBe(hops);
+    expect(state.linePaths.riders[changed]).toBe(0);
+    expect(sum(state.linePaths.hopRiders)).toBe(0);
+    expect(sum(state.busTrips.people)).toBeGreaterThan(0);
+  });
+
+  it("refuses bus trips whose pairs name a stop past the stops' figures", () => {
+    const state = cloneState(jammed.state);
+    line(state, jammed.stops);
+    days(state, 3);
+    const trips = state.busTrips;
+    expect(checkBusTrips(trips)).toBeNull();
+    const board = trips.board.slice();
+    board[0] = trips.stopBoard.length / P;
+    expect(checkBusTrips({ ...trips, board })).toMatch(/malformed stop/);
+  });
+
+  it("answers the trip questions on the same table the job built, with the bus in it", () => {
+    const state = cloneState(jammed.state);
+    line(state, jammed.stops.slice(0, 4));
+    line(state, jammed.stops.slice(3));
+    days(state, 3);
+    // A morning job landed whole, so the lines' paths in state are the ones it found.
+    const input = assignmentInput(state, [MORNING_PEAK]);
+    applyAssignment(state, runAssignment(input));
+    const work = prepareAssignment(input);
+    expect(work.table.bus).toBeDefined();
+    const pairCars = (t: ClassTrips, o: number, d: number): number => {
+      for (let i = t.first[o] ?? 0; i < (t.first[o + 1] ?? 0); i++) if (t.to[i] === d) return t.cars[i * P + MORNING_PEAK] ?? 0;
+      return 0;
+    };
+    // Every pair from a zone of homes the bus serves: the cars the question counts are the job's, bus riders left out.
+    const home = trips(state).find((o) => (state.busTrips.first[o + 1] ?? 0) > (state.busTrips.first[o] ?? 0));
+    if (home === undefined) return expect.fail("no zone of homes rides the bus");
+    let asked = 0;
+    for (let i = work.table.commute.first[home] ?? 0; i < (work.table.commute.first[home + 1] ?? 0); i++) {
+      const d = work.table.commute.to[i] ?? 0;
+      const answer = tripPops(state, home, d, MORNING_PEAK, 1);
+      if (!answer.ok) return expect.fail(answer.reason);
+      let cars = 0;
+      for (const c of TRIP_CLASSES) cars += pairCars(work.table[c], home, d);
+      expect(answer.cars, `${home} to ${d}`).toBe(cars / CAR_UNITS);
+      asked++;
+    }
+    expect(asked).toBeGreaterThan(0);
+    // The cars on the avenue's busiest segment add up to the pass's, as without a bus (#568).
+    const pass = passOf(work);
+    const seg = avenue(state).sort((a, b) => (pass.cars[2 * b] ?? 0) + (pass.cars[2 * b + 1] ?? 0) - (pass.cars[2 * a] ?? 0) - (pass.cars[2 * a + 1] ?? 0))[0] ?? 0;
+    const answer = segmentTrips(state, seg, MORNING_PEAK);
+    if (!answer.ok) return expect.fail(answer.reason);
+    for (let dir = 0; dir < 2; dir++) {
+      const load = answer.load.reduce((sum, c, i) => (answer.dir[i] === dir ? sum + c : sum), 0);
+      expect(load, `direction ${dir}`).toBeCloseTo((pass.cars[2 * seg + dir] ?? 0) / CAR_UNITS, 9);
     }
   });
 

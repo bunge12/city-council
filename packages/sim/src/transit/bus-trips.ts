@@ -328,6 +328,7 @@ export class BusSearch {
         const boardCost = wait[line] ?? 0;
         let onboard = Infinity;
         let board = NONE;
+        let ridden = 0;
         // Twice round, so a ride may run on past the line's last hop to its first.
         for (let i = 0; i < 2 * count; i++) {
           const h = first + (i % count);
@@ -335,8 +336,16 @@ export class BusSearch {
           if (r < Infinity && r + boardCost < onboard) {
             onboard = r + boardCost;
             board = h;
+            ridden = 0;
           }
           if (onboard === Infinity) continue;
+          // Never more than once round: `legHops` lists a leg's hops up to one circle.
+          if (ridden === count) {
+            onboard = Infinity;
+            board = NONE;
+            continue;
+          }
+          ridden++;
           onboard += net.hopSeconds[h] ?? 0;
           const at = here + (net.hopStop[first + ((i + 1) % count)] ?? 0);
           if (onboard < (arrive[at] ?? Infinity)) {
@@ -634,7 +643,9 @@ export function checkBusTrips(value: unknown, withFrom = true): string | null {
       if (b < a) return "their rows go backwards";
       for (let k = a; k < b; k++) if ((t.to[k] as number) < 0 || (t.to[k] as number) >= ZONES || (k > a && (t.to[k] as number) <= (t.to[k - 1] as number))) return `zone ${o}'s pairs are not zones, ascending`;
     }
-    for (let k = 0; k < pairs; k++) if ((t.board[k] as number) < 0 || (t.leave[k] as number) < 0) return "a pair has a malformed stop";
+    // A pair's stops are among the stops the figures are by.
+    const ids = stops / P;
+    for (let k = 0; k < pairs; k++) if ((t.board[k] as number) < 0 || (t.leave[k] as number) < 0 || (t.board[k] as number) >= ids || (t.leave[k] as number) >= ids) return "a pair has a malformed stop";
   }
   return null;
 }
