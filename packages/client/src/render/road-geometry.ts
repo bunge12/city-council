@@ -5894,6 +5894,11 @@ const JUNCTION_REACH =
   ROADS.crossings.length +
   Math.max(ROADS.markings.width, ROADS.lamps.clear);
 
+/** Segment `seg`'s type and levels, which decide how wide it is and what meets it. */
+function segKind(net: RoadNet, seg: number): string {
+  return `${net.segType[seg]},${net.segLevelA[seg]},${net.segLevelB[seg]}`;
+}
+
 /**
  * Which chunks each road segment and node draws in, kept current from the
  * mirror's deltas. Client-side derived data, rebuilt from the graph on a
@@ -5903,8 +5908,8 @@ export class RoadChunks {
   /** Per chunk: road segments with a piece there, and nodes there. */
   readonly chunkSegs: Set<number>[] = [];
   readonly chunkNodes: Set<number>[] = [];
-  /** What each indexed segment was when indexed: its ends and its chunks. */
-  private readonly segs = new Map<number, { a: number; b: number; chunks: number[] }>();
+  /** What each indexed segment was when indexed: its ends, its type and levels as one key, and its chunks. */
+  private readonly segs = new Map<number, { a: number; b: number; kind: string; chunks: number[] }>();
   private readonly nodes = new Map<number, number>();
 
   constructor() {
@@ -5947,7 +5952,7 @@ export class RoadChunks {
       lineChunks(f.ax, f.az, f.dx, f.dz, f.length, chunks);
     }
     const list = [...chunks].sort((p, q) => p - q);
-    this.segs.set(seg, { a: net.segA[seg] ?? NONE, b: net.segB[seg] ?? NONE, chunks: list });
+    this.segs.set(seg, { a: net.segA[seg] ?? NONE, b: net.segB[seg] ?? NONE, kind: segKind(net, seg), chunks: list });
     for (const c of list) this.chunkSegs[c]?.add(seg);
   }
 
@@ -5977,8 +5982,10 @@ export class RoadChunks {
    * nodes, but no further than `junctionAt` lets it cut. A ramp between two
    * levels it reaches whole: the deck climbs over what the cuts and gores
    * at its ends leave of it (`climbSpan`), so they move all of it.
+   * With `changed`, the cuts it had before are not known, and each may have
+   * been as long as any cut is.
    */
-  private junctionReach(net: RoadNet, node: number, into: Set<number>): void {
+  private junctionReach(net: RoadNet, node: number, into: Set<number>, changed: boolean): void {
     if (!liveNode(net, node)) return;
     into.add(chunkAt(net.nodeX[node] ?? 0, net.nodeZ[node] ?? 0));
     for (const seg of roadSegmentsAt(net, node)) {
@@ -6003,7 +6010,9 @@ export class RoadChunks {
         left -= reach;
       }
       // A cut carried along a road past nodes where only two roads meet, as where it was drawn in short pieces:
-      // every piece as far as a cut may reach, and the nodes between them, which it leaves undrawn.
+      // every piece as far as a cut may reach, and the nodes between them, which it leaves undrawn. Only where
+      // the corners here need more than the half of the first piece taken above.
+      if (!changed && !leansOn(net, node, seg, segPath(net, seg).length)) continue;
       let at = node;
       let on = seg;
       for (let run = 0; run < ROADS.maxTrim; ) {
@@ -6077,6 +6086,14 @@ export class RoadChunks {
     const ends = new Set<number>();
     const nodes = [...nodeIds];
     const segs = [...segIds];
+    // Many of the roads and nodes a delta names are as they were, next to the ones that changed.
+    const changed = new Set<number>();
+    for (const seg of segs) {
+      const old = this.segs.get(seg);
+      const now = liveRoadSegment(net, seg) ? { a: net.segA[seg] ?? NONE, b: net.segB[seg] ?? NONE, kind: segKind(net, seg) } : undefined;
+      if (old && now && old.a === now.a && old.b === now.b && old.kind === now.kind) continue;
+      for (const s of [old, now]) if (s) changed.add(s.a).add(s.b);
+    }
     // Junctions reach the same chunks before the change as after it, for
     // every road that stays, so the old reach is the new one plus the
     // removed roads' own chunks, which unindexing adds.
@@ -6094,14 +6111,21 @@ export class RoadChunks {
     // A changed node or road can also change a gore at the next junction along a road running on past plain nodes.
     // A gore is judged against the next junctions along the highway in turn, so a change can reach that many on.
     const touched = new Set([...nodes, ...ends]);
-    let frontier = [...touched];
+    let frontier = [...touched].filter((n) => changed.has(n));
     for (let hop = 0; hop <= GORE_DEPTH && frontier.length > 0; hop++) {
       const next = new Set<number>();
-      for (const node of frontier) this.runEnds(net, node, next);
+      for (const node of frontier) {
+        const ends = new Set<number>();
+        this.runEnds(net, node, ends);
+        for (const n of ends) {
+          next.add(n);
+          changed.add(n);
+        }
+      }
       frontier = [...next].filter((n) => !touched.has(n));
       for (const n of frontier) touched.add(n);
     }
-    for (const node of touched) this.junctionReach(net, node, dirty);
+    for (const node of touched) this.junctionReach(net, node, dirty, changed.has(node));
     // A ring closed or cut open at a node makes or breaks its whole island, which its pieces draw in their chunks.
     for (const node of touched) {
       for (const seg of ringSegsFrom(net, node)) {

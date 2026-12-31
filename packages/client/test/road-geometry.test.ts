@@ -657,6 +657,20 @@ describe("chunks", () => {
     expect(dirty.has(chunkAt(x, z))).toBe(true);
   });
 
+  it("name only a street's own chunk off the side of a grid that runs on past a chunk line", () => {
+    // Three streets by four, 100 m apart, across z = 4500, and a street off its west side 200 m from there.
+    const state = createBareState(SEED);
+    for (const x of [4150, 4250, 4350]) build(state, [x, 4450], [x, 4750]);
+    for (const z of [4450, 4550, 4650, 4750]) build(state, [4150, z], [4350, z]);
+    recordRoadChanges(state.roads);
+    const index = new RoadChunks();
+    index.reset(state.roads);
+    build(state, [4150, 4700], [4110, 4700]);
+    const changes = drainRoadChanges(state.roads);
+    if (!changes) throw new Error("no changes");
+    expect([...index.apply(state.roads, changes.nodes, changes.segs)]).toEqual([chunkAt(4150, 4700)]);
+  });
+
   it("name only the chunks a short road and its junctions reach", () => {
     const state = createBareState(SEED);
     build(state, [4150, 4450], [4350, 4450]);
