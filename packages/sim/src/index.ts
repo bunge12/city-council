@@ -509,6 +509,7 @@ export {
   type LinePathRow,
   type LinePathState,
 } from "./transit/line-paths";
+export { checkBusTrips, createBusTrips, hopRiders, type BusTripState } from "./transit/bus-trips";
 export { NO_COMPENSATION, applyExpropriationDelta, checkExpropriations, compensationFor, expropriationDelta, expropriationTicks } from "./economy/compensation";
 export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from "./economy/compensation";
 export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from "./buildings/delta";

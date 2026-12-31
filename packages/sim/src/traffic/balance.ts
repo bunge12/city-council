@@ -181,9 +181,22 @@ export interface TrafficBalance {
      * A bus (M6-08, transit/line-paths.ts): seconds it stands at each stop
      * it serves, the riders it carries at most, how near a road that changed
      * must be for a line's path to be looked for again, and the longest ride
-     * at free flow a line's path is looked for between two stops.
+     * at free flow a line's path is looked for between two stops. And for
+     * the bus in the split (M6-09, transit/bus-trips.ts): how far a zone's
+     * centre may be from a stop to walk to it, how far apart two stops may
+     * be to walk between them to change lines, the most changes a trip
+     * makes, and the fare, a constant until issue 12 puts it in state.
      */
-    bus: { dwellSeconds: SourcedValue; capacity: SourcedValue; rerouteMetres: SourcedValue; longestHopSeconds: SourcedValue };
+    bus: {
+      dwellSeconds: SourcedValue;
+      capacity: SourcedValue;
+      rerouteMetres: SourcedValue;
+      longestHopSeconds: SourcedValue;
+      accessMetres: SourcedValue;
+      transferMetres: SourcedValue;
+      mostChanges: SourcedValue;
+      fare: SourcedValue;
+    };
   };
   /**
    * Queues that spill back (M5.7-12, spill-back.ts): the seconds a direction
@@ -427,7 +440,12 @@ function busProblems(value: unknown): string[] {
     ...valueProblems(value["rerouteMetres"], { min: 0 }, "modes.bus.rerouteMetres"),
     // A search with no bound would cross the whole city for a hop that has no route.
     ...valueProblems(value["longestHopSeconds"], { min: 0, aboveMin: true, max: 7200 }, "modes.bus.longestHopSeconds"),
-    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds"], "modes.bus"),
+    // A walk to a stop is a short one: past a traffic zone's neighbours the search would file each stop under too many zones.
+    ...valueProblems(value["accessMetres"], { min: 0, aboveMin: true, max: 1000 }, "modes.bus.accessMetres"),
+    ...valueProblems(value["transferMetres"], { min: 0, max: 1000 }, "modes.bus.transferMetres"),
+    ...valueProblems(value["mostChanges"], { min: 0, max: 4, whole: true }, "modes.bus.mostChanges"),
+    ...valueProblems(value["fare"], { min: 0 }, "modes.bus.fare"),
+    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds", "accessMetres", "transferMetres", "mostChanges", "fare"], "modes.bus"),
   ];
 }
 

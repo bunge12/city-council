@@ -9,6 +9,7 @@ import { applyAssignment, applyAssignmentPart, assignPeriod, junctionDelays, lan
 import { BACKWARD, FORWARD, TRAFFIC_FIGURES, trafficFreight, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, blendShareOf, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { TRADE_FIGURES } from "../src/traffic/trade-figures";
 import { noLineOutput } from "../src/transit/line-paths";
+import { busOutputOf, createBusTrips } from "../src/transit/bus-trips";
 import { hashState } from "../src/hash";
 import { congestedBasis } from "../src/travel-times";
 import { segmentIdLimit } from "../src/roads/network";
@@ -412,8 +413,9 @@ describe("the traffic in state (#477)", () => {
       tradeTotals: new Float64Array(TRADE_FIGURES),
       junctionFactor: new Float64Array(0),
       modeTrips: new Float64Array(TRAFFIC_ZONES * 4),
-      // No line's figures (M6-08), as a city with no line gives.
+      // No line's figures (M6-08), as a city with no line gives, and no bus trips (M6-09).
       ...noLineOutput(),
+      ...busOutputOf(createBusTrips()),
     };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
     // The lines' figures (M6-08): each its own kind of array, packed, or none.

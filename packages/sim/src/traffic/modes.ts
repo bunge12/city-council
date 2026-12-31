@@ -15,7 +15,12 @@
 //   longest walk, its weight falling in a straight line to nothing over the
 //   last `walkFadeMetres`. A trip inside one zone walks `sameZoneWalkMetres`.
 //
-// The bus and the bike join in issues 09 and 11, as modes 1 and 2.
+// - The bus (M6-09): the least perceived seconds by bus between the zones
+//   (transit/bus-trips.ts), the walks to and from the stops, the waits and
+//   the rides at their weights, plus the fare turned into seconds by the
+//   band's value of time. Offered where a bus reaches.
+//
+// The bike joins in issue 11, as mode 2.
 //
 // The drive's seconds come from the travel table, the morning peak's (M3,
 // congested since #479). A long drive reads it between the zones' travel
@@ -251,9 +256,12 @@ const SCALE = new Float64Array(MODE_COUNT);
  * `o` to zone `d` by a pop of wealth band `band`. Commutes and shopping read
  * the same costs today; the purpose is kept so they can part. Walking is
  * offered by distance alone: the caller asks only for pairs the travel table
- * joins (a commute's `joined`, shopping's nearest destinations).
+ * joins (a commute's `joined`, shopping's nearest destinations). The bus is
+ * offered where `busSeconds`, the bus search's perceived seconds for the
+ * pair (M6-09), is given: the same shares `splitPairBandsWithBus` gives
+ * the band.
  */
-export function splitPair(s: ModeSplitter, o: number, d: number, band: number, out: Uint16Array): void {
+export function splitPair(s: ModeSplitter, o: number, d: number, band: number, out: Uint16Array, busSeconds = NOT_OFFERED): void {
   const W = M.perceivedWeight.values;
   const metres = straightMetres(s.zones, o, d) * M.detourFactor.value;
   const v = M.valueOfTime.values;
@@ -270,6 +278,7 @@ export function splitPair(s: ModeSplitter, o: number, d: number, band: number, o
     const fade = M.walkFadeMetres.value;
     if (fade > 0 && metres > longest - fade) SCALE[MODE_WALKING] = (longest - metres) / fade;
   }
+  if (busSeconds < NOT_OFFERED) COST[MODE_BUS] = busSeconds + M.bus.fare.value * perDollar;
   splitShares(COST, out, SCALE);
 }
 
@@ -329,6 +338,52 @@ export function splitPairBands(s: ModeSplitter, o: number, d: number, out: Uint1
     out[2 * band + 1] = onFoot;
   }
 }
+
+/**
+ * `splitPair` for every wealth band at once with the bus offered too
+ * (M6-09), its perceived seconds `busSeconds` before the fare
+ * (transit/bus-trips.ts): into `out`, by band, `3 * band` driving's share,
+ * `3 * band + 1` walking's and `3 * band + 2` the bus's, in thousandths. The
+ * fare is turned into seconds by the band's value of time. With the bus not
+ * offered, `splitPairBands`'s shares and none by bus.
+ */
+export function splitPairBandsWithBus(s: ModeSplitter, o: number, d: number, busSeconds: number, out: Uint16Array): void {
+  if (!(busSeconds < NOT_OFFERED)) {
+    splitPairBands(s, o, d, PAIR_BANDS);
+    for (let band = 0; band < WEALTH_BANDS; band++) {
+      out[3 * band] = PAIR_BANDS[2 * band] ?? 0;
+      out[3 * band + 1] = PAIR_BANDS[2 * band + 1] ?? 0;
+      out[3 * band + 2] = 0;
+    }
+    return;
+  }
+  const W = M.perceivedWeight.values;
+  const metres = straightMetres(s.zones, o, d) * M.detourFactor.value;
+  const drive = splitDriveSeconds(s, o, d, metres);
+  const money = (metres * M.drivingCostPerKm.value) / 1000 + (s.parkPrice[d] ?? 0);
+  const timeCost = W.drivingCongested * drive + W.parking * (s.parkSeconds[d] ?? 0);
+  const longest = M.longestWalkMetres.value;
+  const fade = M.walkFadeMetres.value;
+  const fare = M.bus.fare.value;
+  const v = M.valueOfTime.values;
+  SCALE.fill(1);
+  if (metres < longest && fade > 0 && metres > longest - fade) SCALE[MODE_WALKING] = (longest - metres) / fade;
+  for (let band = 0; band < WEALTH_BANDS; band++) {
+    const perDollar = 3600 / (band === 2 ? v.high : band === 1 ? v.medium : v.low);
+    COST.fill(NOT_OFFERED);
+    COST[MODE_DRIVING] = timeCost + money * perDollar;
+    if (metres < longest) COST[MODE_WALKING] = (W.walking / M.walkingSpeed.value) * metres;
+    COST[MODE_BUS] = busSeconds + fare * perDollar;
+    splitShares(COST, SHARES, SCALE);
+    out[3 * band] = SHARES[MODE_DRIVING] ?? 0;
+    out[3 * band + 1] = SHARES[MODE_WALKING] ?? 0;
+    out[3 * band + 2] = SHARES[MODE_BUS] ?? 0;
+  }
+}
+
+/** Scratch for `splitPairBandsWithBus`. */
+const PAIR_BANDS = new Uint16Array(2 * 3);
+const SHARES = new Uint16Array(MODE_COUNT);
 
 /** The bands a pop's wealth can be in (pops.wealth). */
 export const WEALTH_BANDS = 3;
