@@ -18,6 +18,7 @@ import {
   type SimState,
 } from "@city-council/sim";
 import {
+  PROP_STRIDE,
   RoadChunks,
   buildRoadChunk,
   buildStreetChunk,
@@ -31,7 +32,7 @@ import {
   type Junction,
   type RoadNet,
 } from "../src/render/road-geometry";
-import { auditJunctions } from "./junction-audit";
+import { auditJunctions, depthIn } from "./junction-audit";
 
 const SEED = 2026;
 const terrain = generateTerrain(SEED);
@@ -153,12 +154,19 @@ describe("every junction (#1100)", () => {
               if (across === 1 && first === second) continue;
               const state = start();
               const [x, z] = CENTRE;
-              const off = (from: number, turn: number, way: number): Place => [eighth(x + from + 100 * Math.cos((turn * Math.PI) / 180)), eighth(z + 100 * way * Math.sin((turn * Math.PI) / 180))];
-              const built = build(state, [x - 120, z], [x + 120 + apart, z], through, "ground") && build(state, CENTRE, off(0, first, 1), side, "ground") && build(state, [x + apart, z], off(apart, second, across), side, "ground");
+              const off = (from: number, turn: number, way: number): Place => [
+                eighth(x + from + 100 * Math.cos((turn * Math.PI) / 180)),
+                eighth(z + 100 * way * Math.sin((turn * Math.PI) / 180)),
+              ];
+              const built =
+                build(state, [x - 120, z], [x + 120 + apart, z], through, "ground") &&
+                build(state, CENTRE, off(0, first, 1), side, "ground") &&
+                build(state, [x + apart, z], off(apart, second, across), side, "ground");
               if (!built) continue;
               judged++;
               for (const f of auditJunctions(state.roads, terrain, [nodeAt(state.roads, x, z)], 60)) {
-                if (f.gap + f.double + f.wall > TRACE) flawed.push(`${side}s off ${through} ${apart} m apart at ${first} and ${second * across} degrees: gap ${f.gap} double ${f.double} wall ${f.wall}, ${f.at}`);
+                if (f.gap + f.double + f.wall > TRACE)
+                  flawed.push(`${side}s off ${through} ${apart} m apart at ${first} and ${second * across} degrees: gap ${f.gap} double ${f.double} wall ${f.wall}, ${f.at}`);
               }
             }
           }
@@ -223,8 +231,72 @@ describe("every junction (#1100)", () => {
         judge(state.roads, `${type} ${pieces.join(", ")}`);
       }
     }
+    // Two junctions close enough to be drawn as one, or three, at either end of one road.
+    for (const type of ["street", "avenue"]) {
+      for (const between of [30, 40, 50, 60]) {
+        for (const close of [12, 16]) {
+          for (const lean of [40, 60, 90, 130]) {
+            const state = start();
+            const [x, z] = CENTRE;
+            const stops = [0, close, close + between, 2 * close + between];
+            build(state, [x - 100, z], [x + (stops[3] ?? 0) + 100, z], type, "ground");
+            stops.forEach((s, k) =>
+              build(
+                state,
+                [x + s, z],
+                [eighth(x + s + 100 * Math.cos((lean * Math.PI) / 180)), eighth(z + (k % 2 ? -100 : 100) * Math.sin((lean * Math.PI) / 180))],
+                type,
+                "ground",
+              ),
+            );
+            judge(state.roads, `${type}s at ${lean} degrees, ${close} m apart in pairs ${between} m apart`);
+          }
+        }
+      }
+    }
     expect(judged).toBeGreaterThan(400);
     expect(over).toEqual([]);
+  });
+
+  it("drawn as one with others has no traffic light or sign standing in it (#1102)", () => {
+    const inside: string[] = [];
+    let lights = 0;
+    for (const between of [[14], [20], [12, 16], [12, 28]]) {
+      for (const side of ["street", "avenue"]) {
+        const state = start();
+        let at = CENTRE;
+        build(state, [at[0] - 120, at[1]], at, "avenue", "ground");
+        for (const length of between) {
+          const to: Place = [at[0] + length, at[1] + 3];
+          build(state, at, to, "avenue", "ground");
+          at = to;
+        }
+        build(state, at, [at[0] + 120, at[1]], "avenue", "ground");
+        for (const [end, way] of [
+          [CENTRE, 1],
+          [at, -1],
+        ] as const)
+          build(state, end, [end[0] + 90 * way, end[1] + 90 * way], side, "ground");
+        const net = state.roads;
+        const lead = junctionAt(net, junctionAt(net, nodeAt(net, ...CENTRE))?.partOf?.lead ?? -1);
+        expect(lead?.joined?.members).toHaveLength(2);
+        const index = new RoadChunks();
+        index.reset(net);
+        for (let c = 0; c < CHUNKS_PER_SIDE * CHUNKS_PER_SIDE; c++) {
+          const nodes = index.chunkNodes[c];
+          if (!nodes?.size) continue;
+          const g = buildRoadChunk(net, terrain, c, index.chunkSegs[c] ?? [], nodes, (n) => junctionAt(net, n));
+          for (const props of [g.signals, g.yields]) {
+            for (let o = 0; o < props.length; o += PROP_STRIDE) {
+              lights++;
+              if (depthIn(lead?.ring ?? [], props[o] ?? 0, props[o + 2] ?? 0) > 0) inside.push(`${side} ${between.join(", ")}: ${props[o]},${props[o + 2]}`);
+            }
+          }
+        }
+      }
+    }
+    expect(lights).toBeGreaterThan(8);
+    expect(inside).toEqual([]);
   });
 
   it("of a highway and three ramps stays sound whichever pieces of the middle ramp are upgraded", () => {

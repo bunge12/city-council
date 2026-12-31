@@ -498,6 +498,8 @@ export interface Junction {
    * each of those roads to the next. The others draw nothing.
    */
   joined?: { members: Junction[]; roads: { member: number; road: number }[] };
+  /** At each junction drawn as one with others: the one that draws them all, and whether each of its `segs` leads to another of them. */
+  partOf?: { lead: number; inner: boolean[] };
 }
 
 /** A cut that lies past a node between two roads (`carryNode`), on the piece after a road's own. */
@@ -922,18 +924,29 @@ function ownCut(net: RoadNet, node: number, seg: number): number {
  * this cut comes.
  */
 function clearOfJoints(net: RoadNet, a: Arm, trim: number, share: number, wide = false): number {
-  let cut = Math.min(trim, share);
-  let prev = a.seg;
+  const taken = (node: number, seg: number) => Math.max(ownCut(net, node, seg), wide ? needAt(net, node, armsAt(net, node), seg) : 0);
+  const zones: { near: number; far: number }[] = [];
+  let prev: { seg: number; far: number } = a;
+  let along = a.length;
   for (const [k, c] of (a.chain ?? []).entries()) {
-    const joint = a.joints?.[k];
-    const at = joint?.at ?? 0;
-    const reach = joint?.reach ?? 0;
-    const taken = (seg: number) => Math.max(reach, ownCut(net, c.at, seg), wide ? needAt(net, c.at, armsAt(net, c.at), seg) : 0);
-    const near = at - taken(prev);
-    const far = at + taken(c.seg);
-    prev = c.seg;
-    if (cut <= near + 1e-6 || cut >= far) continue;
-    cut = far <= share ? far : near;
+    const { at, reach } = a.joints?.[k] ?? { at: along, reach: 0 };
+    zones.push({ near: at - Math.max(reach, taken(c.at, prev.seg)), far: at + Math.max(reach, taken(c.at, c.seg)) });
+    along += c.path.length;
+    prev = { seg: c.seg, far: (c.fromA ? net.segB[c.seg] : net.segA[c.seg]) ?? NONE };
+  }
+  // The node past the last piece a cut may reach may still take some of that piece.
+  if (wide && a.chain?.length && roadSegmentsAt(net, prev.far).length === 2) zones.push({ near: along - taken(prev.far, prev.seg), far: Infinity });
+  let cut = Math.min(trim, share);
+  // Once moved back it only goes further back, so this ends.
+  let back = false;
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (const { near, far } of zones) {
+      if (cut <= near + 1e-6 || cut >= far || cut <= 0) continue;
+      back ||= far > share;
+      cut = back ? Math.max(0, near) : far;
+      moved = true;
+    }
   }
   return cut;
 }
@@ -1222,9 +1235,8 @@ function joins(net: RoadNet, node: number, i: number, seen: Map<number, Crowded 
   const far = here[i]?.far ?? NONE;
   const there = crowdedAt(net, far, seen)?.ways ?? [];
   return here.some((w, k) => {
-    const m = w.far === far ? -1 : there.findIndex((q) => q.far === w.far);
-    if (m < 0 || !tooClose(net, node, k, seen, SLIVER) || !tooClose(net, far, m, seen, SLIVER)) return false;
-    return tooClose(net, node, k, seen) || tooClose(net, far, m, seen);
+    if (w.far === far || !tooClose(net, node, k, seen, SLIVER)) return false;
+    return there.some((q, m) => q.far === w.far && tooClose(net, far, m, seen, SLIVER) && (tooClose(net, node, k, seen) || tooClose(net, far, m, seen)));
   });
 }
 
@@ -1399,6 +1411,7 @@ function joinedAt(net: RoadNet, node: number, arms: readonly Arm[]): Junction | 
       ring: [],
       type: widest,
       kerbs: arms.map(() => []),
+      partOf: { lead: members[0] ?? m, inner: arms.map((_, i) => inner(m, i)) },
       ...(carried.some((c) => c) ? { carried } : {}),
     };
   });
@@ -1422,8 +1435,8 @@ function partOf(net: RoadNet, need: number, own: number, length: number, end: nu
   const share = fairShare(net, length, end, last);
   if (need <= own || arms.length < 2) return share;
   const theirs = arms.length > 2 ? needAt(net, end, arms, last) : ownCut(net, end, last);
-  if (theirs > length / 2) return Math.min(share, Math.max(Math.min(own, length / 2), length - theirs));
   if (own + theirs < length && crowdedAt(net, end, seen)?.ways.some((_, i) => joins(net, end, i, seen))) return Math.min(share, own + (length - own - theirs) / 2);
+  if (theirs > length / 2) return Math.min(share, Math.max(Math.min(own, length / 2), length - theirs));
   return share;
 }
 
@@ -1592,6 +1605,16 @@ function piecesCross(a: Spot, b: Spot, c: Spot, d: Spot): Spot | null {
   const s = ((c.x - a.x) * vz - (c.z - a.z) * vx) / cross;
   const t = ((c.x - a.x) * uz - (c.z - a.z) * ux) / cross;
   return s >= 0 && s <= 1 && t >= 0 && t <= 1 ? { x: a.x + ux * s, z: a.z + uz * s } : null;
+}
+
+/** Whether (x, z) lies inside polygon `ring`. */
+function insideRing(ring: readonly number[], x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, k = ring.length - 2; i < ring.length; k = i, i += 2) {
+    const [ax, az, bx, bz] = [ring[k] ?? 0, ring[k + 1] ?? 0, ring[i] ?? 0, ring[i + 1] ?? 0];
+    if (az > z !== bz > z && x < ax + ((bx - ax) * (z - az)) / (bz - az)) inside = !inside;
+  }
+  return inside;
 }
 
 /** Whether polygon `ring` crosses itself. */
@@ -4743,7 +4766,10 @@ function props(
     const f = segPath(net, s);
     return { f, ...f.leaving(net.segA[s] === j.node) };
   });
+  const ring = j.partOf ? (junctions(j.partOf.lead)?.ring ?? []) : [];
   for (let i = 0; i < arms.length; i++) {
+    // Traffic does not stop between junctions drawn as one.
+    if (j.partOf?.inner[i]) continue;
     // On the piece of road the junction's cut lies on, where the traffic stops.
     const a = cutPiece(net, j, i);
     // A one-way runs from node A to node B, so it brings traffic in only at B.
@@ -4776,7 +4802,7 @@ function props(
       const o = -px * b.dz + pz * b.dx;
       return !(t > -P.kerbGap && t < b.f.length && Math.abs(o) < b.f.half + P.kerbGap / 2);
     });
-    if (!clear) continue;
+    if (!clear || insideRing(ring, x, z)) continue;
     into.push(x, heightAt(terrain, x, z), z, Math.atan2(dx, dz));
   }
 }
@@ -4964,13 +4990,15 @@ function junctionSides(mesh: Mesh, net: RoadNet, terrain: Terrain, j: Junction, 
   }
   const vertex = (k: number) => (k < 0 ? centre : (low[k] ?? 0));
   for (const [p, q, r] of ringTriangles(j.ring, j.x, j.z)) face(mesh, vertex(p), vertex(q), vertex(r), vertex(r), down);
-  // A pier under the node, across the widest road.
-  let widest = j.segs[0] ?? 0;
-  for (const seg of j.segs) if (roadTypeOf(net, seg).width > roadTypeOf(net, widest).width) widest = seg;
-  const f = segPath(net, widest);
-  const top = deckY(j.x, j.z);
-  const groundY = heightAt(terrain, j.x, j.z);
-  if (top - b.deckDepth > groundY) pier(mesh, f, net.segA[widest] === j.node ? 0 : f.length, top, groundY);
+  // A pier under the node, or each of them, across the widest road.
+  for (const m of j.joined?.members ?? [j]) {
+    let widest = m.segs[0] ?? 0;
+    for (const seg of m.segs) if (roadTypeOf(net, seg).width > roadTypeOf(net, widest).width) widest = seg;
+    const f = segPath(net, widest);
+    const top = deckY(m.x, m.z);
+    const groundY = heightAt(terrain, m.x, m.z);
+    if (top - b.deckDepth > groundY) pier(mesh, f, net.segA[widest] === m.node ? 0 : f.length, top, groundY);
+  }
 }
 
 /**
