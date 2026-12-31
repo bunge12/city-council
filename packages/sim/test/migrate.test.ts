@@ -453,7 +453,10 @@ describe("the version 67 migration (M6-12, #1066)", () => {
     const lastMonth = old(500);
     let income = 0;
     let expenses = 0;
-    for (let i = 0; i < 19; i++) (i < 11 ? (income += month[i] ?? 0) : (expenses += month[i] ?? 0));
+    for (let i = 0; i < 19; i++) {
+      if (i < 11) income += month[i] ?? 0;
+      else expenses += month[i] ?? 0;
+    }
     const budget = { ...rest, month, lastMonth, opening: 1_000_000, treasury: 1_000_000 + income - expenses };
     const state = migrateState({ ...withoutFares(fresh, 66), budget } as never);
     expect(state.version).toBe(67);
