@@ -2563,7 +2563,7 @@ People on foot appear at street zoom. Like the cars, each stands for a real pop 
 
 - **Who walks.** Pops on a walking trip, and transit riders on the walk between a building and their stop.
 - **Where.** Along the sidewalks of every road that is not a highway. Off-street paths join in M7 and park cells in M8.
-- **How many.** A share of the real number, set by the graphics preset. A pop of 80 people shows as a few figures.
+- **How many.** A share of the people on the trips, set by the graphics preset. A pop of 80 people shows as a few figures.
 - **Clicking one.** The same panel as a car: its home, where it is going and how long the trip takes. The camera can follow it onto a bus and off again.
 
 The figures are simple generated shapes with varied colours, drawn as instances. Pedestrians are not simulated. They do not queue, crowd a sidewalk or delay cars at a crossing in v1.
@@ -2652,6 +2652,15 @@ The bus joined the split in #1063.
 - **The scale cities' network.** `generateScaleCity` places a stop about every 400 m along each avenue line at least 3 km long, one in every 700 m each way, and cuts them into lines of nine stops with six buses, each sharing its first stop with the line before. The three cities share their roads, so each gets the same 406 stops and 56 lines. After two landings 2.6% of the 50,000 city's trips go by bus, 1.7% of the 200,000's and 3.2% of the 500,000's.
 - **What it does in the commute town.** With bus lanes on its jammed avenue and a line down it, most commuters leave their cars within days and the avenue's morning cars fall by a third or more. The same line in a town zoned at density 1, whose avenue is empty, takes under a tenth of the riders. Parking at dense offices, ten minutes and more at its weight, is most of a car trip's cost there, so a line that serves both ends wins big. M6-21 sets the levels.
 
+#### Pedestrians as built
+
+- **The question.** `zoneWalks` (protocol version 62) takes up to 64 traffic zones, a period and a count, and answers with that many picks of the people on foot on trips with an end in those zones: a commute there or back, a trip to the shops, or either of those by bus with the stops it boards at first and leaves at last. Each pick stands for the same number of people, so a zone is picked from in proportion to its trips. It reads the city as it is, writes nothing and draws no number from the sim's generator. It works out the split for the pairs asked about alone, since the whole trip table takes about 300 ms on the 500,000 city.
+- **The way.** The client finds it on its copy of the roads (`cars/walk-path.ts`): along one side of a road, round a junction's corner to the next road's near side, and over a road at a junction of three or more roads only, on the zebra where there is one. Round a dead end's end needs no crossing. No one walks beside a highway, a ramp or a tunnel, crosses a highway, or goes over to a roundabout's island. On a road with no sidewalk they walk 0.8 m past its edge. They pass between a bus shelter and the kerb.
+- **How many.** The people of a trip who are out walking at once are few: a village of 600 has one or two. So each preset draws that many several times over, 12 at Balanced and 24 at High, but never more than are on the trip in the period, no more than three of one pop, and at most 200 and 400 in view. Low draws none. They are drawn in the street band, within 350 m of the point the camera looks at, and wait for the first landing as the cars do.
+- **Where they are.** A new view fills with people anywhere along their ways. After that each comes out of a building or away from a stop in view, or in at the view's edge, as another arrives. Many walks start and end on a street of shops, so it is the busier: 39 seen there to 15 on a quiet street of houses in the test town.
+- **The figure** is 132 triangles in two poses, legs apart and legs together, in the theme's colours, two draw calls for everyone.
+- **Clicking one** opens the car's panel titled Pedestrian, with a row for how long the walk takes at the sim's walking speed. Follow, the route line and the pins work as for a car. A bus rider's walk ends at the stop, where the figure goes; following them onto the bus is M6-18.
+
 #### What the M6 spec decided and proposes
 
 [`docs/milestones/M6.md`](milestones/M6.md) was written on 30 December 2026, after M5.7 closed. Where the text above is silent or says two things, the spec gives an answer. The project owner settled the first five that day on the spec's pull request. The rest are the spec's proposals, and the close-out writes what M6 built into the sections above.
@@ -2686,7 +2695,7 @@ The bus joined the split in #1063.
 - [ ] Fares, operating cost and the fare control
 - [ ] Land value near a served stop
 - [ ] Buses drawn on their lines
-- [ ] Pedestrians at street zoom
+- [x] Pedestrians at street zoom
 - [ ] The cycling overlay and cyclists drawn
 - [ ] The transit overlay and the readouts of a stop and a line
 - [ ] Following a rider onto a bus and off

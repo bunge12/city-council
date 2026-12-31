@@ -1,0 +1,41 @@
+// Where the bus stops are drawn, for the people walking to and past them
+// (M6-15): each stop's place along its road and the stretch of sidewalk its
+// shelter takes, with the stops of each road listed again when they change.
+
+import { isStop, type SimState } from "@city-council/sim";
+import type { ReadonlyDeep } from "../protocol/mirror";
+import { BUS_STOPS } from "../render/config";
+import type { StopPlace } from "../render/bus-stops";
+import type { StopSpot, WalkersHost } from "./walkers";
+
+const EMPTY: readonly StopSpot[] = [];
+
+/** `placeOf` is where the renderer draws a stop. */
+export function createStopSpots(state: () => ReadonlyDeep<SimState> | null, placeOf: (id: number) => StopPlace | null): Pick<WalkersHost, "stop" | "stopsOn"> {
+  let seen: unknown = null;
+  const bySeg = new Map<number, number[]>();
+
+  const stop = (id: number): StopSpot | null => {
+    const place = placeOf(id);
+    if (!place) return null;
+    const half = BUS_STOPS.shelter.long / 2 + 0.3;
+    return { seg: place.seg, along: place.t, stands: [{ side: 1, from: place.t - half, to: place.t + half }] };
+  };
+  return {
+    stop,
+    stopsOn(seg) {
+      const stops = state()?.stops as SimState["stops"] | undefined;
+      if (!stops) return EMPTY;
+      if (stops !== seen) {
+        seen = stops;
+        bySeg.clear();
+        for (let id = 0; id < stops.flags.length; id++) {
+          if (!isStop(stops, id)) continue;
+          const on = stops.seg[id] ?? -1;
+          bySeg.set(on, [...(bySeg.get(on) ?? []), id]);
+        }
+      }
+      return bySeg.get(seg)?.flatMap((id) => stop(id) ?? []) ?? EMPTY;
+    },
+  };
+}
