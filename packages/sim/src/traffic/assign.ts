@@ -453,6 +453,8 @@ export interface AssignmentWork extends Router {
   /** By node: its junction's type (`junctionTypeCodes`). */
   types: Uint8Array;
   output: AssignmentOutput;
+  /** The bus's search and the lines' paths, while the riders on them are still to count (`countRiders`); null once counted, or where no line runs. */
+  riders: { bus: BusSearch; paths: LinePathState } | null;
 }
 
 /**
@@ -481,8 +483,6 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
   // The freight comes from the day's balance, worked out once here for both.
   const trade = built ? null : tradeOf(input, zones);
   const table = built?.table ?? tripsOf(input, zones, trade ?? undefined, bus);
-  // The riders on the lines' hops and stops, and the pairs by bus kept for state.
-  const riders = bus ? busRidersOf(bus, table.bus ? [table.bus.commute, table.bus.shopping] : [], paths.pathFirst.length, paths.from.length, input.start[0] ?? 0) : null;
   const segs = input.segFlags.length;
 
   // Each zone's own streets: the live, unfixed ground segments of a joining type at its joins.
@@ -532,8 +532,9 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     junctionFactor: new Float64Array(input.nodeFlags.length * n),
     spill: new Uint16Array(input.volume.length),
     modeTrips: new Float64Array(TRAFFIC_ZONES * MODES.length),
-    ...lineOutputOf(riders ? { ...paths, hopRiders: riders.hopRiders, riders: riders.lineRiders } : paths),
-    ...busOutputOf(riders ? riders.trips : createBusTrips()),
+    // The riders go in once counted (`countRiders`).
+    ...lineOutputOf(paths),
+    ...busOutputOf(createBusTrips()),
   };
   return {
     ...routerOf(input, zones, delay, types, onMain),
@@ -545,7 +546,24 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     ownShare: Float64Array.from(share),
     types,
     output,
+    riders: bus ? { bus, paths } : null,
   };
+}
+
+/**
+ * The riders on the lines' hops and stops, and the pairs by bus kept for
+ * state, into the work's output (M6-09), once. Only the output reads them,
+ * so the worker that took the job counts them while its helpers route
+ * (`ASSIGNMENT_PARTS.runHere`), off their path, or `finish` does.
+ */
+export function countRiders(work: AssignmentWork): void {
+  const pending = work.riders;
+  if (pending === null) return;
+  work.riders = null;
+  const { bus, paths } = pending;
+  const { table, input, output } = work;
+  const riders = busRidersOf(bus, table.bus ? [table.bus.commute, table.bus.shopping] : [], paths.pathFirst.length, paths.from.length, input.start[0] ?? 0);
+  Object.assign(output, lineOutputOf({ ...paths, hopRiders: riders.hopRiders, riders: riders.lineRiders }), busOutputOf(riders.trips));
 }
 
 /** By node of `net`: its junction's type, as its place in JUNCTION_TYPES, 0 (none) where there is none. */
@@ -1269,6 +1287,7 @@ export function runAssignment(input: AssignmentInput): AssignmentOutput {
   countShopping(work);
   countModes(work);
   countTrade(work);
+  countRiders(work);
   for (let k = 0; k < input.periods.length; k++) assignPeriod(work, k);
   return work.output;
 }
@@ -1397,6 +1416,7 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     return Object.fromEntries(PART_OUTPUT.map((key) => [key, output[key]]));
   },
   runHere: (work, ks) => {
+    countRiders(work);
     for (const k of ks) assignPeriod(work, k);
   },
   takeShare: (work, ks, done) => {
@@ -1405,7 +1425,10 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     // By segment, a pair of directions a period; by zone or node, one figure a period.
     for (const key of PART_OUTPUT) putPeriods(output[key], n, ks, key === "volume" || key === "freight" || key === "time" || key === "routed" || key === "spill" ? 2 : 1, done[key] as Float64Array | Uint16Array);
   },
-  finish: (work) => work.output,
+  finish: (work) => {
+    countRiders(work);
+    return work.output;
+  },
 };
 
 /** `array` at length `size`: itself when it has it, else a new array with as much of it as fits. */
