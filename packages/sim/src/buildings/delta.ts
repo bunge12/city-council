@@ -10,7 +10,7 @@ import { resized, type AnyTypedArray } from "../roads/network";
 import type { SimState } from "../state";
 import { ZONING_BALANCE } from "../zoning/balance";
 import { BUILDING_TYPES } from "./balance";
-import { BUILDING_ALIVE, BUILDING_ARRAYS, BUILDING_FLAG_VALUES, BUILDING_LANDMARK, type BuildingKey, type BuildingState } from "./buildings";
+import { BUILDING_ALIVE, BUILDING_ARRAYS, BUILDING_FLAG_VALUES, BUILDING_LANDMARK, BUILDING_STATION, type BuildingKey, type BuildingState } from "./buildings";
 import { ECONOMY } from "../economy/balance";
 import { drainBuildingChanges, recordBuildingChangesOf } from "./changes";
 import { NO_BUILDING, filedChunk, fileBuilding, hasBuildingIndex, unfileBuilding } from "./where";
@@ -66,8 +66,8 @@ function deltaProblem(b: BuildingState, delta: BuildingDelta): string | null {
   for (let i = 0; i < ids.length; i++) {
     if ((rows.flags[i] ?? 0) === 0) continue;
     const flags = rows.flags[i] ?? 0;
-    // A landmark's type is its place in the landmarks, not in the building types (M4-13).
-    const type = (flags & BUILDING_LANDMARK) !== 0 ? ECONOMY.landmarks[rows.type[i] ?? 0] : BUILDING_TYPES[rows.type[i] ?? 0];
+    // A landmark's type is its place in the landmarks, not in the building types (M4-13), and a bus station's in the stations (M6-23).
+    const type = (flags & BUILDING_STATION) !== 0 ? ECONOMY.busStations[rows.type[i] ?? 0] : (flags & BUILDING_LANDMARK) !== 0 ? ECONOMY.landmarks[rows.type[i] ?? 0] : BUILDING_TYPES[rows.type[i] ?? 0];
     if ((flags & BUILDING_ALIVE) === 0 || !BUILDING_FLAG_VALUES.includes(flags)) return `building ${ids[i]} has unknown flags`;
     if (!type) return `building ${ids[i]} has an unknown type`;
     if ((rows.zone[i] ?? 0) > ZONING_BALANCE.zones.length) return `building ${ids[i]} has an unknown zone`;

@@ -299,6 +299,7 @@ function fakeSource() {
       vacant: false,
       abandoned: false,
       landmark: false,
+      station: false,
     };
     info.chunk = chunkOf(info);
     rows.set(id, info);

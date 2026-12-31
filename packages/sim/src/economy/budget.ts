@@ -144,7 +144,7 @@ export function emptyBudget(treasury: number): BudgetState {
   };
 }
 
-/** The version 68 fields (M6-12): the fare at its default and no money by line. */
+/** The version 69 fields (M6-12): the fare at its default and no money by line. */
 export function fareAtDefault(): Pick<BudgetState, "fare" | "lineMonth" | "lineLastMonth"> {
   return { fare: ECONOMY.transit.fareCents, lineMonth: new Float64Array(0), lineLastMonth: new Float64Array(0) };
 }

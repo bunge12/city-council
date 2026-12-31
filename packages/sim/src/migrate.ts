@@ -429,31 +429,44 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // line until its first landing, and its jobs in flight need nothing: the
   // landing works the crowding out from the riders their output holds.
   66: (old) => ({ ...withoutKeys(old, ["lineCrowds"]), version: 67, lineCrowds: createLineCrowds() }),
-  // Version 68 (M6-12, #1066) adds the fares and the buses' running cost: a
+  // Version 68 (M6-23, #1079) adds bus stations: each stop names the
+  // building of the station it belongs to, NONE for a kerb stop. A city
+  // saved before holds none, so every stop it has is a kerb stop. A building
+  // row may now be a bus station, which no saved city holds.
+  67: (old) => ({ ...old, version: 68, stops: stopsWithBuildings(old["stops"]) }),
+  // Version 69 (M6-12, #1066) adds the fares and the buses' running cost: a
   // transit fares line after the loans taken, the last income line, and a
   // transit operating line at the end, both at 0 in both months, and the
   // fare at its default, last in the budget. Nothing was charged before it.
-  67: (old) => ({ ...old, version: 68, budget: budgetWithTransit(old["budget"]) }),
+  68: (old) => ({ ...old, version: 69, budget: budgetWithTransit(old["budget"]) }),
 };
 
-/** Where version 68 puts the transit fares line: after the loans taken, the last income line of version 67. Fixed, so a later change of lines cannot move it. */
-const VERSION_68_FARES_LINE = 11;
+/** Version 67 stops, each a kerb stop with no building (M6-23). */
+function stopsWithBuildings(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const stops = value as { flags?: unknown };
+  const n = stops.flags instanceof Uint8Array ? stops.flags.length : 0;
+  return { ...withoutKeys(value, ["building"]), building: new Int32Array(n).fill(-1) };
+}
 
-/** `ledger` of version 67's lines with version 68's transit lines at 0: fares in their place after the loans taken, operating last. */
+/** Where version 69 puts the transit fares line: after the loans taken, the last income line of version 68. Fixed, so a later change of lines cannot move it. */
+const VERSION_69_FARES_LINE = 11;
+
+/** `ledger` of version 68's lines with version 69's transit lines at 0: fares in their place after the loans taken, operating last. */
 function withTransitLines(ledger: Float64Array): Float64Array {
-  const at = VERSION_68_FARES_LINE;
+  const at = VERSION_69_FARES_LINE;
   const out = new Float64Array(ledger.length + 2);
   out.set(ledger.subarray(0, at), 0);
   out.set(ledger.subarray(at), at + 1);
   return out;
 }
 
-/** A version 67 budget with the version 68 fields, in the order a new state has them. */
+/** A version 68 budget with the version 69 fields, in the order a new state has them. */
 function budgetWithTransit(value: unknown): unknown {
   // Left as it is when it is no budget: the load's check refuses it.
   if (typeof value !== "object" || value === null || !((value as { month?: unknown }).month instanceof Float64Array) || !((value as { lastMonth?: unknown }).lastMonth instanceof Float64Array)) return value;
   const budget = value as Record<string, unknown> & { month: Float64Array; lastMonth: Float64Array };
-  // A budget that already has a fare is in version 68's shape (a test's save of a new state stamped with an old version): its ledger has the transit lines.
+  // A budget that already has a fare is in version 69's shape (a test's save of a new state stamped with an old version): its ledger has the transit lines.
   if (typeof budget["fare"] === "number") return value;
   return { ...budget, month: withTransitLines(budget.month), lastMonth: withTransitLines(budget.lastMonth), ...fareAtDefault() };
 }
