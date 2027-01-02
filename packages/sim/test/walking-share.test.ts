@@ -28,10 +28,10 @@ describe("the share of trips on foot (M6-07)", () => {
   it("falls with distance, with no step where a pair crosses from one travel zone to the next", () => {
     const splitter = modeSplitterFor(input, zones);
     const out = new Uint16Array(MODES.length);
-    // By 100 m of straight distance: the shares on foot summed and the pairs, for pairs in one travel zone and in two.
+    // By 100 m of straight distance: the shares on foot summed and the pairs, for pairs in one travel zone, in two, and trips inside one traffic zone.
     const BINS = 26;
-    const sums = [new Float64Array(BINS), new Float64Array(BINS)];
-    const counts = [new Float64Array(BINS), new Float64Array(BINS)];
+    const sums = [new Float64Array(BINS), new Float64Array(BINS), new Float64Array(BINS)];
+    const counts = [new Float64Array(BINS), new Float64Array(BINS), new Float64Array(BINS)];
     const joined: number[] = [];
     for (let z = 0; z < TRAFFIC_ZONES; z++) if ((zones.first[z] ?? 0) !== (zones.first[z + 1] ?? 0)) joined.push(z);
     for (const o of joined) {
@@ -39,7 +39,8 @@ describe("the share of trips on foot (M6-07)", () => {
         const bin = Math.floor(straightMetres(zones, o, d) / 100);
         if (bin >= BINS) continue;
         splitPair(splitter, o, d, 1, out);
-        const across = splitter.travelOf[o] === splitter.travelOf[d] ? 0 : 1;
+        // A trip inside one traffic zone is none of the pairs compared: it walks `sameZoneWalkMetres`, all at one distance in the bin, where the bike (M6-11) makes the share fall quickly.
+        const across = o === d ? 2 : splitter.travelOf[o] === splitter.travelOf[d] ? 0 : 1;
         (sums[across] as Float64Array)[bin] = ((sums[across] as Float64Array)[bin] ?? 0) + (out[MODE_WALKING] ?? 0);
         (counts[across] as Float64Array)[bin] = ((counts[across] as Float64Array)[bin] ?? 0) + 1;
       }
@@ -54,7 +55,7 @@ describe("the share of trips on foot (M6-07)", () => {
     }
     expect(compared).toBeGreaterThanOrEqual(3);
     // Over all pairs: nearly every trip of a hundred metres or two on foot, falling with distance, none past the longest walk.
-    const all = (bin: number): number => (((sums[0] as Float64Array)[bin] ?? 0) + ((sums[1] as Float64Array)[bin] ?? 0)) / (((counts[0] as Float64Array)[bin] ?? 0) + ((counts[1] as Float64Array)[bin] ?? 0));
+    const all = (bin: number): number => sums.reduce((t, a) => t + (a[bin] ?? 0), 0) / counts.reduce((t, a) => t + (a[bin] ?? 0), 0);
     expect(all(1)).toBeGreaterThan(850);
     for (let bin = 2; bin < BINS; bin++) expect(all(bin), `${bin * 100} m`).toBeLessThanOrEqual(all(bin - 1));
     const longest = TRAFFIC_BALANCE.modes.longestWalkMetres.value / TRAFFIC_BALANCE.modes.detourFactor.value;

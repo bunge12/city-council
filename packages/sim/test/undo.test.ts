@@ -102,13 +102,16 @@ function cityHash(state: SimState): string {
     // As are the tick the rebuild started on and whether a change came while it ran (#605).
     travelStart: 0,
     travelDirty: false,
+    // And the graph a rebuild a change came into builds on (#605): with the bike's rows (M6-11) a change of roads rebuilds over more ticks, so an undo can come while it runs.
+    travelGraph: null,
     // The stamps say when each segment last changed, a record like the log (M5-13).
     traffic: null,
     // The copy of congested times each change of roads takes is the travel table's, a record like the stamps (M5-15).
     travelBasis: null,
-    // The assignment job in flight is the day's, not the commands' (#478), and so are the bus trips it landed, with the tick it started (#1063).
+    // The assignment job in flight is the day's, not the commands' (#478), and so are the bus trips it landed, with the tick it started (#1063), and the bike trips (#1065).
     jobs: null,
     busTrips: null,
+    bikeTrips: null,
     // The ledger is a record of the month so far and the month before, like the history; the treasury is kept,
     // with the road upkeep paid added back, since upkeep paid before an undo stays paid (M4.md, "Undo and money").
     budget: { ...state.budget, treasury: state.budget.treasury + (state.budget.month[LINE.roadUpkeep] ?? 0) + (state.budget.lastMonth[LINE.roadUpkeep] ?? 0), opening: 0, month: new Float64Array(0), lastMonth: new Float64Array(0) },

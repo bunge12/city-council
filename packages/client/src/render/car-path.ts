@@ -5,9 +5,9 @@
 // No three.js here, so this can be tested in Node.
 
 import { ROAD_WIDTH_CLASSES, type RoadType } from "@city-council/sim";
-import { CARS } from "./config";
+import { CARS, LONGEST_CAR_HALF } from "./config";
 import { drivingOffsets } from "./road-strips";
-import { roadTypeOf, segPath, taperOf, trimAt, type Junction, type RoadNet, type SegPath, type Taper } from "./road-geometry";
+import { crossingsOf, roadTypeOf, segPath, taperOf, trimAt, type Junction, type RoadNet, type SegPath, type Taper } from "./road-geometry";
 
 /**
  * One stretch of a car's trip on one road segment: from `from` to `to`
@@ -24,13 +24,15 @@ export interface PathPiece {
 /**
  * Where a car's path crosses a junction of three or more roads: the node,
  * the road it comes in on and the one it leaves on, and the metres along the
- * path where it enters the junction (its road's cut, the stop line) and
- * where it leaves it.
+ * path where it enters the junction (its road's cut) and where it leaves it.
+ * `line` is where it stops if it has to wait: short of the zebra on the road
+ * it comes in on, or at the cut where there is none (#1119).
  */
 export interface Crossing {
   node: number;
   from: number;
   to: number;
+  line: number;
   entry: number;
   exit: number;
 }
@@ -241,7 +243,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
   };
 
   // Where the path crosses a junction, as indices of its points until the distances are known.
-  const marks: { node: number; from: number; to: number; entry: number; exit: number }[] = [];
+  const marks: { node: number; from: number; to: number; back: number; entry: number; exit: number }[] = [];
   let prev: Leg | null = null;
   // Of the pieces left out since `prev`: the junction they lie in, and the roads there the car comes in and leaves on.
   let through = null as { node: number; from: number; to: number } | null;
@@ -288,13 +290,28 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
         if (across) crossTaper(across, prev, l, x, y, z);
         else turn(prev, l, x, y, z);
         push(x, y, z, l.seg, l.speed);
-        if (j && j.segs.length >= 3 && entry >= 0) marks.push({ node, from: through?.from ?? prev.seg, to: through && through.to >= 0 ? through.to : l.seg, entry, exit: xs.length - 1 });
+        if (j && j.segs.length >= 3 && entry >= 0) marks.push({ node, from: through?.from ?? prev.seg, to: through && through.to >= 0 ? through.to : l.seg, back: zebraBack(prev), entry, exit: xs.length - 1 });
         continue;
       }
       push(x, y, z, l.seg, l.speed);
     }
     prev = l;
     through = null;
+  }
+
+  /** Where a car waits for a junction it enters at `entry` with a zebra `back` metres before that: at the cut if it sets out too near to stand short of the zebra. */
+  function lineOf(entry: number, back: number): number {
+    return entry - back > LONGEST_CAR_HALF + CARS.stopShort ? entry - back : entry;
+  }
+
+  /** Metres before the end of leg `l` that the zebra at the junction it ends at starts, 0 where there is none. */
+  function zebraBack(l: Leg): number {
+    const junction = options.junction;
+    if (!junction) return 0;
+    const cut = (node: number | undefined) => Math.min(l.f.length / 2, trimAt(junction(node ?? -1), l.seg));
+    const zebra = crossingsOf(net, l.seg, l.f, cut(net.segA[l.seg]), l.f.length - cut(net.segB[l.seg]), junction)[l.forward ? "b" : "a"];
+    if (!zebra) return 0;
+    return Math.max(0, l.forward ? l.end - zebra[0] : zebra[1] - l.end);
   }
 
   /**
@@ -411,7 +428,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     seg: Int32Array.from(segs),
     length: n > 0 ? (dist[n - 1] ?? 0) : 0,
     duration: n > 0 ? (time[n - 1] ?? 0) : 0,
-    crossings: marks.map((m) => ({ node: m.node, from: m.from, to: m.to, entry: dist[m.entry] ?? 0, exit: dist[m.exit] ?? 0 })),
+    crossings: marks.map((m) => ({ node: m.node, from: m.from, to: m.to, line: lineOf(dist[m.entry] ?? 0, m.back), entry: dist[m.entry] ?? 0, exit: dist[m.exit] ?? 0 })),
   };
 }
 

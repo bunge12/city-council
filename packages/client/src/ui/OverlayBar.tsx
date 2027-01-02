@@ -39,7 +39,7 @@ export function OverlayBar() {
           aria-expanded={open}
           aria-controls="overlay-bar"
           disabled={!ready}
-          title="Info views: overlays that colour the map by land value, budget or traffic, or draw its bus lines by their riders"
+          title="Info views: overlays that colour the map by land value, budget, traffic or bike trips, or draw its bus lines by their riders"
           onClick={toggleInfoViews}
         >
           <IconLabel icon={ICONS.info} label="Info views" />
