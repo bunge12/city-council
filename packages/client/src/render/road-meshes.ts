@@ -957,14 +957,15 @@ export function createRoadLayer(terrain: Terrain, parent: Object3D): RoadLayer {
   /** Junctions computed once per batch: the network does not change while a batch builds. */
   function junctionCache(current: RoadNet): (node: number) => Junction | null {
     const cache = new Map<number, Junction | null>();
-    return (node) => {
+    const at = (node: number): Junction | null => {
       let j = cache.get(node);
       if (j === undefined) {
-        j = junctionAt(current, node);
+        j = junctionAt(current, node, at);
         cache.set(node, j);
       }
       return j;
     };
+    return at;
   }
 
   function counts(): Pick<RoadStats, "chunks" | "segmentPieces" | "signals" | "yields"> {

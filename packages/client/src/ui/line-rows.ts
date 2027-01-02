@@ -4,11 +4,10 @@
 // economy.json) and the client holds what each looks like.
 
 import { LINES_BALANCE, lineRows, lineRunning, type LineRow, type LineState } from "@city-council/sim";
-import { closedStops, linePoints, openStops, type LineLength, type LineRoutes } from "../tools/line-routes";
-import { formatDistance } from "../tools/route-tool";
+import { closedStops, linePoints, openStops, type LandedState, type LineLength, type LineRoutes } from "../tools/line-routes";
+import { formatDistance, formatDuration } from "../tools/route-tool";
 import type { LineDraft, LinePreview } from "../tools/line-tool";
 import { formatMoneyShort } from "./format";
-import type { MirrorState } from "./hooks";
 
 /** A line's colour: its name for the picker, and sRGB hex for the map and the panel. */
 export interface LineColour {
@@ -61,27 +60,38 @@ export interface LineEntry extends LineRow, LineLength {
   open: number[];
   loop: boolean;
   running: boolean;
+  /** Seconds between its buses in the morning peak, by the sim (M6-08), or null: none has landed for its stops and roads as they are, it does not run, or it is broken. */
+  wait: number | null;
+  /** The stop its buses turn back at, counted from 1, where the sim found no way on though the copy's roads have one, or null. 0 where they get no further than the first. */
+  turnsBack: number | null;
 }
 
 /** A line's length as last worked out, by the log entry that made the line. */
 export type LineLengths = Map<number, LineLength>;
 
 /**
- * Every line of the city for the panel, by id. The most lines of the most
- * stops take about 0.4 s to route on a map full of roads, so with `more`
- * a line whose hops are not known yet is routed only while it says so, and
- * shows the length in `lengths`, its last, until then. `whole` is false
- * while any waits.
+ * Every line of the city for the panel, by id. A line on the path the job
+ * landed has that path's length (M6-08). Any other is routed here. The most
+ * lines of the most stops take about 0.4 s to route on a map full of roads,
+ * so of the lines whose hops are not known yet the first is routed each call
+ * and the rest only while `more` says so. Until its turn a line shows the
+ * length in `lengths`, its last. `whole` is false while any waits.
  */
-export function lineEntries(state: Pick<NonNullable<MirrorState>, "lines" | "stops">, routes: LineRoutes, lengths: LineLengths = new Map(), more: () => boolean = () => true): { entries: LineEntry[]; whole: boolean } {
+export function lineEntries(state: LandedState, routes: LineRoutes, lengths: LineLengths = new Map(), more: () => boolean = () => true): { entries: LineEntry[]; whole: boolean } {
   const lines = state.lines as LineState;
   let whole = true;
+  let routed = 0;
   const entries = lineRows(lines).map((row) => {
     const { stops: open, loop } = openStops(row.stops);
     const { points } = linePoints(state, row.stops);
-    if (routes.ready(points, loop) || more()) lengths.set(row.made, routes.measure(points, loop));
+    const running = lineRunning(lines, row.id);
+    const landed = running ? routes.landed(state, row.id) : null;
+    if (landed && !landed.broken) lengths.set(row.made, { metres: landed.hops.slice(0, loop ? undefined : open.length - 1).reduce((m, h) => m + h.distance, 0), broken: null });
+    else if (routes.ready(points, loop) || routed++ === 0 || more()) lengths.set(row.made, routes.measure(points, loop));
     else whole = false;
-    return { ...row, open, loop, running: lineRunning(lines, row.id), ...(lengths.get(row.made) ?? { metres: 0, broken: null }) };
+    const length = lengths.get(row.made) ?? { metres: 0, broken: null };
+    const turnsBack = landed?.broken && length.broken === null ? landed.served : null;
+    return { ...row, open, loop, running, ...length, wait: landed?.wait ?? null, turnsBack };
   });
   return { entries, whole };
 }
@@ -97,9 +107,16 @@ export function brokenText(broken: LineLength["broken"]): string | null {
   return broken === null ? null : `No road leads from stop ${broken[0]} to stop ${broken[1]}`;
 }
 
-/** A line's figures on one row: its stops, length, buses and wait. The wait is a dash until the sim works one out (M6-08). */
-export function lineFigures(line: Pick<LineEntry, "open" | "metres" | "buses" | "loop">): string {
-  return [`${plural(line.open.length, "stop", "stops")}${line.loop ? ", loop" : ""}`, formatDistance(line.metres), plural(line.buses, "bus", "buses"), "wait –"].join(" · ");
+/** Where the sim's buses turn back short of the line's end, in words, or null. */
+export function turnsBackText(stop: number | null): string | null {
+  if (stop === null) return null;
+  const why = "the way on is too long, or not open yet";
+  return stop < 2 ? `No buses run: ${why}` : `Buses turn back at stop ${stop}: ${why}`;
+}
+
+/** A line's figures on one row: its stops, length, buses and wait. The wait is a dash while the sim has none for it. */
+export function lineFigures(line: Pick<LineEntry, "open" | "metres" | "buses" | "loop" | "wait">): string {
+  return [`${plural(line.open.length, "stop", "stops")}${line.loop ? ", loop" : ""}`, formatDistance(line.metres), plural(line.buses, "bus", "buses"), `wait ${line.wait === null ? "–" : formatDuration(line.wait)}`].join(" · ");
 }
 
 /** `stops` with the one at `from` moved to `to`. */
