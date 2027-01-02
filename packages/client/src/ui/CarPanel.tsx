@@ -1,7 +1,7 @@
 import { LOAD_MATERIALS, TRIP_HOME, TRIP_SHOPPING } from "@city-council/sim";
 import type { MouseEvent } from "react";
 import { useServices } from "./hooks";
-import { showCar, useCarPanel, type CarCard, type CarProgress, type FreightEnd } from "./store";
+import { showCar, useCarPanel, type CarCard, type CarProgress, type FreightEnd, type WalkPart } from "./store";
 
 // The car panel (M5-19, PRD "What the player sees" under M5): who is in a
 // clicked car (M5-28: a house's household, or one of a denser home's block
@@ -24,6 +24,10 @@ import { showCar, useCarPanel, type CarCard, type CarProgress, type FreightEnd }
 // materials or goods, and where from and where to, an outside connection
 // named as the map edge it is on. It stands for no pop, so it has no Who
 // row and no home. Follow works as for a car.
+//
+// Someone on foot (M6-15) gets it too, titled Pedestrian, with a row for how
+// long the walk takes. Its progress is the walk's, which for a trip by bus
+// ends at the stop, or starts there.
 
 /** A click from the mouse leaves no focus on its button, so Space goes to the game (#619). A key press keeps focus there. */
 export function releaseFocus(e: MouseEvent<HTMLElement>): void {
@@ -40,6 +44,20 @@ export function goingLabel(trip: number): string {
   if (trip === TRIP_HOME) return "Driving home from work";
   if (trip === TRIP_SHOPPING) return "Driving to the shops";
   return "Driving to work";
+}
+
+/** Where someone on foot is going (M6-15): their whole trip on foot, or the walk to the bus stop or from it. */
+export function walkGoingLabel(trip: number, part: WalkPart): string {
+  const where = trip === TRIP_HOME ? "home from work" : trip === TRIP_SHOPPING ? "to the shops" : "to work";
+  if (part === "toStop") return `Walking to the bus stop, on the way ${where}`;
+  if (part === "fromStop") return `Walking from the bus stop, on the way ${where}`;
+  return `Walking ${where}`;
+}
+
+/** How long a walk takes: "About 7 minutes", or under one. */
+export function walkTimeLabel(minutes: number): string {
+  const whole = Math.round(minutes);
+  return whole < 1 ? "Under a minute" : `About ${whole} ${whole === 1 ? "minute" : "minutes"}`;
 }
 
 /** One end of a trip: the building, its name, and whether it is the home or the workplace or shop, or a truck's end; a truck's end with no building is the point `at`. */
@@ -172,6 +190,12 @@ function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress 
       )}
       <dt>Going</dt>
       <dd id="car-going">{car.going}</dd>
+      {car.walk ? (
+        <>
+          <dt>Walk</dt>
+          <dd id="car-walk">{walkTimeLabel(car.walk.minutes)}</dd>
+        </>
+      ) : null}
       <dt>Origin</dt>
       <End id="car-origin" end={origin} />
       <dt>Destination</dt>
@@ -185,11 +209,12 @@ function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress 
 export function CarPanel() {
   const { car, following, arrived, progress } = useCarPanel();
   if (!car) return null;
+  const title = car.freight ? "Truck" : car.walk ? "Pedestrian" : "Car";
   return (
-    <div className="panel car-panel" id="car-panel" role="dialog" aria-label={car.freight ? "Truck" : "Car"} data-car={String(car.id)} data-truck={String(car.freight !== null)} data-following={String(following)} data-arrived={String(arrived)}>
+    <div className="panel car-panel" id="car-panel" role="dialog" aria-label={title} data-car={String(car.id)} data-truck={String(car.freight !== null)} data-walker={String(car.walk !== undefined)} data-following={String(following)} data-arrived={String(arrived)}>
       <div className="stats-title">
-        <h2>{car.freight ? "Truck" : "Car"}</h2>
-        <button type="button" className="stats-close" aria-label="Close the car panel" onClick={() => showCar(null)}>
+        <h2>{title}</h2>
+        <button type="button" className="stats-close" aria-label={`Close the ${title.toLowerCase()} panel`} onClick={() => showCar(null)}>
           ×
         </button>
       </div>
