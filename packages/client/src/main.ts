@@ -529,6 +529,7 @@ const trafficCars = createTrafficCars({
   building: (id) => mirror.building(id),
   segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
   tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
+  crossings: () => walkers.crossings(),
 });
 /** The people the last frame drew, once the view is up. */
 let drawnWalkers: () => number = () => 0;
@@ -541,6 +542,8 @@ const walkers = createWalkers({
   building: (id) => mirror.building(id),
   zoneWalks: (zones, period, count) => mirror.zoneWalks(zones, period, count),
   ...createStopSpots(() => mirror.state, (id) => stopDrawnAt(id)),
+  cars: () => trafficCars.cars(),
+  light: (node, seg, ahead) => trafficCars.light(node, seg, ahead),
 });
 // The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
 trafficCars.setPeriod(useUi.getState().trafficPeriod);

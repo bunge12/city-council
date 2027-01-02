@@ -88,7 +88,11 @@ import { carPath, distanceAt, pieceSpeed, placeAt, secondsAt, speedAt, type CarP
 import type { CarDraw } from "../render/car-meshes";
 import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
+import { stopForPeople, type FootCrossing } from "./give-way";
 import { drawnVehicles, generator, pickPairs, pickWeighted } from "./pick";
+import { brakeOf, halfLength, isTruck } from "./vehicle";
+
+export { halfLength, isTruck };
 
 /** The sim's state as its read-only questions take it. The cars only read the mirror's copy. */
 type SimState = Parameters<typeof trafficVolume>[0];
@@ -101,6 +105,8 @@ export interface CarsHost {
   building(id: number): BuildingInfo | null;
   segmentTrips(segment: number, period: number): Promise<{ tick: number; result: SegmentTrips | TripQueryRefusal }>;
   tripPopsMany(pairs: readonly (readonly [number, number])[], period: number, count: number): Promise<{ tick: number; result: TripPopsMany | TripQueryRefusal }>;
+  /** The roads being crossed on foot, which the cars wait at (#1119). None if left out. */
+  crossings?(): readonly FootCrossing[];
 }
 
 /** The camera as the cars see it each frame. */
@@ -155,21 +161,6 @@ export function standsFor(t: Pick<CarTrip, "pop" | "truck">): number {
   return t.truck ? t.truck.key : t.pop;
 }
 
-/** Whether model `model` of `VEHICLE_MODELS` is a truck. */
-export function isTruck(model: number): boolean {
-  return VEHICLE_MODELS[model]?.truck === true;
-}
-
-/** Half of vehicle model `model`'s length, metres: the gap rules space a truck by its whole length. */
-export function halfLength(model: number): number {
-  return (VEHICLE_MODELS[model]?.length ?? 4.6) / 2;
-}
-
-/** How hard vehicle model `model` brakes, real metres a second squared: a truck more gently than a car. */
-function brakeOf(model: number): number {
-  return VEHICLE_MODELS[model]?.brake ?? CARS.brake;
-}
-
 /** A car on screen. */
 export interface Car extends CarTrip {
   id: number;
@@ -200,6 +191,8 @@ export interface Car extends CarTrip {
   held: number;
   /** The junction node it is told to stop at this frame, or -1. */
   stoppedAt: number;
+  /** Real seconds it has stood for people crossing the road ahead of it (#1119). */
+  gaveWay: number;
   /** The queue it came into (`queueKey`), or none for a car that came in along its route (#946). */
   queue?: number;
 }
@@ -215,8 +208,8 @@ export function queueKey(seg: number, dir: number): number {
 }
 
 /** A car's fields for the junctions as it sets out. */
-export function freshJunctionFields(): Pick<Car, "crossing" | "queued" | "cleared" | "held" | "stoppedAt"> {
-  return { crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
+export function freshJunctionFields(): Pick<Car, "crossing" | "queued" | "cleared" | "held" | "stoppedAt" | "gaveWay"> {
+  return { crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0 };
 }
 
 /**
@@ -366,7 +359,7 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       const stopping = Number.isFinite(v) ? halfLength(c.model) + (v * v) / (2 * brakeOf(c.model)) + v * CARS.mostSecondsPerFrame : 0;
       // On a main road from further out, so a car on another road sees it coming in time.
       const approach = control.kind === "mainRoad" && control.phase.get(x.from) === 0 ? CARS.mainRoadApproach : CARS.junctionApproach;
-      if (x.entry - d > Math.max(approach, stopping)) continue;
+      if (x.line - d > Math.max(approach, stopping)) continue;
       c.queued = clock;
     }
     const group = at.get(x.node);
@@ -379,7 +372,7 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
     const half = (k: number) => halfLength((list[k] as Car).model);
     const inBox = (k: number) => {
       const c = list[k] as Car;
-      return (along[k] ?? 0) + half(k) > (c.path.crossings[c.crossing]?.entry ?? Infinity);
+      return (along[k] ?? 0) + half(k) > (c.path.crossings[c.crossing]?.line ?? Infinity);
     };
     const from = (k: number) => {
       const c = list[k] as Car;
@@ -407,7 +400,7 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       const x = c.path.crossings[c.crossing];
       if (!x) continue;
       const road = x.from;
-      const toLine = x.entry - (along[k] ?? 0) - half(k);
+      const toLine = x.line - (along[k] ?? 0) - half(k);
       const v = speedAt(c.path, c.seconds) * c.rate;
       const canStop = Number.isFinite(v) && (v * v) / (2 * brakeOf(c.model)) <= Math.max(0, toLine);
       const cycle = control.phases * (CARS.signalGreen + CARS.signalAmber + CARS.signalAllRed);
@@ -418,7 +411,7 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
       }
       // Behind a car that stands it waits at the line, so it does not block the box; its turn comes once that car moves.
       if (blocked(k)) {
-        stops[k] = x.entry;
+        stops[k] = x.line;
         continue;
       }
       const overdue = c.held >= mostWait;
@@ -454,7 +447,7 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
           continue;
         }
       }
-      stops[k] = x.entry;
+      stops[k] = x.line;
       c.stoppedAt = node;
       // Only a car at the front of its road counts its wait: one behind it waits on it, not on the junction.
       if (c.rate < 0.05) c.held += seconds;
@@ -538,6 +531,8 @@ export interface TrafficCars {
   /** A new city was loaded: every car and every answer about the old one goes. */
   reset(): void;
   setPeriod(period: number): void;
+  /** The light segment `seg` has at junction `node`, `ahead` real seconds from now, or null where there are no lights that change (#1119). */
+  light(node: number, seg: number, ahead: number): "green" | "amber" | "red" | null;
   /** For tests: drops every trip the view was given, as if each had stopped coming into it. */
   dropTrips(): void;
   report(): CarsReport;
@@ -1412,7 +1407,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const half = trip.truck ? halfLength(truckModel(trip)) : LONGEST_CAR_HALF;
     for (let attempt = 0; attempt < (fromLot ? 1 : 4) && seconds < 0; attempt++) {
       const metres = filling > 0 ? (inside[Math.floor(random() * inside.length)] ?? 0) : fromLot ? 0 : (inside[Math.floor(random() * Math.min(inside.length, CARS.entryPoints))] ?? 0);
-      const t = secondsAt(path, metres);
+      const t = secondsAt(path, offZebra(path, metres, half));
       placeAt(path, t, at);
       if (clearAt(at.x, at.z, half)) seconds = t;
     }
@@ -1476,6 +1471,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   function clearInLane(at: CarPlace, half: number): boolean {
     const hx = Math.cos(at.heading);
     const hz = Math.sin(at.heading);
+    if (!clearOfPeople(at.x, at.z, half)) return false;
     for (const c of list) {
       // Two cars keep the queue's own spacing, as before trucks.
       const room = isTruck(c.model) || half > LONGEST_CAR_HALF ? Math.max(CARS.queue.clear, half + halfLength(c.model) + CARS.minGap) : CARS.queue.clear;
@@ -1539,7 +1535,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     const half = trip.truck ? halfLength(truckModel(trip)) : LONGEST_CAR_HALF;
     const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
     const tryAt = (metres: number): boolean => {
-      const t = secondsAt(path, metres);
+      const t = secondsAt(path, offZebra(path, metres, half));
       placeAt(path, t, at);
       if (!clearInLane(at, half)) return false;
       addCar(net, trip, pieces, cut, path, at, t, shown, queueKey(q.seg, q.dir));
@@ -1553,11 +1549,29 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     return "none";
   }
 
+  /** Whether nobody is crossing a road where a car of half length `half` would come in at (x, z). */
+  function clearOfPeople(x: number, z: number, half: number): boolean {
+    for (const c of host.crossings?.() ?? []) {
+      for (const { q } of c.on) {
+        const u = q / c.length;
+        if (Math.hypot(c.ax + (c.bx - c.ax) * u - x, c.az + (c.bz - c.az) * u - z) < half + CARS.minGap) return false;
+      }
+    }
+    return true;
+  }
+
+  /** `metres` along `path`, or short of the stop line where a car of half length `half` there would stand over it, on the zebra. */
+  function offZebra(path: CarPath, metres: number, half: number): number {
+    for (const c of path.crossings) if (metres + half > c.line - CARS.stopShort && metres < c.entry) return Math.max(0, c.line - CARS.stopShort - half);
+    return metres;
+  }
+
   /**
    * Whether no car on screen is within `CARS.spawnClear` of (x, z), nor a vehicle within both their half lengths and
    * the least gap of a truck there (M5.7-15). `half` is the half length of the one coming in.
    */
   function clearAt(x: number, z: number, half: number): boolean {
+    if (!clearOfPeople(x, z, half)) return false;
     for (const c of list) {
       const room = Math.max(CARS.spawnClear, half + halfLength(c.model) + CARS.minGap);
       const dx = c.at.x - x;
@@ -1612,7 +1626,9 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const driven = view.running ? moved : 0;
       // Move every car on, on its own clock, taking turns at junctions, at its pace behind the car ahead.
       clock += driven;
-      keepGaps(list, driven, holdAtJunctions(list, driven, clock, controlOf));
+      const stops = holdAtJunctions(list, driven, clock, controlOf);
+      stopForPeople(list, stops, host.crossings?.() ?? [], driven);
+      keepGaps(list, driven, stops);
       const out = radius + CARS.leaveMargin;
       const kept: Car[] = [];
       for (const car of list) {
@@ -1721,6 +1737,10 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       // screen drive on until they arrive or leave the view, and none comes in until there are fewer (#643).
       const most = CAR_COUNTS[view.preset].most;
       if (list.length > most) list = list.filter((c, i) => i < most || held(c.id));
+    },
+    light(node, seg, ahead) {
+      const control = controlOf(node);
+      return control?.kind === "signals" && control.phases > 1 && control.phase.has(seg) ? lightAt(control, seg, clock + ahead) : null;
     },
     cars: () => list,
     car: (id) => list.find((c) => c.id === id) ?? null,
