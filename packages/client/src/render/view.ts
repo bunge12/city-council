@@ -52,7 +52,7 @@ import { createSmoke, type Smoke, type SmokeStats } from "./smoke";
 import { createBusStopLayer, type BusStopLayer } from "./bus-stop-meshes";
 import type { StopPlace } from "./bus-stops";
 import { createYardGoodsLayer, type YardGoodsLayer } from "./yard-goods-meshes";
-import { swayCentre, swayShown } from "./trees";
+import { swayCentre, swayShown, swayTime } from "./trees";
 import { framePixelRatio, type Preset } from "./presets";
 import { neighbourhood, type RoadNet } from "./road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -204,6 +204,8 @@ export interface View {
    * 136). Null draws every building finished.
    */
   setGameTick(tick: number | null): void;
+  /** Whether the game runs: while it is paused the trees stand still. */
+  setRunning(on: boolean): void;
   /** The colours building `id` is drawn in, as sRGB hex, or null. For tests. */
   buildingTint(id: number): { wall: number; roof: number; trim: number } | null;
   /** Building `id`'s use as drawn (building-lod.ts, `IN_USE`, `VACANT`, `ABANDONED`), or null if it is not drawn (issue M3-17). */
@@ -627,6 +629,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   window.addEventListener("resize", resize);
 
   let gameTick: number | null = null;
+  let running = true;
   const before: ((seconds: number, moved: number) => void)[] = [];
   const listeners: ((stats: FrameStats) => void)[] = [];
   const frustum = new Frustum();
@@ -769,11 +772,12 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       if (renderer.getPixelRatio() !== pixelRatio()) resize();
     }
     const seconds = last >= 0 ? (time - last) / 1000 : 0;
-    const moved = clock.frame(seconds);
+    const moved = clock.frame(seconds, running);
     // The water's waves and wakes move with the clock (M5.5-06); a step by a test moves them too.
     waterTime.value = clock.now();
-    // The clouds, the smoke and the trees' sway too (M5.5-15).
+    // The clouds and the smoke too, and the trees' sway while the game runs (M5.5-15).
     motionTime.value = clock.now();
+    swayTime.value = clock.sway();
     swayCentre.value.copy(camera.position);
     if (waterTime.value !== waterDrawnAt) {
       waterDrawnAt = waterTime.value;
@@ -967,6 +971,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     },
     buildingStats: () => terrainRoot?.buildings?.stats() ?? null,
     buildingsPendingNear: (radius) => terrainRoot?.buildings?.pendingWithin(camera.position.x, camera.position.z, radius) ?? 0,
+    setRunning(on) {
+      running = on;
+    },
     setGameTick(tick) {
       gameTick = tick;
     },

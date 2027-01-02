@@ -44,7 +44,6 @@ import {
 } from "three/webgpu";
 import { litMaterial, type LitMaterial } from "./materials";
 import { tableNoise } from "./noise";
-import { motionTime } from "./clouds";
 import { SWAY, WIND } from "./config";
 
 type Rng = () => number;
@@ -1083,6 +1082,9 @@ export const swayShown = uniform(0);
 /** The view camera's place, set by the view each frame: the sway fades by it, so the shadow pass, whose camera is the sun's, sways the same trees. */
 export const swayCentre = uniform(new Vector3());
 
+/** The seconds the trees have swayed (`sway` in motion-clock.ts), set by the view each frame: they stand while the game is paused. */
+export const swayTime = uniform(0);
+
 const TURN = 2 * Math.PI;
 
 /**
@@ -1096,7 +1098,7 @@ function swayed(isLeaf: Node<"float">): Node<"vec3"> {
   const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz;
   const up = raw.y.max(0).div(SWAY.height);
   const phase = at.x.mul(0.025).add(at.z.mul(0.018));
-  const t = motionTime;
+  const t = swayTime;
   const sway = sin(t.mul(TURN / SWAY.period).add(phase))
     .mul(0.65)
     .add(sin(t.mul(TURN / (SWAY.period * 0.37)).add(phase.mul(1.7))).mul(0.35));
