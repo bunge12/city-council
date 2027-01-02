@@ -324,7 +324,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     expect(rightOf(north.x, north.z, corner.x, corner.z, inner.x[5] ?? 0, inner.z[5] ?? 0)).toBeCloseTo(laneOffset(roadType("avenue"), true, 0), 6);
   });
 
-  it("crosses a junction whose cut runs on past a ramp's short first piece in one curve, off the highway's median (#1050)", () => {
+  it("crosses a junction whose cut runs on past a ramp's short first piece in one curve, whichever pieces are upgraded (#1050, #1100)", () => {
     const [x, z] = [4400, 4600];
     const node = { x, z };
     const far = { x: x - 150, z };
@@ -332,13 +332,14 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     const out = { x: x + 100, z };
     const [up, down] = [{ x: x + 100, z: z - 60 }, { x: x + 100, z: z + 60 }];
     // A highway ending in three ramps, the middle one, which starts on 12 m of road, bringing cars in or taking them out.
-    for (const joins of [true, false]) {
+    // Any piece of it may be the two-lane kind, as after an upgrade of part of it.
+    for (const [joins, first, rest] of [true, false].flatMap((d) => ["highwayRamp", "highwayOneWay"].flatMap((p) => ["highwayRamp", "highwayOneWay"].map((q) => [d, p, q] as const)))) {
       const { net, piece } = roadsFrom([
         { from: far, to: node, type: "highway" },
         { from: up, to: node, type: "highwayRamp" },
         { from: node, to: down, type: "highwayRamp" },
-        joins ? { from: kink, to: node, type: "highwayRamp" } : { from: node, to: kink, type: "highwayRamp" },
-        joins ? { from: out, to: kink, type: "highwayRamp" } : { from: kink, to: out, type: "highwayRamp" },
+        joins ? { from: kink, to: node, type: first } : { from: node, to: kink, type: first },
+        joins ? { from: out, to: kink, type: rest } : { from: kink, to: out, type: rest },
       ]);
       const pieces = joins ? [piece(out, kink, 14), piece(kink, node, 14), piece(node, far, 14)] : [piece(far, node, 14), piece(node, kink, 14), piece(kink, out, 14)];
       const short = pieces[1]?.seg ?? -1;
@@ -346,13 +347,17 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
       for (const lane of [0, 0.5, 0.9]) {
         const path = carPath(net, pieces, flat, lane, { junction: (n) => junctionAt(net, n) });
         const offset = laneOffset(roadType("highway"), !joins, Math.floor(lane * 3));
+        const [inner, outer] = [0, 2].map((l) => laneOffset(roadType("highway"), !joins, l)) as [number, number];
         const [a, b] = joins ? [node, far] : [far, node];
         let on = 0;
         for (let i = 0; i < path.x.length; i++) {
           if ((path.x[i] ?? 0) > x) continue;
           on++;
-          // On the highway it is in its lane from end to end, not easing over from the median.
-          expect(rightOf(a.x, a.z, b.x, b.z, path.x[i] ?? 0, path.z[i] ?? 0)).toBeCloseTo(offset, 3);
+          // On the highway it is in its lane from end to end, not easing over from the median. From a road of two
+          // lanes it may come in on the highway's lane straight ahead and change there.
+          const side = rightOf(a.x, a.z, b.x, b.z, path.x[i] ?? 0, path.z[i] ?? 0);
+          if (rest === "highwayRamp") expect(side).toBeCloseTo(offset, 3);
+          else expect(Math.abs(side - (inner + outer) / 2)).toBeLessThan(Math.abs(outer - inner) / 2 + 1e-3);
         }
         expect(on).toBeGreaterThan(5);
         expect(sharpestTurn(path)).toBeLessThan(0.15);

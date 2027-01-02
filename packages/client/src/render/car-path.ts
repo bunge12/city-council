@@ -303,7 +303,8 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
    */
   function crossesOver(a: Leg, b: Leg): boolean {
     const lanes = drivingOffsets(b.f.type, b.forward);
-    if (lanes.some((o) => Math.abs(o - a.offset) <= ROAD_WIDTH_CLASSES.slotWidth / 2)) return false;
+    // On a lane's very edge, as from a two-lane ramp in line with a highway, half the car is on the median.
+    if (lanes.some((o) => Math.abs(o - a.offset) < ROAD_WIDTH_CLASSES.slotWidth / 2 - 1e-6)) return false;
     const p = a.f.frame(a.end);
     const q = b.f.frame(b.start);
     return Math.hypot(q.x - p.x, q.z - p.z) >= CARS.laneChangeMetres / 2;
