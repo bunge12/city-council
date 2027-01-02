@@ -638,7 +638,7 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
     });
     if (commuteCars > 0) commutePair.set(origin * most + destination, k);
     // The origin's shopping trips in every mode, walkers as cars' worth: each pop's offer below takes its own driving share (M6-07).
-    const shopRow = shoppingCars > 0 ? rowCars(table.shopping, origin, period) + (rowCars(table.walking.shopping, origin, period) + (table.bus ? rowCars(table.bus.shopping, origin, period) : 0)) / B.trips.peoplePerCar.values.shopping : 0;
+    const shopRow = shoppingCars > 0 ? rowCars(table.shopping, origin, period) + (rowCars(table.walking.shopping, origin, period) + (table.bus ? rowCars(table.bus.shopping, origin, period) : 0) + (table.cycling ? rowCars(table.cycling.shopping, origin, period) : 0)) / B.trips.peoplePerCar.values.shopping : 0;
     shopShare[k] = shopRow > 0 ? ((B.periods.share.shopping[periodName] / B.trips.peoplePerCar.values.shopping) * shoppingCars) / shopRow : 0;
     if ((shopShare[k] ?? 0) > 0) {
       const list = shoppingPairs.get(origin);

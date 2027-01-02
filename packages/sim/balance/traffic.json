@@ -331,7 +331,7 @@
     }
   },
   "modes": {
-    "_about": "How a trip is split between the ways it can be made (M6-07, PRD \"M6 Public transport: buses\"). For each pair of traffic zones, each of commutes and shopping, and each wealth band, every mode offered gets a cost in perceived seconds: its time in each activity times that activity's `perceivedWeight`, plus its money turned into seconds by the band's `valueOfTime`. Driving is the travel table's morning drive at the congested weight, plus the destination's parking search at the parking weight, plus `drivingCostPerKm` over the trip's distance and the parking price. Walking is the straight line between the zones' centres times `detourFactor`, over `walkingSpeed`, at the walking weight, offered up to `longestWalkMetres`, its weight fading to nothing over the last `walkFadeMetres`; a trip inside one zone walks `sameZoneWalkMetres`. Parking at a destination rises with the people living and working in its traffic zone, by `parking`'s points, read in straight lines between them and flat past the last. A mode's weight is 1 over (1 plus (its cost over the cheapest cost, less 1, times `sharpness`) squared), and its share is its weight over the sum. The bus and the bike join the split in issues 09 and 11. `bus` holds a bus's numbers: the dwell at each stop it serves, added to each hop's ride time (M6-08), the riders it carries at most, which issue 10 reads, how near a changed road must be for a line's path to be looked for again, and the longest hop a line's path is looked for, past which the line breaks at that stop. No national survey sets the share on foot: the project owner asked on 30 December 2026 that walking not be tuned to US travel figures, and issue 21 sets the level.",
+    "_about": "How a trip is split between the ways it can be made (M6-07, PRD \"M6 Public transport: buses\"). For each pair of traffic zones, each of commutes and shopping, and each wealth band, every mode offered gets a cost in perceived seconds: its time in each activity times that activity's `perceivedWeight`, plus its money turned into seconds by the band's `valueOfTime`. Driving is the travel table's morning drive at the congested weight, plus the destination's parking search at the parking weight, plus `drivingCostPerKm` over the trip's distance and the parking price. Walking is the straight line between the zones' centres times `detourFactor`, over `walkingSpeed`, at the walking weight, offered up to `longestWalkMetres`, its weight fading to nothing over the last `walkFadeMetres`; a trip inside one zone walks `sameZoneWalkMetres`. Parking at a destination rises with the people living and working in its traffic zone, by `parking`'s points, read in straight lines between them and flat past the last. A mode's weight is 1 over (1 plus (its cost over the cheapest cost, less 1, times `sharpness`) squared), and its share is its weight over the sum. The bus joined the split in issue 09. `cycling` holds the bike's numbers (M6-11, traffic/cycling.ts): a search on the roads from each origin zone once a job, each segment costing its length over `speed` times 1 plus its comfort penalty, by the bike lane in the way ridden and the road's speed, plus its hill penalty by the grade climbed, out to the longest ride. The split prices the ride at its `perceivedWeight`, with `endsSeconds` for getting the bike out and locking it, its weight fading to nothing over the last `rideFadeMetres`. `bus` holds a bus's numbers: the dwell at each stop it serves, added to each hop's ride time (M6-08), the riders it carries at most, which issue 10 reads, how near a changed road must be for a line's path to be looked for again, and the longest hop a line's path is looked for, past which the line breaks at that stop. No national survey sets the share on foot: the project owner asked on 30 December 2026 that walking not be tuned to US travel figures, and issue 21 sets the level.",
     "perceivedWeight": {
       "values": {
         "riding": 1.0,
@@ -458,6 +458,54 @@
         "source": "Placeholder. Where more riders come to a stop over a period than its buses have room for, those left behind wait for the next bus, and the queue grows over the period: a rider arriving a fraction t of the way through waits about t (1 - 1/c) of the period more at crowding c, so the mean extra wait is half the period times (1 - 1/c), many buses' waits on a busy line. Pass-ups and the waits they add are in the Transit Capacity and Quality of Service Manual, 3rd edition (TCRP Report 165, 2013), chapter 5. The points here grow more slowly than that at first, since riders spread their trips over the period and some ride a stop back to board, and faster past twice the capacity, where whole buses arrive full. One more wait at 1.5, two and a half at twice.",
         "placeholder": true,
         "note": "Issue 21 (#1075) tunes the points."
+      }
+    },
+    "cycling": {
+      "speed": {
+        "value": 4.5,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-11): metres a second, about 16 km/h, an everyday rider's pace on city streets, junctions included. Issue 21 (#1075) finds a source.",
+        "placeholder": true
+      },
+      "perceivedWeight": {
+        "value": 1.6,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-11): a minute riding a bike against a minute riding transit. The PRD's table has no cycling weight. Riding takes effort, is out in the weather and, with no bike lane, beside the cars, so it sits with parking (1.6), above walking (1.39). At 1.2, with the comfort penalties a third of these, the city of 50,000 sent 36% of its trips by bike with no bike lane built (#1065); at these, 5%, and 32% were every road to have protected lanes. Issue 21 (#1075) finds a source.",
+        "placeholder": true
+      },
+      "endsSeconds": {
+        "value": 300,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-11): seconds a trip by bike spends at its ends, both together: walking to where the bike is kept, unlocking it, finding a rack and locking it again. At 120 a walk of 130 m gave a quarter of its trips to the bike (#1065); at 300 the ride draws level with the walk at about 500 m.",
+        "placeholder": true
+      },
+      "comfort": {
+        "speedsKmh": [0, 55],
+        "none": [1.0, 2.0],
+        "painted": [0.3, 0.6],
+        "protected": [0, 0],
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-11): the share a segment's riding time grows by, read at the last point at or below the road's speed, so a street (50 km/h) reads the first and an avenue (60 km/h) the second, by the bike lane in the direction ridden: none, a painted half lane or a protected whole slot. A roundabout's ring is ridden as a street with none. The PRD's penalty grows with traffic too; the M6 spec reads the road alone, so one search serves every period. Issue 21 (#1075) finds a source.",
+        "placeholder": true
+      },
+      "hill": {
+        "grades": [0, 0.02, 0.04, 0.08, 0.16],
+        "penalties": [0, 0, 0.5, 2, 5],
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-11): the share a segment's riding time grows by, by the grade climbed in the direction ridden, its rise over its length, read in straight lines between the points and flat past the last. A ride downhill costs nothing more. Issue 21 (#1075) finds a source.",
+        "placeholder": true
+      },
+      "longestRideMetres": {
+        "value": 5000,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-11), the PRD's figure: cycling competes for trips under about 5 km. The search stops where a ride, its penalties included, would take longer than this many metres at `speed`.",
+        "placeholder": true
+      },
+      "rideFadeMetres": {
+        "value": 1000,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-11): over the last this many metres of the longest ride, as the search counts them, cycling's weight in the split falls in a straight line to nothing, so the share by bike never steps where the search stops.",
+        "placeholder": true
       }
     }
   }

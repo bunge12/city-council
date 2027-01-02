@@ -31,6 +31,7 @@ import { busOffset } from "../render/road-strips";
 import { zoomBand } from "../camera/zoom-band";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance } from "../render/building-pick";
+import type { BusOnWay } from "./give-way";
 import { assignBays, callId, type BayCall, type BayWay, type StationSite } from "./station-bays";
 import { drawnSpeed, periodSeconds, type RoadObstacle } from "./traffic-cars";
 
@@ -340,6 +341,8 @@ export interface Buses {
   keep(id: number | null): void;
   /** What the cars keep their gap behind. */
   obstacles(): readonly RoadObstacle[];
+  /** The ways those drive, for the people who cross them (#1119). */
+  ways(): readonly BusOnWay[];
   setPeriod(period: number): void;
   roadsChanged(): void;
   /** A new city was loaded. */
@@ -355,6 +358,7 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
   let runs = new Map<number, Run>();
   let list: Bus[] = [];
   let near: RoadObstacle[] = [];
+  let ways: BusOnWay[] = [];
   let waiting = 0;
   /** What the rounds were worked out from: a landing, a line or a road that changed gives new ones. */
   let seen: readonly unknown[] = [];
@@ -644,7 +648,14 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       });
       if (drawn.length > cap) drawn.sort((p, q) => p.d - q.d || p.run.line - q.run.line || p.index - q.index);
       // The kept bus is first, and drawn past the cap.
-      list = drawn.filter((f, i) => i < cap || f.held).map((f) => place(f.run, f.index, f.hop, f.seconds, f.run.laid[f.hop]?.path as CarPath));
+      const taken = drawn.filter((f, i) => i < cap || f.held);
+      list = taken.map((f) => place(f.run, f.index, f.hop, f.seconds, f.run.laid[f.hop]?.path as CarPath));
+      ways = band !== "street" ? [] : taken.map((f) => {
+        const path = f.run.laid[f.hop]?.path as CarPath;
+        const { drive } = f.run.hops[f.hop] as HopRun;
+        const pace = drive > 0 ? path.duration / drive : 1;
+        return { path, seconds: Math.min(path.duration, f.seconds * pace), pace, half: busLength / 2 };
+      });
       near = band === "city" ? [] : list.map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, half: busLength / 2, speed: b.speed }));
     },
     buses: () => list,
@@ -653,6 +664,7 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       kept = id;
     },
     obstacles: () => near,
+    ways: () => ways,
     setPeriod(next) {
       period = next;
     },
@@ -667,6 +679,7 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       bayOf.clear();
       list = [];
       near = [];
+      ways = [];
       kept = null;
       seen = [];
       seenSpeeds = [];

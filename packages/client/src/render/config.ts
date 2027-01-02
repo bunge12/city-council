@@ -1559,6 +1559,32 @@ export const WALKERS = {
   pickPixels: 9,
 } as const;
 
+/** How the people and the cars on screen give way to each other at a crossing (#1119, cars/give-way.ts). Metres and real seconds. */
+export const GIVE_WAY = {
+  /** From a crossing's middle line to its edge, where a car stops: half a zebra's depth. */
+  halfWidth: ROADS.crossings.length / 2,
+  /** A car's front or back this near the line is on the crossing. */
+  clear: 0.6,
+  /** Someone this near the middle of a car's lane is in its way: half a truck's width and room to pass. */
+  lane: 1.9,
+  /** Past its stopping distance, how far ahead a car looks for people. */
+  notice: 8,
+  /** The share of its full braking a car may be asked for by someone stepping out. */
+  gentle: 0.6,
+  /** A car held this long for people takes its turn. */
+  mostWait: 5,
+  /** How far ahead on its way a bus is looked for, and the real seconds someone wants to be out of its lane before it. */
+  busAhead: 250,
+  busRoom: 1,
+  /** A road too wide to cross in one red is started on in the first seconds of it. */
+  freshRed: 4,
+  /** Someone waiting stands this far back from the kerb, and each one after them this much further. */
+  kerb: 0.3,
+  spacing: 0.7,
+  /** The most that wait one behind another: the rest stand among them. */
+  deep: 6,
+} as const;
+
 /**
  * The trucks on screen (M5.7-15, PRD "Trucks"). A truck stands for a freight
  * trip as a car stands for a commute, and takes a place in the preset's cap

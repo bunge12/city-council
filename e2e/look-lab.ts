@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { PRESETS } from "../packages/client/src/render/config";
+import { PRESETS, WALKER_COUNTS } from "../packages/client/src/render/config";
 import { LOOK_LAB_STATE } from "./browser-state";
 import { canvasShot, openCity, openSettings, settle } from "./helpers";
 import { labCityFile } from "./look-lab-city";
@@ -15,7 +15,10 @@ import { LAB_CITY_SCENE_NAMES, labCityScenes, type LabScene, type Vec3 } from ".
 // (test-results/look-lab unless set). Each camera is drawn twice, and the
 // spec fails if the two pictures differ: anything on screen that moves on
 // its own reads the motion clock, which LOOK_LAB_STATE stands still, and
-// the cars fill each view from the seed (`resetCars`) and then hold.
+// the cars fill each view from the seed (`resetCars`) and then hold. The
+// people on the sidewalks (M6-15) are asked for once the camera has stood
+// still a moment of real time, and placed over frames even while the clock
+// stands, so each view waits for them too (`walkersStand`, #1130).
 //
 // The lab is spread over spec files, all from this module, with one test for
 // each scene of the lab city at each preset and backend (#711). On WebGPU in
@@ -53,6 +56,8 @@ declare const window: {
     view: Promise<{ frameFigures(): Promise<Figures> }>;
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void; heightAboveGround(): number } }>;
     cars(): CarsReport;
+    walkers(): { filled: boolean };
+    mirror: { state: { traffic: { periodFrom: ArrayLike<number> } } | null };
     resetCars(): void;
     motionClock(): { seconds: number; frozen: boolean } | null;
   };
@@ -200,6 +205,28 @@ export async function carsStand(page: Page): Promise<number> {
   });
 }
 
+/**
+ * Waits until the people on the sidewalks (M6-15) have filled the view, where any are drawn: in the street band,
+ * at a preset that draws some, once the city's trips have landed. They are asked for once the camera has stood
+ * still for `WALKERS.settleSeconds` of real time and then placed over several frames, whether the motion clock
+ * stands or not, so a picture taken before they are all in differs from the next (#1130). Call it after the cars
+ * are filled: that has drawn frames at the new pose, so the page's zoom band is the camera's.
+ */
+export async function walkersStand(page: Page): Promise<void> {
+  const drawn = Object.fromEntries(Object.entries(WALKER_COUNTS).map(([preset, c]) => [preset, c.most > 0]));
+  await page.waitForFunction(
+    (drawn) => {
+      const shown = document.body.dataset["zoomBand"] === "street" && drawn[document.body.dataset["preset"] ?? ""] === true;
+      const periodFrom = window.cityCouncil.mirror.state?.traffic.periodFrom;
+      // Nothing walks before the first landing, and nothing is asked for.
+      const landed = periodFrom !== undefined && Array.from(periodFrom).some((from) => from >= 0);
+      return !shown || !landed || window.cityCouncil.walkers().filled;
+    },
+    drawn,
+    { timeout: CARS_FILL_MS },
+  );
+}
+
 /** The debug panel's feature list as the page shows it now. */
 function features(page: Page): Promise<Record<string, string>> {
   return page.evaluate(() => {
@@ -241,6 +268,7 @@ export async function drawScenes(page: Page, testInfo: TestInfo, backend: string
           );
           await settle(page);
           const cars = await carsStand(page);
+          await walkersStand(page);
           await settle(page);
           // Before either picture: a counted frame draws every shadow map again where the camera stands (#761). A map
           // kept from the camera before, within its margin, holds the same shadows a texel or so off, so a picture

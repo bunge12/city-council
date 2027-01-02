@@ -58,6 +58,19 @@
 // stood before the tick's first command, whether the host applied that
 // tick's commands over several paused steps or a replay in one.
 //
+// The bike's rows (M6-11, #1065). The table holds a second row for every
+// zone, after the car rows: the seconds riding from the zone's bike source,
+// the node nearest its middle that a bike rides from, to each zone's bike
+// source, penalties in (traffic/cycling.ts), out to the longest ride and
+// UNREACHED past it. They are searched on the same compacted graph, an edge
+// costing its bike seconds, Infinity where a bike does not ride it. They
+// read no traffic, so a rebuild that a landing starts, with the roads as
+// the table was built for, keeps the bike rows it has and builds the car
+// rows alone; only a change of roads gives the bike rows ticks of their
+// own (`rebuildTicks`). A search from every traffic zone in the assignment
+// job did not fit the job's budget on the city of 500,000, so the bike is
+// read on the travel table's 500 m zones.
+//
 // Exact arithmetic only (CLAUDE.md rule 6): sums of edge times, squared
 // distances and `Math.floor`.
 
@@ -72,6 +85,7 @@ import type { SimState } from "./state";
 import { FORWARD, MORNING_PEAK, SPILL_STEPS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "./traffic/traffic";
 import { addJunctionLoad, addMainRoads } from "./traffic/junction-load";
 import { DerivedCache } from "./derived-cache";
+import { bikeRides, bikeWaysOf, longestRideMetres, longestRideSeconds } from "./traffic/cycling";
 
 
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
@@ -83,9 +97,9 @@ export const TRAVEL_ZONES = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
  * last change while it was held.
  */
 export interface TravelLast {
-  /** Seconds from zone `a` to zone `b` at `a * TRAVEL_ZONES + b`, as `travelTimeTable` gives them. */
+  /** Seconds from zone `a` to zone `b` at `a * TRAVEL_ZONES + b`, as `travelTimeTable` gives them, then the bike's rows (M6-11) at `(TRAVEL_ZONES + a) * TRAVEL_ZONES + b`. */
   table: Uint16Array;
-  /** Each zone's source node, or NONE. */
+  /** Each zone's source node, or NONE, then each zone's bike source. */
   sources: Int32Array;
   /** The tick of the change that copied it, or of the last change while it was held. */
   tick: number;
@@ -104,14 +118,20 @@ export interface TravelGraph {
   to: Int32Array;
   /** Seconds along each edge. */
   time: Float64Array;
+  /** Seconds riding each edge (M6-11), Infinity where a bike does not ride it. */
+  bikeTime: Float64Array;
   /** For each compact node, the zone it is the source of, or -1. */
   zoneOf: Int32Array;
-  /** Each zone's source node, or NONE. */
+  /** For each compact node, the zone it is the bike source of, or -1. */
+  bikeZoneOf: Int32Array;
+  /** Each zone's source node, or NONE, then each zone's bike source. */
   sources: Int32Array;
   /** Each zone's source as a compact node, or -1. */
   compactSources: Int32Array;
   /** Each zone's source's second carriageway as a compact node, or -1. */
   secondSources: Int32Array;
+  /** Each zone's bike source as a compact node, or -1. */
+  bikeSources: Int32Array;
 }
 
 /** A table entry for a pair of zones with no route between them. */
@@ -129,8 +149,12 @@ interface CompactGraph {
   readonly to: Int32Array;
   /** Seconds along each edge. */
   readonly time: Float64Array;
+  /** Seconds riding each edge (M6-11), Infinity where a bike does not ride it. */
+  readonly bikeTime: Float64Array;
   /** For each compact node, the zone it is the source of, or -1. Both of a split source node's carriageways are. */
   readonly zoneOf: Int32Array;
+  /** For each compact node, the zone it is the bike source of, or -1. */
+  readonly bikeZoneOf: Int32Array;
 }
 
 /**
@@ -140,14 +164,28 @@ interface CompactGraph {
  */
 interface Rebuild {
   readonly graph: CompactGraph;
-  /** Each zone's source node, or NONE. */
+  /** Each zone's source node, or NONE, then each zone's bike source. */
   readonly sources: Int32Array;
   /** Each zone's source as a compact node, or -1. */
   readonly compactSources: Int32Array;
   /** Each zone's source's second carriageway as a compact node, where the source is split, or -1. A row starts from both. */
   readonly secondSources: Int32Array;
-  /** The zones with a source, ascending: the rows to build. */
+  /** Each zone's bike source as a compact node, or -1. */
+  readonly bikeSources: Int32Array;
+  /**
+   * The rows to build: the zones with a source, ascending, then, where the
+   * bike's rows are built, `TRAVEL_ZONES` plus each zone with a bike
+   * source. A row's number times `TRAVEL_ZONES` is where it starts.
+   */
   readonly rows: Int32Array;
+  /** How many of `rows` are the car's, before the bike's. */
+  readonly carRows: number;
+  /** The network's events when the graph was compacted, or -1 for a graph a save stored: what the bike's rows, once built, are for. */
+  readonly bikeAt: number;
+  /** The longest ride a bike row searches, in seconds (`longestRideSeconds`). */
+  readonly bikeLimit: number;
+  /** The rows include the bike's. */
+  readonly bikes: boolean;
   /** How many of `rows` are built. */
   done: number;
   /** Row `done` has its search under way: its start pushed and its part of the table cleared. */
@@ -172,10 +210,16 @@ interface TravelTimes {
   touched: boolean;
   /** A command applied this step changed the roads, or a host said so (`markRoadsChanged`). */
   changed: boolean;
-  /** Seconds from zone `a` to zone `b` at `a * TRAVEL_ZONES + b`, once built. */
+  /** Seconds from zone `a` to zone `b` at `a * TRAVEL_ZONES + b`, once built, then the bike's rows. */
   table: Uint16Array | null;
-  /** Each zone's source node in `table`, or NONE. Null while the table is being rebuilt in place. */
+  /** Each zone's source node in `table`, or NONE, then each zone's bike source. Null while the table is being rebuilt in place. */
   sources: Int32Array | null;
+  /**
+   * The network's events (`events`) the bike's rows in `table` were built
+   * for, or -1 while they are for none. A rebuild on the same roads keeps
+   * them: they read no traffic, so they would come out the same.
+   */
+  bikeAt: number;
   rebuild: Rebuild | null;
   /**
    * Steps still to go before a rebuild that is due builds its first row,
@@ -222,7 +266,13 @@ interface TravelTimes {
   cursor: Int32Array;
   to: Int32Array;
   time: Float64Array;
+  bikeTime: Float64Array;
   zoneOf: Int32Array;
+  bikeZoneOf: Int32Array;
+  /** By node: a bike rides a segment ending there, for the bike sources. */
+  bikeMark: Uint8Array;
+  /** Scratch: each segment's ride each way (`bikeRides`), kept between rebuilds. */
+  bikeRide: Float64Array;
   dist: Float64Array;
   /** The nodes a row's search reached, so the next row resets only those and not the whole of `dist` (#326). */
   reached: Int32Array;
@@ -241,7 +291,7 @@ interface TravelTimes {
    * copies when a change marks the rebuild dirty (#605). Its arrays, the
    * kept buffers among them, stay that graph until the next compaction.
    */
-  compacted: { graph: CompactGraph; sources: Int32Array; compactSources: Int32Array; secondSources: Int32Array } | null;
+  compacted: { graph: CompactGraph; sources: Int32Array; compactSources: Int32Array; secondSources: Int32Array; bikeSources: Int32Array } | null;
   heapTime: Float64Array;
   heapNode: Int32Array;
 }
@@ -258,6 +308,7 @@ function watched(net: RoadNetwork): TravelTimes {
       changed: false,
       table: null,
       sources: null,
+      bikeAt: -1,
       rebuild: null,
       waiting: 0,
       found: null,
@@ -275,7 +326,11 @@ function watched(net: RoadNetwork): TravelTimes {
       cursor: new Int32Array(0),
       to: new Int32Array(0),
       time: new Float64Array(0),
+      bikeTime: new Float64Array(0),
       zoneOf: new Int32Array(0),
+      bikeZoneOf: new Int32Array(0),
+      bikeMark: new Uint8Array(0),
+      bikeRide: new Float64Array(0),
       dist: new Float64Array(0),
       reached: new Int32Array(0),
       stepSettled: 0,
@@ -433,12 +488,89 @@ function findSources(tt: TravelTimes): { sources: Int32Array; nodes: number } {
 /**
  * How many ticks of rows rebuilding the table for the roads as they are is
  * given, at least 1: zones a road reaches times nodes it reaches, over the
- * settles a tick. From the roads alone, so every machine agrees.
+ * settles a tick, and with `bikes`, a change of roads, the most the bike's
+ * rows may settle (`bikeRowsMost`). From the roads alone, so every machine
+ * agrees.
  */
-function rebuildTicks(tt: TravelTimes): number {
+function rebuildTicks(tt: TravelTimes, bikes: boolean): number {
   const per = ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick;
-  const ticks = Math.floor((tt.roadZones * tt.roadNodes + per - 1) / per);
+  const work = tt.roadZones * tt.roadNodes + (bikes ? bikeRowsMost(tt) : 0);
+  const ticks = Math.floor((work + per - 1) / per);
   return ticks < 1 ? 1 : ticks;
+}
+
+/**
+ * The most nodes the bike's rows settle (M6-11). A row settles no node
+ * further from its source than the longest ride at the least a metre costs
+ * on the roads there are: each metre costs its time at the bike's speed
+ * times one plus the comfort penalty of its road type and a hill penalty of
+ * 0 or more, so the ride reaches no further than `longestRideMetres` over
+ * the least one plus comfort penalty of any type a bike rides that has a
+ * segment. With no protected lane anywhere that is about half the longest
+ * ride. For each zone a road reaches, the road nodes in the zones any part
+ * of which is that near any part of it, from sums along each row of zones,
+ * so a step pays a pass over the zones and one over the segments' types,
+ * whatever the size of the roads. An upper bound, so the rows are done by
+ * the step before the ready tick, as the car rows are (#326).
+ */
+function bikeRowsMost(tt: TravelTimes): number {
+  const net = tt.net;
+  const ways = bikeWaysOf(net);
+  const { segType, segFlags, segNetwork } = net;
+  let least = Infinity;
+  const seen = new Uint8Array(256);
+  for (let seg = 0; seg < segFlags.length; seg++) {
+    if (((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    const type = segType[seg] ?? 0;
+    if (seen[type] === 1) continue;
+    seen[type] = 1;
+    const r = ways.ridden[type] ?? 0;
+    if (r === 0) continue;
+    const forward = ways.comfortForward[type] ?? 0;
+    const back = ways.comfortBack[type] ?? 0;
+    const comfort = r === 2 || forward < back ? forward : back;
+    if (comfort < least) least = comfort;
+  }
+  if (least === Infinity) return 0;
+  const reachMetres = longestRideMetres() / (1 + least);
+  const side = CHUNKS_PER_SIDE;
+  const size = CHUNK_SIZE;
+  const reach = Math.floor(reachMetres / size) + 1;
+  // Road nodes in zones up to column i of row j, at j * (side + 1) + i + 1.
+  const w = side + 1;
+  const sum = new Float64Array(w * side);
+  const counts = tt.zoneRoadNodes;
+  for (let j = 0; j < side; j++) {
+    for (let i = 0; i < side; i++) sum[j * w + i + 1] = (sum[j * w + i] ?? 0) + (counts[j * side + i] ?? 0);
+  }
+  // For each row offset, how many columns either way a zone that near may be.
+  const across = new Int32Array(reach + 1);
+  for (let dj = 0; dj <= reach; dj++) {
+    // Zones dj rows apart are at least dj - 1 zones apart along that way, as are zones di columns apart.
+    const gapZ = dj > 1 ? (dj - 1) * size : 0;
+    let half = -1;
+    for (let di = 0; di <= reach; di++) {
+      const gapX = di > 1 ? (di - 1) * size : 0;
+      if (gapX * gapX + gapZ * gapZ > reachMetres * reachMetres) break;
+      half = di;
+    }
+    across[dj] = half;
+  }
+  let most = 0;
+  for (let j = 0; j < side; j++) {
+    for (let i = 0; i < side; i++) {
+      if ((counts[j * side + i] ?? 0) === 0) continue;
+      for (let dj = -reach; dj <= reach; dj++) {
+        const row = j + dj;
+        const half = across[dj < 0 ? -dj : dj] ?? -1;
+        if (row < 0 || row >= side || half < 0) continue;
+        const i0 = i - half < 0 ? 0 : i - half;
+        const i1 = i + half + 1 > side ? side : i + half + 1;
+        most += (sum[row * w + i1] ?? 0) - (sum[row * w + i0] ?? 0);
+      }
+    }
+  }
+  return most;
 }
 
 /**
@@ -465,7 +597,7 @@ function mainRoadBasis(net: RoadNetwork): Float32Array {
  * garbage; the carriageway split (roads/carriageways.ts) allocates a
  * little for each node a highway reaches.
  */
-function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | null): { graph: CompactGraph; compactSources: Int32Array; secondSources: Int32Array } {
+function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | null): Compacted {
   const net = tt.net;
   const { edgeTime } = routingGraphOf(net);
   const mark = tt.mark;
@@ -519,8 +651,17 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   const edges = first[n] ?? 0;
   tt.to = room(tt.to, edges, (k) => new Int32Array(k));
   tt.time = room(tt.time, edges, (k) => new Float64Array(k));
+  tt.bikeTime = room(tt.bikeTime, edges, (k) => new Float64Array(k));
   const to = tt.to;
   const time = tt.time;
+  const bikeTime = tt.bikeTime;
+  // The bike's seconds each way (M6-11), and the nodes a bike rides from.
+  tt.bikeRide = room(tt.bikeRide, 2 * segFlags.length, (k) => new Float64Array(k));
+  const bikeRide = tt.bikeRide;
+  bikeRides(bikeWaysOf(net), net, bikeRide);
+  tt.bikeMark = room(tt.bikeMark, limit, (k) => new Uint8Array(k));
+  const bikeMark = tt.bikeMark;
+  bikeMark.fill(0, 0, limit);
   for (let seg = 0; seg < segFlags.length; seg++) {
     if (((segFlags[seg] ?? 0) & alive) === 0 || segNetwork[seg] !== road) continue;
     const nodeA = segA[seg] ?? 0;
@@ -542,6 +683,9 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
       cursor[outA] = e + 1;
       to[e] = inB;
       time[e] = (heldForward > 0 ? heldForward : forward) + (delay[nodeB] ?? 0);
+      const ride = bikeRide[2 * seg] ?? Infinity;
+      bikeTime[e] = ride;
+      if (ride < Infinity) bikeMark[nodeA] = bikeMark[nodeB] = 1;
     }
     const back = edgeTime[2 * seg + 1] ?? noEdge;
     if (back !== noEdge) {
@@ -549,6 +693,9 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
       cursor[outB] = e + 1;
       to[e] = inA;
       time[e] = (heldBack > 0 ? heldBack : back) + (delay[nodeA] ?? 0);
+      const ride = bikeRide[2 * seg + 1] ?? Infinity;
+      bikeTime[e] = ride;
+      if (ride < Infinity) bikeMark[nodeA] = bikeMark[nodeB] = 1;
     }
   }
   tt.zoneOf = room(tt.zoneOf, n, (k) => new Int32Array(k));
@@ -567,7 +714,52 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
     secondSources[zone] = other;
     zoneOf[other] = zone;
   }
-  return { graph: { size: n, first, to, time, zoneOf }, compactSources, secondSources };
+  // Each zone's bike source (M6-11): of the nodes in it a bike rides from,
+  // the one nearest its middle, the lower id on a tie, as `findSources`
+  // finds the car's.
+  tt.bikeZoneOf = room(tt.bikeZoneOf, n, (k) => new Int32Array(k));
+  const bikeZoneOf = tt.bikeZoneOf;
+  bikeZoneOf.fill(-1, 0, n);
+  const all = new Int32Array(2 * TRAVEL_ZONES).fill(NONE);
+  all.set(sources.subarray(0, TRAVEL_ZONES));
+  const bikeSources = new Int32Array(TRAVEL_ZONES).fill(-1);
+  const best = new Float64Array(TRAVEL_ZONES);
+  const { nodeX, nodeZ } = net;
+  const side = CHUNKS_PER_SIDE;
+  const size = CHUNK_SIZE;
+  for (let node = 0; node < limit; node++) {
+    if (bikeMark[node] === 0) continue;
+    const x = nodeX[node] ?? 0;
+    const z = nodeZ[node] ?? 0;
+    const zone = zoneAt(x, z);
+    const dx = x - ((zone % side) + 0.5) * size;
+    const dz = z - (Math.floor(zone / side) + 0.5) * size;
+    const d = dx * dx + dz * dz;
+    if (all[TRAVEL_ZONES + zone] === NONE || d < (best[zone] ?? 0)) {
+      all[TRAVEL_ZONES + zone] = node;
+      best[zone] = d;
+    }
+  }
+  for (let zone = 0; zone < TRAVEL_ZONES; zone++) {
+    const node = all[TRAVEL_ZONES + zone] ?? NONE;
+    if (node === NONE) continue;
+    const c = index[node] ?? -1;
+    bikeSources[zone] = c;
+    bikeZoneOf[c] = zone;
+  }
+  return { graph: { size: n, first, to, time, bikeTime, zoneOf, bikeZoneOf }, sources: all, compactSources, secondSources, bikeSources, bikeAt: tt.events };
+}
+
+/** A graph `compact` gave or a save stored, with its sources. */
+interface Compacted {
+  graph: CompactGraph;
+  /** Each zone's source node, or NONE, then each zone's bike source. */
+  sources: Int32Array;
+  compactSources: Int32Array;
+  secondSources: Int32Array;
+  bikeSources: Int32Array;
+  /** The network's events it was compacted at, or -1 for a graph a save stored. */
+  bikeAt: number;
 }
 
 /**
@@ -629,28 +821,36 @@ function startRebuild(tt: TravelTimes, basis: Float32Array | null): void {
   if (tt.found === null || tt.foundAt !== tt.events || tt.foundLimit !== nodeIdLimit(tt.net)) findStart(tt);
   const sources = tt.found as Int32Array;
   tt.found = null;
-  startRows(tt, compact(tt, sources, basis), sources);
+  startRows(tt, compact(tt, sources, basis));
 }
 
 /**
  * Starts the rows of a rebuild on `compacted`, a graph `compact` gave or a
  * save stored (#605), with no row built, and keeps it in `tt.compacted`, for
- * a save of a dirty rebuild.
+ * a save of a dirty rebuild. The bike's rows are left out where the table
+ * holds them for these roads already (`bikeAt`): they read no traffic.
  */
-function startRows(tt: TravelTimes, compacted: { graph: CompactGraph; compactSources: Int32Array; secondSources: Int32Array }, sources: Int32Array): void {
-  const { graph, compactSources, secondSources } = compacted;
-  tt.compacted = { graph, sources, compactSources, secondSources };
+function startRows(tt: TravelTimes, compacted: Compacted): void {
+  const { graph, sources, compactSources, secondSources, bikeSources, bikeAt } = compacted;
+  tt.compacted = { graph, sources, compactSources, secondSources, bikeSources };
   const rows: number[] = [];
   for (let zone = 0; zone < TRAVEL_ZONES; zone++) if ((compactSources[zone] ?? -1) >= 0) rows.push(zone);
+  const carRows = rows.length;
+  const bikes = !(tt.table !== null && bikeAt >= 0 && tt.bikeAt === bikeAt);
+  if (bikes) {
+    for (let zone = 0; zone < TRAVEL_ZONES; zone++) if ((bikeSources[zone] ?? -1) >= 0) rows.push(TRAVEL_ZONES + zone);
+    // Built over in place from here: they are for no roads until done.
+    tt.bikeAt = -1;
+  }
   tt.dist = room(tt.dist, graph.size, (k) => new Float64Array(k));
   tt.reached = room(tt.reached, graph.size, (k) => new Int32Array(k));
   // Once a rebuild, in the step that compacts the graph. Each row after
   // resets only the nodes the row before it reached.
   tt.dist.fill(Infinity, 0, graph.size);
   // Built in place over the table in use: nothing reads it until the rebuild is done (`tableOf`).
-  tt.table ??= new Uint16Array(TRAVEL_ZONES * TRAVEL_ZONES);
+  tt.table ??= new Uint16Array(2 * TRAVEL_ZONES * TRAVEL_ZONES);
   tt.sources = null;
-  tt.rebuild = { graph, sources, compactSources, secondSources, rows: Int32Array.from(rows), done: 0, open: false, heapSize: 0, left: 0, reachedCount: 0, table: tt.table };
+  tt.rebuild = { graph, sources, compactSources, secondSources, bikeSources, rows: Int32Array.from(rows), carRows, bikeAt, bikes, bikeLimit: longestRideSeconds(), done: 0, open: false, heapSize: 0, left: 0, reachedCount: 0, table: tt.table };
 }
 
 /**
@@ -662,18 +862,19 @@ function startRows(tt: TravelTimes, compacted: { graph: CompactGraph; compactSou
  */
 function openRow(tt: TravelTimes, r: Rebuild): void {
   const zone = r.rows[r.done] ?? 0;
+  const bike = zone >= TRAVEL_ZONES;
   const dist = tt.dist;
   const reached = tt.reached;
   for (let k = 0; k < r.reachedCount; k++) dist[reached[k] ?? 0] = Infinity;
-  const start = r.compactSources[zone] ?? -1;
+  const start = bike ? (r.bikeSources[zone - TRAVEL_ZONES] ?? -1) : (r.compactSources[zone] ?? -1);
   dist[start] = 0;
   reached[0] = start;
   r.reachedCount = 1;
   tt.heapTime[0] = 0;
   tt.heapNode[0] = start;
   r.heapSize = 1;
-  // A source where a ramp meets a highway starts from both carriageways.
-  const other = r.secondSources[zone] ?? -1;
+  // A source where a ramp meets a highway starts from both carriageways. A bike's never does.
+  const other = bike ? -1 : (r.secondSources[zone] ?? -1);
   if (other >= 0) {
     dist[other] = 0;
     reached[1] = other;
@@ -682,7 +883,7 @@ function openRow(tt: TravelTimes, r: Rebuild): void {
     tt.heapNode[1] = other;
     r.heapSize = 2;
   }
-  r.left = r.rows.length;
+  r.left = bike ? r.rows.length - r.carRows : r.carRows;
   const row = zone * TRAVEL_ZONES;
   r.table.fill(UNREACHED, row, row + TRAVEL_ZONES);
   r.open = true;
@@ -697,7 +898,13 @@ function openRow(tt: TravelTimes, r: Rebuild): void {
  * it first, so where a step stops changes nothing in the table.
  */
 function searchRow(tt: TravelTimes, r: Rebuild, budget: number): number {
-  const { first, to, time, zoneOf } = r.graph;
+  const zone = r.rows[r.done] ?? 0;
+  const bike = zone >= TRAVEL_ZONES;
+  const { first, to } = r.graph;
+  // A bike's row rides its own times to its own sources (M6-11), out to the longest ride.
+  const time = bike ? r.graph.bikeTime : r.graph.time;
+  const zoneOf = bike ? r.graph.bikeZoneOf : r.graph.zoneOf;
+  const limit = bike ? r.bikeLimit : Infinity;
   const dist = tt.dist;
   const reached = tt.reached;
   let reachedCount = r.reachedCount;
@@ -705,7 +912,7 @@ function searchRow(tt: TravelTimes, r: Rebuild, budget: number): number {
   let heapNode = tt.heapNode;
   let heapSize = r.heapSize;
   let left = r.left;
-  const row = (r.rows[r.done] ?? 0) * TRAVEL_ZONES;
+  const row = zone * TRAVEL_ZONES;
   const table = r.table;
   let settled = 0;
   while (heapSize > 0 && left > 0 && settled < budget) {
@@ -744,7 +951,8 @@ function searchRow(tt: TravelTimes, r: Rebuild, budget: number): number {
       const nt = t + (time[e] ?? 0);
       // A settled node holds -1 minus its time, below any time.
       const was = dist[v] ?? 0;
-      if (!(nt < was)) continue;
+      // Past the longest ride, or a way a bike does not ride (Infinity), goes nowhere.
+      if (!(nt < was) || nt > limit) continue;
       if (was === Infinity) reached[reachedCount++] = v;
       dist[v] = nt;
       if (heapSize === heapTime.length) {
@@ -794,6 +1002,7 @@ function advance(tt: TravelTimes, budget: number): void {
   if (r.done < r.rows.length) return;
   tt.table = r.table;
   tt.sources = r.sources;
+  if (r.bikes) tt.bikeAt = r.bikeAt;
   tt.rebuild = null;
 }
 
@@ -853,16 +1062,19 @@ function marksDirty(state: SimState): boolean {
 function copyGraph(tt: TravelTimes): TravelGraph {
   const c = tt.compacted;
   if (!c) throw new Error("a dirty travel rebuild with no compacted graph");
-  const { size, first, to, time, zoneOf } = c.graph;
+  const { size, first, to, time, bikeTime, zoneOf, bikeZoneOf } = c.graph;
   const edges = first[size] ?? 0;
   return {
     first: first.slice(0, size + 1),
     to: to.slice(0, edges),
     time: time.slice(0, edges),
+    bikeTime: bikeTime.slice(0, edges),
     zoneOf: zoneOf.slice(0, size),
+    bikeZoneOf: bikeZoneOf.slice(0, size),
     sources: c.sources.slice(),
     compactSources: c.compactSources.slice(),
     secondSources: c.secondSources.slice(),
+    bikeSources: c.bikeSources.slice(),
   };
 }
 
@@ -892,7 +1104,7 @@ export function markRoadsChanged(state: SimState): void {
  * the one after. The table is kept current only once something has built
  * it: a city that never asked has nothing to keep.
  */
-function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = congestedBasis(state)): void {
+function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = congestedBasis(state), roadsChanged = true): void {
   const kept = tt.table !== null;
   // Copied before anything builds over it, from the table as it stood
   // before the tick's first command. A copy this tick already took, in an
@@ -916,7 +1128,8 @@ function beginRebuild(state: SimState, tt: TravelTimes, basis: Float32Array = co
   state.travelStart = state.tick;
   state.travelDirty = false;
   state.travelGraph = null;
-  const ticks = rebuildTicks(tt);
+  // A landing's rebuild keeps the bike's rows it has (`startRows`), so only a change of roads gives them ticks.
+  const ticks = rebuildTicks(tt, roadsChanged);
   tt.rebuild = null;
   tt.owed = 0;
   tt.waiting = 0;
@@ -1014,7 +1227,7 @@ export function travelAfterAssignment(state: SimState): void {
     if (state.travelDirty) finishDirty(state, tt);
     else rebuildNow(tt, state.travelBasis);
   }
-  beginRebuild(state, tt, basis);
+  beginRebuild(state, tt, basis, false);
 }
 
 /** What is wrong with a saved `travelBasis`, or null. */
@@ -1170,8 +1383,8 @@ export function checkTravelLast(value: unknown, tick: number): string | null {
   if (typeof value !== "object" || value === undefined) return "it is not a table or null";
   const { table, sources, tick: at, ...rest } = value as Record<string, unknown>;
   if (Object.keys(rest).length !== 0) return "it has fields it should not";
-  if (!(table instanceof Uint16Array) || table.length !== TRAVEL_ZONES * TRAVEL_ZONES) return "its table is not one entry for each pair of zones";
-  if (!(sources instanceof Int32Array) || sources.length !== TRAVEL_ZONES) return "its sources are not one for each zone";
+  if (!(table instanceof Uint16Array) || table.length !== 2 * TRAVEL_ZONES * TRAVEL_ZONES) return "its table is not one entry for each pair of zones, by car and by bike";
+  if (!(sources instanceof Int32Array) || sources.length !== 2 * TRAVEL_ZONES) return "its sources are not one for each zone, by car and by bike";
   if (!Number.isSafeInteger(at) || (at as number) < 0 || (at as number) > tick) return "the tick it was copied on is not a whole number up to the city's tick";
   return null;
 }
@@ -1203,10 +1416,10 @@ function finishDirty(state: SimState, tt: TravelTimes): void {
   if (!tt.rebuild) {
     const saved = state.travelGraph;
     if (!saved) throw new Error("a dirty travel rebuild with no graph in state");
-    const graph: CompactGraph = { size: saved.zoneOf.length, first: saved.first, to: saved.to, time: saved.time, zoneOf: saved.zoneOf };
+    const graph: CompactGraph = { size: saved.zoneOf.length, first: saved.first, to: saved.to, time: saved.time, bikeTime: saved.bikeTime, zoneOf: saved.zoneOf, bikeZoneOf: saved.bikeZoneOf };
     tt.waiting = 0;
     tt.found = null;
-    startRows(tt, { graph, compactSources: saved.compactSources, secondSources: saved.secondSources }, saved.sources);
+    startRows(tt, { graph, sources: saved.sources, compactSources: saved.compactSources, secondSources: saved.secondSources, bikeSources: saved.bikeSources, bikeAt: -1 });
   }
   advance(tt, Infinity);
 }
@@ -1219,7 +1432,7 @@ export function checkTravelRebuild(start: unknown, dirty: unknown, saved: unknow
   if (dirty !== (saved !== null)) return dirty ? "its rebuild is dirty with no graph: a save stores it" : "it has a rebuild's graph with no dirty rebuild";
   if (saved === null) return null;
   if (typeof saved !== "object" || saved === undefined) return "its rebuild's graph is not a graph or null";
-  const { first, to, time, zoneOf, sources, compactSources, secondSources, ...rest } = saved as Record<string, unknown>;
+  const { first, to, time, bikeTime, zoneOf, bikeZoneOf, sources, compactSources, secondSources, bikeSources, ...rest } = saved as Record<string, unknown>;
   if (Object.keys(rest).length !== 0) return "its rebuild's graph has fields it should not";
   if (!(zoneOf instanceof Int32Array) || !(first instanceof Int32Array) || first.length !== zoneOf.length + 1) return "its rebuild's graph does not have one edge start for each node and one more";
   const size = zoneOf.length;
@@ -1228,11 +1441,16 @@ export function checkTravelRebuild(start: unknown, dirty: unknown, saved: unknow
   for (let i = 0; i < size; i++) if ((first[i] as number) > (first[i + 1] as number)) return "its rebuild's graph's edge starts go back";
   for (const v of to) if (!(v >= 0 && v < size)) return "its rebuild's graph has an edge to no node";
   for (const t of time) if (!(t >= 0 && t < Infinity)) return "its rebuild's graph has an edge time that is not a finite number of seconds of at least 0";
+  if (!(bikeTime instanceof Float64Array) || bikeTime.length !== to.length) return "its rebuild's graph does not have one bike time for each edge";
+  for (const t of bikeTime) if (!(t >= 0)) return "its rebuild's graph has a bike time that is not a number of seconds of at least 0, or Infinity";
+  if (!(bikeZoneOf instanceof Int32Array) || bikeZoneOf.length !== size) return "its rebuild's graph does not have one bike zone for each node";
   for (const z of zoneOf) if (!(z >= -1 && z < TRAVEL_ZONES)) return "its rebuild's graph has a node the source of no zone";
-  for (const [name, a] of [["sources", sources], ["compactSources", compactSources], ["secondSources", secondSources]] as const) {
+  for (const z of bikeZoneOf) if (!(z >= -1 && z < TRAVEL_ZONES)) return "its rebuild's graph has a node the bike source of no zone";
+  if (!(sources instanceof Int32Array) || sources.length !== 2 * TRAVEL_ZONES) return "its rebuild's graph's sources are not one for each zone, by car and by bike";
+  for (const [name, a] of [["compactSources", compactSources], ["secondSources", secondSources], ["bikeSources", bikeSources]] as const) {
     if (!(a instanceof Int32Array) || a.length !== TRAVEL_ZONES) return `its rebuild's graph's ${name} are not one for each zone`;
   }
-  for (const a of [compactSources, secondSources] as Int32Array[]) for (const v of a) if (!(v >= -1 && v < size)) return "its rebuild's graph has a source that is no node";
+  for (const a of [compactSources, secondSources, bikeSources] as Int32Array[]) for (const v of a) if (!(v >= -1 && v < size)) return "its rebuild's graph has a source that is no node";
   return null;
 }
 
@@ -1298,13 +1516,34 @@ export function buildingTravelTime(state: SimState, from: number, to: number): n
 
 /** Each zone's source node, NONE for a zone with none. For tests and the debug view. */
 export function travelZoneSources(state: SimState): Int32Array {
-  return tableOf(state).sources.slice();
+  return tableOf(state).sources.slice(0, TRAVEL_ZONES);
 }
 
-/** The rebuild's size as kept from the network's events: nodes and zones a road reaches. For tests. */
-export function travelRebuildSize(state: SimState): { nodes: number; zones: number } {
+/** Each zone's bike source node (M6-11), NONE for a zone with none. For tests. */
+export function bikeZoneSources(state: SimState): Int32Array {
+  return tableOf(state).sources.slice(TRAVEL_ZONES);
+}
+
+/**
+ * Seconds riding from zone `from` to zone `to` (M6-11), penalties in, from
+ * the table's bike rows, or null past the longest ride or where either zone
+ * has no bike source. Null within one zone. Throws while the table is
+ * still being rebuilt (`travelTimesReady`). For tests.
+ */
+export function zoneRideTime(state: SimState, from: number, to: number): number | null {
+  checkZone(from);
+  checkZone(to);
+  if (!travelTimesReady(state)) throw new Error("travel times are still being rebuilt after a change of roads");
+  const { table, sources } = tableOf(state);
+  if (from === to || sources[TRAVEL_ZONES + from] === NONE || sources[TRAVEL_ZONES + to] === NONE) return null;
+  const seconds = table[(TRAVEL_ZONES + from) * TRAVEL_ZONES + to] ?? UNREACHED;
+  return seconds === UNREACHED ? null : seconds;
+}
+
+/** The rebuild's size as kept from the network's events: nodes and zones a road reaches, and the most the bike's rows settle (M6-11). For tests. */
+export function travelRebuildSize(state: SimState): { nodes: number; zones: number; bikeMost: number } {
   const tt = watched(state.roads);
-  return { nodes: tt.roadNodes, zones: tt.roadZones };
+  return { nodes: tt.roadNodes, zones: tt.roadZones, bikeMost: bikeRowsMost(tt) };
 }
 
 /** Nodes the last step's share of a rebuild settled, 0 for a step that built no rows. For tests. */
@@ -1316,6 +1555,6 @@ export function travelStepSettled(state: SimState): number {
 export function travelTimesBytes(state: SimState): { table: number; buffers: number } {
   const tt = live.get(state.roads);
   if (!tt) return { table: 0, buffers: 0 };
-  const buffers = [tt.mark, tt.index, tt.junctionDelay, tt.first, tt.cursor, tt.to, tt.time, tt.zoneOf, tt.dist, tt.reached, tt.heapTime, tt.heapNode];
+  const buffers = [tt.mark, tt.index, tt.junctionDelay, tt.first, tt.cursor, tt.to, tt.time, tt.bikeTime, tt.zoneOf, tt.bikeZoneOf, tt.bikeMark, tt.dist, tt.reached, tt.heapTime, tt.heapNode];
   return { table: (tt.table?.byteLength ?? 0) + (tt.sources?.byteLength ?? 0), buffers: buffers.reduce((sum, a) => sum + a.byteLength, 0) };
 }

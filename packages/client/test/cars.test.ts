@@ -439,7 +439,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
       const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
       const seconds = secondsAt(path, metres);
       placeAt(path, seconds, at);
-      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
+      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0, gaveAt: -1 };
     };
     const length = CARS.models[0].length;
     // Within the least gap of a stopped car: it stops at once.
@@ -488,7 +488,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     const path = carPath(net, [{ seg, from: 0, to: f.length, speed: 20 }], flat, 0);
     const car = (id: number, x: number, z: number, heading: number): Car => ({
       id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds: secondsAt(path, 300), model: 0, paint: 0,
-      at: { x, y: 0, z, heading, seg }, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1,
+      at: { x, y: 0, z, heading, seg }, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0, gaveAt: -1,
     });
     // Each a little ahead of the other along its own heading, as a car turning into a taken lane can be.
     const a = car(1, 0, 0, 0);
@@ -545,16 +545,16 @@ describe("cars take turns at a junction", () => {
   /** A car `back` metres short of its path's first stop line. */
   function carAt(id: number, path: CarPath, back: number): Car {
     const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
-    const seconds = secondsAt(path, (path.crossings[0]?.entry ?? 0) - back);
+    const seconds = secondsAt(path, (path.crossings[0]?.line ?? 0) - back);
     placeAt(path, seconds, at);
     return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, ...freshJunctionFields() };
   }
 
-  /** Whether `car` is in the box of its first crossing. */
+  /** Whether `car` is in the box of its first crossing: over the stop line, on the zebra or past it. */
   function inBox(car: Car): boolean {
     const d = distanceAt(car.path, car.seconds);
     const x = car.path.crossings[0];
-    return !!x && d + CARS.models[0].length / 2 > x.entry && d < x.exit;
+    return !!x && d + CARS.models[0].length / 2 > x.line && d < x.exit;
   }
 
   /** Runs the cars `seconds` from junction clock `clock`, calling `each` after every frame. */
@@ -711,7 +711,7 @@ describe("cars take turns at a junction", () => {
     let closest = Infinity;
     run(cars, control, clock, 40, (now) => {
       const d = distanceAt(first.path, first.seconds) + CARS.models[0].length / 2;
-      if (!wentOn && !inBox(first)) closest = Math.min(closest, (first.path.crossings[0]?.entry ?? 0) - d);
+      if (!wentOn && !inBox(first)) closest = Math.min(closest, (first.path.crossings[0]?.line ?? 0) - d);
       if (!wentOn && inBox(first)) wentOn = lightAt(control as JunctionControl, road, now);
       // The car behind never reaches the first while it waits.
       if (!inBox(first)) expect(distanceAt(first.path, first.seconds) - distanceAt(second.path, second.seconds)).toBeGreaterThan(CARS.models[0].length);
@@ -738,7 +738,7 @@ describe("cars take turns at a junction", () => {
     let closest = Infinity;
     run([car], control, clock, 30, (now) => {
       const d = distanceAt(car.path, car.seconds) + CARS.models[0].length / 2;
-      if (!wentOn && !inBox(car)) closest = Math.min(closest, (car.path.crossings[0]?.entry ?? 0) - d);
+      if (!wentOn && !inBox(car)) closest = Math.min(closest, (car.path.crossings[0]?.line ?? 0) - d);
       if (!wentOn && inBox(car)) wentOn = lightAt(control as JunctionControl, road, now);
     });
     expect(wentOn).toBe("green");
@@ -811,7 +811,7 @@ describe("cars take turns at a junction", () => {
     const across = path(west, east);
     const down = path(north, south);
     // A car standing on the road out, just past the junction, and one coming up behind it.
-    const parked = carAt(1, across, -((across.crossings[0]?.exit ?? 0) - (across.crossings[0]?.entry ?? 0)) - 8);
+    const parked = carAt(1, across, -((across.crossings[0]?.exit ?? 0) - (across.crossings[0]?.line ?? 0)) - 8);
     const follower = carAt(2, across, 12);
     const crossing = carAt(3, down, 20);
     const cars = [parked, follower, crossing];

@@ -95,6 +95,7 @@ import {
   checkLinePaths,
   checkBusTrips,
   checkLineCrowds,
+  checkBikeTrips,
   withLines,
   checkTrafficDelta,
   applyTrafficDelta,
@@ -1197,6 +1198,11 @@ export class SimMirror {
       this.outOfStep();
       return;
     }
+    // And the trips by bike, when a landing replaced them (M6-11).
+    if (delta.bikeTrips && checkBikeTrips(delta.bikeTrips) !== null) {
+      this.outOfStep();
+      return;
+    }
     // And the traffic, when it changed (M5-13).
     if (delta.traffic && checkTrafficDelta(delta.traffic, delta.tick, state.traffic) !== null) {
       this.outOfStep();
@@ -1285,6 +1291,7 @@ export class SimMirror {
     if (delta.linePaths) state.linePaths = delta.linePaths;
     if (delta.busTrips) state.busTrips = delta.busTrips;
     if (delta.lineCrowds) state.lineCrowds = delta.lineCrowds;
+    if (delta.bikeTrips) state.bikeTrips = delta.bikeTrips;
     if (delta.jobs) state.jobs = structuredClone(delta.jobs);
     if (delta.traffic) {
       state.traffic = applyTrafficDelta(state.traffic, delta.traffic);

@@ -51,7 +51,7 @@ export function days(state: SimState, n: number): void {
 /** The avenue's segments, from the homes to the workplaces. */
 export function avenue(state: SimState): number[] {
   const r = state.roads;
-  const types = [roadTypeIndex("avenue"), roadTypeIndex("avenueBus")];
+  const types = [roadTypeIndex("avenue"), roadTypeIndex("avenueBus"), roadTypeIndex("avenueBike")];
   const out: number[] = [];
   for (let seg = 0; seg < segmentIdLimit(r); seg++) {
     if (isSegment(r, seg) && types.includes(r.segType[seg] ?? -1) && Math.abs((r.nodeX[r.segA[seg] ?? 0] ?? 0) - AVENUE_NORTH.x) < 1) out.push(seg);
