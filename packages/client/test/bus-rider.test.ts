@@ -40,12 +40,19 @@ function trip(kind: number, board: number, leave: number): ZoneWalks {
   return { ok: true, people: 400, each: 400, pop: one(0), trip: Uint8Array.of(kind), size: Uint8Array.of(80), home: one(home), place: one(office), board: one(board), leave: one(leave) };
 }
 
+/** The town with line 0's buses sold. */
+function withoutBuses(): SimState {
+  const buses = town.lines.buses.slice();
+  buses[0] = 0;
+  return { ...town, lines: { ...town.lines, buses } };
+}
+
 interface Scene {
   walkers: Walkers;
   buses: Buses;
   state: { now: SimState };
   /** Runs both for `seconds`, calling `each` after every frame, until it says so. */
-  run(seconds: number, each?: () => boolean | void): void;
+  run(seconds: number, each?: () => unknown): void;
   one(): Walker;
 }
 
@@ -204,15 +211,39 @@ describe("a trip by bus", () => {
     expect(s.walkers.takeArrived()).toBeNull();
   });
 
+  it("keeps its buses when something changes elsewhere while the rider is aboard", async () => {
+    const s = await scene(trip(TRIP_TO_WORK, stops.home, stops.work));
+    s.run(1500, () => s.one().stage === "ride");
+    s.run(2);
+    // As a landing does.
+    s.state.now = { ...town, lineCrowds: { ...town.lineCrowds } };
+    s.run(1);
+    expect(s.one().rides.map((r) => [r.line, r.board, r.leave])).toEqual([
+      [0, stops.home, stops.change],
+      [1, stops.cross, stops.work],
+    ]);
+    expect(s.one().legs).toBe(5);
+    expect(journey(s).stages.map((p) => `${p.stage} ${p.leg}`)).toEqual(["ride 2", "walk 3", "wait 4", "ride 4", "walk 5"]);
+  });
+
+  it("sends no one else to the stop once the line has no buses", async () => {
+    const s = await scene(trip(TRIP_TO_WORK, stops.home, stops.change));
+    const first = new Set(s.walkers.walkers().map((w) => w.id));
+    s.state.now = withoutBuses();
+    s.run(900, () => {
+      for (const w of s.walkers.walkers()) expect([first.has(w.id), w.stage]).toEqual([true, "walk"]);
+    });
+    expect(s.walkers.walkers()).toEqual([]);
+  });
+
   it("ends, and is not said to have arrived, when its line goes or its bus is sold", async () => {
-    for (const stage of ["wait", "ride"]) {
+    for (const stage of ["walk", "wait", "ride"]) {
       const s = await scene(trip(TRIP_TO_WORK, stops.home, stops.change));
       s.run(1500, () => s.one().stage === stage);
       const { id } = s.one();
-      const buses = town.lines.buses.slice();
-      buses[0] = 0;
-      s.state.now = { ...town, lines: { ...town.lines, buses } };
-      s.run(1);
+      s.state.now = withoutBuses();
+      // One still walking goes as far as the stop.
+      s.run(stage === "walk" ? 600 : 1, () => s.walkers.walker(id) === null);
       expect([s.walkers.walker(id), s.walkers.takeArrived(), s.walkers.followed()]).toEqual([null, null, null]);
     }
   });

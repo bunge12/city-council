@@ -24,10 +24,16 @@ export interface RideOn extends BusRide {
 export interface BusRides {
   /** Another number each time a way may have changed. */
   version(): number;
-  /** The buses from stop `board` to stop `leave`, first to last: none where no bus goes now. */
+  /**
+   * The buses from stop `board` to stop `leave`, first to last: none where no bus goes now. The search makes a change
+   * before any ride, by a walk to another stop near, as a whole circle of a line back to where it set out. That circle
+   * is left out, so the first may be boarded at another stop than `board`.
+   */
   between(board: number, leave: number): readonly RideOn[];
   /** The first hop of `line` from `hop` on that ends at stop `stop`, or -1 where the line no longer calls there. */
   hopTo(line: number, hop: number, stop: number): number;
+  /** The side of its road a bus of `line` stands on at the end of hop `hop`. */
+  sideAt(line: number, hop: number): Side;
 }
 
 /** The side of its road a bus is on at the end of hop `hop`: on the right, the way it came. */
@@ -74,7 +80,7 @@ export function createBusRides(state: () => RidesState | null): BusRides {
       let way = known.get(key);
       if (way) return way;
       if (find === undefined) find = busRidesBetween(s);
-      const rides = find?.(board, leave) ?? [];
+      const rides = (find?.(board, leave) ?? []).filter((ride) => ride.board !== ride.leave);
       const out: RideOn[] = [];
       for (const ride of rides) {
         const row = rowOf(s, ride.line);
@@ -97,6 +103,11 @@ export function createBusRides(state: () => RidesState | null): BusRides {
         if (row.stops[hops[h]?.[1] ?? -1] === stop) return h;
       }
       return -1;
+    },
+    sideAt(line, hop) {
+      const s = look();
+      const row = s ? rowOf(s, line) : null;
+      return row ? sideAfter(row, hop) : 1;
     },
   };
 }

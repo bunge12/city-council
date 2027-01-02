@@ -49,7 +49,7 @@
 import { NONE } from "../roads/network";
 import { TRAFFIC_BALANCE } from "../traffic/balance";
 import { MORNING_PEAK, TRAFFIC_PERIODS } from "../traffic/traffic";
-import { TRAFFIC_ZONES, type TrafficZones } from "../traffic/zones";
+import { TRAFFIC_ZONES } from "../traffic/zones";
 import type { JobData } from "../jobs/jobs";
 import type { LinePathState, LinesInput } from "./line-paths";
 import { STOP_IN_USE, STOP_STATION } from "./stops";

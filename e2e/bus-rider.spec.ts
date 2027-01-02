@@ -55,11 +55,12 @@ const people = async (page: Page): Promise<RiderRow[]> => (await page.evaluate((
 async function driveTo(page: Page, id: number, stage: string, leg: number, most: number): Promise<RiderRow | null> {
   await page.evaluate(
     ([id, stage, leg, most]) => {
-      for (let t = 0, step = 1; t < most; t += step) {
+      for (let t = 0; t < most; ) {
         const w = window.cityCouncil.walkers().walkers.find((p) => p.id === id);
         if (!w || (w.stage === stage && w.leg === leg)) return;
-        step = w.stage === "walk" && w.length - w.done < 4 ? 1 / 30 : 1;
+        const step = w.stage === "walk" && w.length - w.done < 4 ? 1 / 30 : 1;
         window.cityCouncil.driveCars(step);
+        t += step;
       }
     },
     [id, stage, leg, most] as const,
