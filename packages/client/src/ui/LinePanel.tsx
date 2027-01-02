@@ -13,8 +13,9 @@ import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 // The bus line panel (M6-06, PRD "Buses"): every line of the city, and the
 // one selected opened up to change it. It reads the mirror's copy and
 // changes a line only by sending the sim's commands, so what it shows is
-// what the sim answered. The line selected is drawn on the map in its
-// colour, its stops numbered as the list here numbers them (main.ts).
+// what the sim answered. While it is open every line is drawn on the
+// map in its colour, the one selected wider than the others and its stops
+// numbered as the list here numbers them (main.ts).
 //
 // A line's length and wait are the sim's, from the last landing (M6-08).
 // Until a line's first one its length is the client's own route

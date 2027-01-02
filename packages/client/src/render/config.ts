@@ -2287,12 +2287,13 @@ export const BOTTLENECK_LOOK = { colour: 0xff4fd8, widthPx: 7, gapPx: 1, lift: 0
 /**
  * A bus line as the page draws it (M6-06): a ribbon to the right of the way
  * the buses drive, so out and back lie side by side on a two-way road, laid
- * as the traffic panel's routes are. `widthPx` is a line in the city and
+ * as the traffic panel's routes are. `widthPx` is a line in the city,
+ * `otherPx` the lines beside one selected in the panel (#1135) and
  * `draftPx` the one being drawn. While the line tool is on, a click within
  * `catchPx` of a stop on the screen, or `catchMetres` of it on the ground,
  * takes the stop: its sign is a few pixels wide from high up.
  */
-export const LINE_LOOK = { widthPx: 5, draftPx: 6, gapPx: 1, lift: 0.7, opacity: 0.92, step: 25, catchPx: 18, catchMetres: 20 } as const;
+export const LINE_LOOK = { widthPx: 5, otherPx: 3, draftPx: 6, gapPx: 1, lift: 0.7, opacity: 0.92, step: 25, catchPx: 18, catchMetres: 20 } as const;
 
 /**
  * The transit overlay (M6-17). A hop's ribbon runs from `minPx` wide with

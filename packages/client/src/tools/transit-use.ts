@@ -124,8 +124,8 @@ export class TransitUse {
     return this.drawn;
   }
 
-  /** A hop's roads and the centre line of each. A road driven from end to end is laid once and kept, since lines share roads and every hop has a way back. */
-  private hopShape(net: RoadNet, hop: DrivenHop, heightOf: (path: SegPath) => (s: number) => number): Omit<TransitHop, "perHour"> {
+  /** A hop's roads and the centre line of each, for the overlay and for the lines the open panel shows (panel-lines.ts). A road driven from end to end is laid once and kept, since lines share roads and every hop has a way back. */
+  hopShape(net: RoadNet, hop: DrivenHop, heightOf: (path: SegPath) => (s: number) => number): Omit<TransitHop, "perHour"> {
     const version = this.routes.version();
     if (version !== this.centresFor) {
       this.centres.clear();
