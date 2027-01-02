@@ -7,7 +7,7 @@ import { PROTOCOL_VERSION, SNAPSHOT_VERSION, TIME_BALANCE, deserialize, generate
 import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
 import { M5_5_STATE } from "./browser-state";
 import { canvasShot, cityReady, frames, hideNotes, openCity, openSettings, settingsButton, settle } from "./helpers";
-import { NOISE_PIXELS, differingPixels } from "./look-lab";
+import { NOISE_PIXELS, differingPixels, walkersStand } from "./look-lab";
 import { DOWNTOWN, GATE, SEED, SITE_STREET, labCityBase, labCityFile } from "./look-lab-city";
 import { labCityScenes, type LabCamera, type Vec3 } from "./look-lab-scenes";
 
@@ -76,6 +76,7 @@ declare const window: {
     }>;
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
     cars(): { filled: boolean; cars: unknown[] };
+    walkers(): { walkers: unknown[] };
     resetCars(): void;
     freezeClock(at?: number): void;
     motionClock(): { seconds: number; frozen: boolean } | null;
@@ -184,11 +185,14 @@ async function fly(page: Page, cam: LabCamera): Promise<number> {
   }, [cam.position, cam.target] as const);
   await settle(page, { timeout: 300_000 });
   await page.waitForFunction(() => window.cityCouncil.cars().filled, null, { timeout: 120_000 });
+  // The people on the sidewalks come in over frames after the camera stands still, whatever the clock: a frozen
+  // picture taken before they are all in is not the one a second later (#1130).
+  await walkersStand(page);
   await settle(page, { timeout: 300_000 });
   await frames(page, 2);
   // Counted small: the same frustum draws the same things. The picture, if any, is taken at full size.
-  const cars = await page.evaluate(() => window.cityCouncil.cars().cars.length);
-  console.log(`M5.5 walkthrough: ${cam.name}, ${cars} cars`);
+  const { cars, people } = await page.evaluate(() => ({ cars: window.cityCouncil.cars().cars.length, people: window.cityCouncil.walkers().walkers.length }));
+  console.log(`M5.5 walkthrough: ${cam.name}, ${cars} cars, ${people} people`);
   return cars;
 }
 
