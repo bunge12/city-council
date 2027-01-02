@@ -986,7 +986,8 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
     if (c.waited >= CARS.mostWait) continue;
     let best = -1;
     let bestAlong = Infinity;
-    // The nearest car ahead to let in, or to be let in behind, while either moves over.
+    let bestOver = false;
+    // The nearest car to let in, or to be let in behind, while either moves over: in the next lane, or not yet clear of it.
     let next = -1;
     let nextAlong = Infinity;
     for (let i = -1; i <= 1; i++) {
@@ -1003,19 +1004,23 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
           // How far to its right the other car is: in its lane, or in the next while one of them moves over to the other's.
           const right = dz * hx - dx * hz;
           const over = moving[k] !== 0 || moving[m] !== 0;
-          if (Math.abs(right) > CARS.laneTolerance) {
+          const beside = Math.abs(right) > CARS.laneTolerance;
+          const apart = ((half[k] ?? 0) + (half[m] ?? 0)) / 2;
+          if (beside) {
             if (!over || Math.abs(right) > ROAD_WIDTH_CLASSES.slotWidth + CARS.laneTolerance) continue;
             if (right * (moving[k] ?? 0) <= 0 && right * (moving[m] ?? 0) >= 0) continue;
           }
-          if (over) {
-            // The one behind lets the other in; side by side, the one that came later does.
-            if (along >= nextAlong || along < 0 || (along === 0 && c.id < o.id)) continue;
+          if (over && (beside || along < apart)) {
+            // The one behind lets the other in, along the way both face so each finds the same one behind; level, the later.
+            const before = dx * (hx + (cos[m] ?? 0)) + dz * (hz + (sin[m] ?? 0));
+            if (along >= nextAlong || before < 0 || (before === 0 && c.id < o.id)) continue;
             next = m;
             nextAlong = along;
             continue;
           }
           // More than half on top of it, or behind: not a car to wait on.
-          if (along < ((half[k] ?? 0) + (half[m] ?? 0)) / 2 || along >= bestAlong) continue;
+          if (along < apart || along >= bestAlong) continue;
+          bestOver = over;
           best = m;
           bestAlong = along;
         }
@@ -1034,7 +1039,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
       leader[k] = o.id;
       ahead[k] = m;
     };
-    if (best >= 0) follow(best, bestAlong, 0);
+    if (best >= 0) follow(best, bestAlong, bestOver ? CARS.exitLane.letIn : 0);
     if (next >= 0) follow(next, nextAlong, CARS.exitLane.letIn);
   }
   // Whether each car is held at a junction, or queued behind one that is.

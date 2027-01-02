@@ -156,18 +156,34 @@ function ease(u: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Whether a road of `type` is a highway or a ramp, which a car leaves by an exit. A roundabout's ring is neither. */
+function isHighway(type: RoadType): boolean {
+  return type.kind === "highway" || type.kind === "highwayRamp";
+}
+
+/**
+ * Whether a highway runs on along `on` rather than `off`, as far as their types say: 1 if it does, -1 if it runs on
+ * along `off`, 0 where they do not say. A highway is the way on past a ramp, and the one with more lanes past another.
+ */
+function runsOn(on: RoadType, off: RoadType): number {
+  if (!isHighway(on) || !isHighway(off)) return 0;
+  if (on.kind !== off.kind) return on.kind === "highway" ? 1 : -1;
+  return Math.sign(drivingOffsets(on, true).length - drivingOffsets(off, true).length);
+}
+
 /**
  * Which side a car going from leg `a` to leg `b` leaves the highway on: 1 for the right, -1 for the left, or 0 where it
- * takes no exit. It is an exit where `a` is a highway or a ramp, and another road it could drive on along runs on
- * straighter than `b`.
+ * takes no exit. It is an exit where `a` is a highway or a ramp that runs on along another road: by their types
+ * (`runsOn`), since a highway may bend where a ramp leaves straight on, and where those do not say, the straighter.
  */
 function exitSide(net: RoadNet, a: Leg, b: Leg, junction: Junction | null): number {
-  if (a.f.type.joinsZones || !junction || junction.segs.length < 3) return 0;
+  if (!isHighway(a.f.type) || !junction || junction.segs.length < 3) return 0;
   const node = (a.forward ? net.segB[a.seg] : net.segA[a.seg]) ?? -1;
   if (((b.forward ? net.segA[b.seg] : net.segB[b.seg]) ?? -1) !== node) return 0;
   const came = legDirection(a, a.forward ? a.f.length : 0);
   const out = legDirection(b, b.forward ? 0 : b.f.length);
-  let straightest = came.x * out.x + came.z * out.z;
+  const off = came.x * out.x + came.z * out.z;
+  let straightest: number = CARS.exitLane.onwardCos;
   let side = 0;
   for (const seg of junction.segs) {
     if (seg === a.seg || seg === b.seg) continue;
@@ -178,7 +194,8 @@ function exitSide(net: RoadNet, a: Leg, b: Leg, junction: Junction | null): numb
     const fr = f.frame(atA ? 0 : f.length);
     const on = atA ? { x: fr.dx, z: fr.dz } : { x: -fr.dx, z: -fr.dz };
     const cos = came.x * on.x + came.z * on.z;
-    if (cos <= Math.max(straightest, CARS.exitLane.onwardCos)) continue;
+    const more = runsOn(f.type, b.f.type);
+    if (cos <= straightest || more < 0 || (more === 0 && cos <= off)) continue;
     straightest = cos;
     // With y up, (-z, x) is to the right of (x, z).
     side = on.x * out.z - on.z * out.x >= 0 ? 1 : -1;
@@ -195,7 +212,7 @@ function planExits(net: RoadNet, legs: readonly Leg[], share: number, junction: 
   const { settled: near, spread, changeMetres } = CARS.exitLane;
   for (let e = 0; e < legs.length - 1; e++) {
     const last = legs[e] as Leg;
-    if (last.f.type.joinsZones) continue;
+    if (!isHighway(last.f.type)) continue;
     const j = junction((last.forward ? net.segB[last.seg] : net.segA[last.seg]) ?? -1);
     const side = exitSide(net, last, legs[e + 1] as Leg, j);
     if (side === 0) continue;
@@ -209,7 +226,7 @@ function planExits(net: RoadNet, legs: readonly Leg[], share: number, junction: 
     let first = e + 1;
     for (let i = e; i >= 0; i--) {
       const l = legs[i] as Leg;
-      if (l.f.type.joinsZones || l.exit || beyond >= starts) break;
+      if (!isHighway(l.f.type) || l.exit || beyond >= starts) break;
       const on = lanesOneWay(net, l.seg);
       l.exit = { offset: laneOffset(l.f.type, l.forward, side > 0 ? on - 1 : 0), beyond, starts, settled };
       first = i;

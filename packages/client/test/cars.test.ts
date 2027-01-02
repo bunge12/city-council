@@ -6,12 +6,12 @@
 // speeding up and braking, a lane of each road, and a gap behind the car
 // ahead.
 import { describe, expect, it } from "vitest";
-import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, creditMilestones, fundCity, hashState, segmentEnds, segmentTypeId, step, submit, terrainOf, unlockMilestone, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
+import { OUTSIDE_DESTINATION, ROAD_TYPES, TRAFFIC_BALANCE, TRIP_HOME, createState, creditMilestones, draftRoundabout, fundCity, planItems, hashState, segmentEnds, segmentTypeId, step, submit, terrainOf, unlockMilestone, type TripPopsMany, type TripQueryRefusal } from "@city-council/sim";
 import { drawnVehicles, drivenCars, generator, pairTrucks, pickPairs, pickWeighted, type PairCars } from "../src/cars/pick";
 import { createTrafficCars, freshJunctionFields, stretchesInView, frontageOf, holdAtJunctions, junctionControl, keepGaps, lightAt, viewRadiusFor, type Car, type CarsView, type JunctionControl } from "../src/cars/traffic-cars";
 import { carPath, distanceAt, laneOffset, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
 import { CARS, CAR_COUNTS } from "../src/render/config";
-import { junctionAt, liveRoadSegment, segPath, type RoadNet } from "../src/render/road-geometry";
+import { junctionAt, liveRoadSegment, roadTypeOf, segPath, type RoadNet } from "../src/render/road-geometry";
 import { SimHost } from "../src/protocol/host";
 import { SimMirror } from "../src/protocol/mirror";
 import { memoryTransportPair } from "../src/protocol/transport";
@@ -399,6 +399,68 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
       for (const p of at) expect(p.side).toBeCloseTo(laneOffset(roadType("highway"), true, 2), 3);
     });
 
+    it.each(["highway", "highwayOneWay"])("takes the ramp for the exit of a %s that bends away while the ramp runs on straighter", (type) => {
+      const on = { x: 5200, z: 2067 };
+      const ramp = { x: 5100, z: 2260 };
+      const { net, piece } = roadsFrom([
+        { from, to: exit, type },
+        { from: exit, to: on, type },
+        { from: exit, to: ramp, type: "highwayRamp" },
+      ]);
+      const lanes = drivingLanes(type);
+      for (const lane of [0.1, 0.5, 0.9]) {
+        const own = lanes[Math.floor(lane * lanes.length)] ?? 0;
+        for (const [to, want] of [[ramp, lanes.at(-1) ?? 0], [on, own]] as const) {
+          const path = carPath(net, [piece(from, exit, 20), piece(exit, to, 20)], flat, lane, { junction: (n) => junctionAt(net, n) });
+          const near = sides(path).filter((p) => p.left > 20 && p.left <= CARS.exitLane.settled);
+          expect(near.length).toBeGreaterThan(3);
+          for (const p of near) expect(p.side).toBeCloseTo(want, 3);
+        }
+      }
+    });
+
+    it("keeps a car's lane round a roundabout, which has no exit lane", () => {
+      const state = createState(2026);
+      fundCity(state, 1_000_000_000);
+      const [x, z] = [4400, 4700];
+      let seq = 0;
+      const send = (type: string, payload: unknown) => {
+        const result = submit(state, { seq: ++seq, playerId: "p1", type, payload });
+        expect(result.ok ? "" : result.reason).toBe("");
+        step(state);
+      };
+      for (const [dx, dz] of [[250, 0], [0, 250], [-250, 0], [0, -250]] as const) send("BuildRoad", { from: { x, z }, to: { x: x + dx, z: z + dz }, type: "avenue" });
+      const draft = draftRoundabout(state, x, z);
+      if (!draft.ok) throw new Error(draft.reason);
+      send("CreatePlan", { name: "Ring" });
+      const plan = state.plans.planFlags.length - 1;
+      send("AddPlanItems", { plan, items: draft.items });
+      send("BuildPlan", { plan, items: planItems(state.plans, plan) });
+      while (state.pending.length > 0) step(state);
+      const net = state.roads as RoadNet;
+      const live = Array.from(net.segFlags.keys()).filter((seg) => liveRoadSegment(net, seg));
+      const ring = live.filter((seg) => roadTypeOf(net, seg).kind === "roundabout");
+      expect(ring.length).toBeGreaterThan(3);
+      // Half round the ring from one of its pieces, then off it.
+      const pieces: PathPiece[] = [];
+      let node = net.segA[ring[0] ?? 0] ?? 0;
+      for (let k = 0; k < ring.length / 2; k++) {
+        const seg = ring.find((q) => net.segA[q] === node) ?? -1;
+        pieces.push({ seg, from: 0, to: segPath(net, seg).length, speed: 10 });
+        node = net.segB[seg] ?? -1;
+      }
+      const arm = live.find((q) => !ring.includes(q) && (net.segA[q] === node || net.segB[q] === node));
+      if (arm !== undefined) {
+        const length = segPath(net, arm).length;
+        pieces.push(net.segA[arm] === node ? { seg: arm, from: 0, to: length, speed: 10 } : { seg: arm, from: length, to: 0, speed: 10 });
+      }
+      const radius = (lane: number) => {
+        const path = carPath(net, pieces, flat, lane, { junction: (n) => junctionAt(net, n) });
+        return Math.hypot((path.x[3] ?? 0) - x, (path.z[3] ?? 0) - z);
+      };
+      expect(Math.abs(radius(0.1) - radius(0.9))).toBeGreaterThan(2);
+    });
+
     it("lets cars in from the other lanes one at a time, so none drives through another", () => {
       const { net, piece } = city("highway", right);
       const pieces = [piece(from, on, 50), piece(on, exit, 50), piece(exit, right, 30)];
@@ -429,6 +491,34 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
       expect(nearest).toBeGreaterThan(2);
       // Nobody stops on the highway for it.
       expect(slowest).toBeGreaterThan(0.1);
+    });
+
+    it("never has two cars all but level stop for each other while one moves over", () => {
+      const { net, piece } = city("highway", right);
+      const pieces = [piece(from, on, 30), piece(on, exit, 30), piece(exit, right, 30)];
+      const car = (id: number, lane: number, metres: number): Car => {
+        const path = carPath(net, pieces, flat, lane, { junction: (n) => junctionAt(net, n) });
+        const seconds = secondsAt(path, metres);
+        const at = placeAt(path, seconds, { x: 0, y: 0, z: 0, heading: 0, seg: -1 });
+        return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
+      };
+      for (const into of [5, 15, 30, 45]) {
+        for (const back of [-0.1, -0.05, 0, 0.05, 0.1]) {
+          const mover = car(1, 0.4, 0);
+          const start = (mover.path.moves[0]?.from ?? 0) + into;
+          const pair = [car(1, 0.4, start), car(2, 0.99, start - back)];
+          let slowest = Infinity;
+          for (let t = 0; t < 3; t += 1 / 30) {
+            keepGaps(pair, 1 / 30);
+            for (const c of pair) {
+              c.seconds += c.rate / 30;
+              placeAt(c.path, c.seconds, c.at);
+              slowest = Math.min(slowest, c.rate);
+            }
+          }
+          expect(slowest).toBeGreaterThan(0.3);
+        }
+      }
     });
 
     it("leaves from the leftmost lane only where the ramp itself is on the left of a one-way highway", () => {
