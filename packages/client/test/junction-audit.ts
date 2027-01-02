@@ -63,7 +63,7 @@ function heightOn(t: Tri, x: number, z: number): number | undefined {
 }
 
 /** How far (x, z) lies inside polygon `ring`, or 0 outside it. */
-function depthIn(ring: readonly number[], x: number, z: number): number {
+export function depthIn(ring: readonly number[], x: number, z: number): number {
   let inside = false;
   let near = Infinity;
   for (let i = 0, n = ring.length - 2; i < ring.length; n = i, i += 2) {

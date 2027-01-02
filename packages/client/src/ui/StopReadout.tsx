@@ -1,5 +1,6 @@
 import type { StopPreview } from "../tools/stop-tool";
 import { formatMoneyShort } from "./format";
+import { formatPeople } from "./line-rows";
 import { shownRoadType } from "../protocol/road-types-shown";
 import { useStopHover, useStopToolHover } from "./store";
 
@@ -9,6 +10,12 @@ const OFFSET = 18;
 /** What a stop says of its lines, by name (`linesAt`): its readout and the bulldozer's tag both ask here. */
 export function stopLinesText(names: readonly string[]): string {
   return names.length === 0 ? "No bus line stops here yet" : `Lines: ${names.join(", ")}`;
+}
+
+/** The people using a stop a day, in words (M6-17): "1,240 get on and 1,190 get off a day", and those changing lines there where any do. */
+export function stopDayText(day: { on: number; off: number; change: number }): string {
+  const text = `${formatPeople(day.on)} get on and ${formatPeople(day.off)} get off a day`;
+  return day.change >= 0.5 ? `${text}, ${formatPeople(day.change)} change lines` : text;
 }
 
 /** The name of road type `type`, as the tray gives it. */
@@ -60,7 +67,7 @@ export function StopToolReadout() {
   );
 }
 
-/** Next to the cursor over a bus stop while no tool is on (M6-05): the road it serves, which ways, and its lines. */
+/** Next to the cursor over a bus stop while no tool is on (M6-05): the road it serves, which ways, its lines and its riders (M6-17). */
 export function StopReadout() {
   const hover = useStopHover((s) => s.hover);
   if (!hover) return null;
@@ -73,6 +80,11 @@ export function StopReadout() {
       <div className="lines" id="stop-lines">
         {stopLinesText(hover.lines)}
       </div>
+      {hover.day && (
+        <div className="riders" id="stop-riders" data-on={String(hover.day.on)} data-off={String(hover.day.off)} data-change={String(hover.day.change)}>
+          {stopDayText(hover.day)}
+        </div>
+      )}
     </div>
   );
 }

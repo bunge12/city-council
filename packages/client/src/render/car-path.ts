@@ -99,6 +99,8 @@ export interface CarPathOptions {
   accel?: number;
   /** Real metres a second squared a car brakes at. */
   brake?: number;
+  /** How far right of a road's centre line it keeps, facing the way it drives, in place of the lane `lane` picks: a bus's (M6-14). */
+  offsetOf?: (type: RoadType, forward: boolean) => number;
 }
 
 /** One piece of a path as laid out: the stretch of its segment driven, its lane and its speed. */
@@ -275,13 +277,14 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
       forward,
       start: Math.max(0, Math.min(f.length, piece.from)),
       end: Math.max(0, Math.min(f.length, piece.to)),
-      own: laneOffset(type, forward, Math.floor(share * lanes)),
+      own: options.offsetOf ? options.offsetOf(type, forward) : laneOffset(type, forward, Math.floor(share * lanes)),
       speed: piece.speed > 0 ? piece.speed : Infinity,
       height: heightOf(f),
       exit: null,
     };
   });
-  if (options.junction) planExits(net, legs, share, options.junction);
+  // A vehicle with a place of its own across the road, a bus, keeps it: that is the lane by the kerb already.
+  if (options.junction && !options.offsetOf) planExits(net, legs, share, options.junction);
 
   /**
    * The taper a car crosses from leg `a` to leg `b`, or null where there is none whose lines carry its lane on: its

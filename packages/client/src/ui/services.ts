@@ -22,6 +22,7 @@ import type { LandmarkToolController } from "../tools/landmark-tool";
 import type { StopToolController } from "../tools/stop-tool";
 import type { LineToolController } from "../tools/line-tool";
 import type { LineRoutes } from "../tools/line-routes";
+import type { TransitUse } from "../tools/transit-use";
 import type { PlanDrafter } from "../tools/plan-mode";
 
 /** What a download wrote, for the page and Playwright. */
@@ -70,6 +71,8 @@ export interface AppServices {
   lineTool: LineToolController;
   /** The way each bus line runs on the copy's roads, for its length (M6-06). */
   lineRoutes: LineRoutes;
+  /** Who rides the bus lines and uses the stops, as the last landing left it (M6-17). */
+  transitUse: TransitUse;
   /** The interchange tool's input handling (M5.6-13). Its state is in the UI store too. */
   interchangeTool: InterchangeToolController;
   /** The roundabout tool's input handling (M5.6-16). Its state is in the UI store too. */

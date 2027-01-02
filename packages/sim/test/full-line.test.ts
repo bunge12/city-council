@@ -16,7 +16,7 @@ import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, assignmentInput, runAssignment } from "../src/traffic/assign";
 import { tripZonesOf } from "../src/traffic/trips";
 import { busNetworkOf } from "../src/transit/bus-trips";
-import { checkLineCrowds, crowdFactor, lineCrowding, lineExtraWait } from "../src/transit/crowding";
+import { checkLineCrowds, crowdFactor, lineCrowding, lineExtraWait, lineLoad } from "../src/transit/crowding";
 import { lineWait } from "../src/transit/line-paths";
 import { cloneState } from "../src/state";
 import { avenueMorning, busTown, days, line, send, type Town } from "./bus-town";
@@ -131,6 +131,26 @@ describe("a full line (M6-10)", () => {
     days(roomy, 2);
     BUS.capacity.value = SEATS;
     expect(Math.abs((state.linePaths.riders[0] ?? 0) - (roomy.linePaths.riders[0] ?? 0))).toBeLessThan(0.05 * (roomy.linePaths.riders[0] ?? 0));
+  });
+
+  it("reads a line's load against its capacity as the landing left it, and follows a change of buses at once", () => {
+    const state = cloneState(jammed.state);
+    expect(lineLoad(state, 0)).toBeNull();
+    line(state, jammed.stops, 4);
+    expect(lineLoad(state, 0)).toBeNull();
+    days(state, 2);
+    const landed = lineLoad(state, 0);
+    if (!landed) return expect.fail("no load after a landing");
+    expect(landed.crowding).toBe(lineCrowding(state, 0));
+    expect(landed.extraWait).toBe(lineExtraWait(state, 0));
+    expect(landed.load / landed.capacity).toBeCloseTo(landed.crowding, 3);
+    // Ten times the buses: the same riders, ten times the room, before any landing. State keeps what the landing gave.
+    send(state, "SetLineBuses", { line: 0, buses: 40 });
+    const more = lineLoad(state, 0);
+    expect(more?.load).toBe(landed.load);
+    expect(more?.capacity).toBeGreaterThan(9.8 * landed.capacity);
+    expect(more?.crowding).toBeLessThan(landed.crowding / 9.8);
+    expect(lineExtraWait(state, 0)).toBe(landed.extraWait);
   });
 
   it("adds the extra wait at every boarding of the full line, the first and a change", () => {

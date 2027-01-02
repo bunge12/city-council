@@ -8,6 +8,7 @@ import { CityMenu } from "./CityMenu";
 import { DebugPanel } from "./DebugPanel";
 import { BulldozeTag } from "./BulldozeTag";
 import { BuildingReadout } from "./BuildingReadout";
+import { BusPanel } from "./BusPanel";
 import { CarPanel } from "./CarPanel";
 import { EditReadout } from "./EditReadout";
 import { ServicesContext, useServices, useSim } from "./hooks";
@@ -20,6 +21,7 @@ import { shortcutFor, toggledSpeed } from "./shortcuts";
 import { LandValueLegend, LandValueReadout } from "./LandValue";
 import { BudgetLegend, BudgetReadout } from "./Budget";
 import { TrafficLegend, TrafficPanel, TrafficReadout } from "./Traffic";
+import { StopPanel, TransitLegend, TransitReadout } from "./Transit";
 import { BottleneckList } from "./Bottlenecks";
 import { BudgetPanel } from "./BudgetPanel";
 import { RoadBuilder } from "./RoadBuilder";
@@ -29,7 +31,7 @@ import { LinePanel } from "./LinePanel";
 import { LineMarks, LineToolReadout } from "./LineReadout";
 import { OverlayBar } from "./OverlayBar";
 import { PlanPanel } from "./PlanPanel";
-import { closeInfoViews, closeOverlay, setBottlenecks, setPanel, showCar, toggleBudget, toggleBuilder, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
+import { closeInfoViews, closeOverlay, setBottlenecks, setPanel, showBus, showCar, toggleBudget, toggleBuilder, toggleDebug, toggleLog, toggleOverlay, toggleStats, toggleUnderground, useUi } from "./store";
 import { Compass } from "./Compass";
 import { CityStatus, GameClock, SettingsMenu, TopBar } from "./TopBar";
 import { PANEL_ELEMENTS, escapeTarget, type PanelId } from "./windows";
@@ -193,6 +195,10 @@ function useShortcuts(): void {
             showCar(null);
             return;
           }
+          if (top === "bus") {
+            showBus(null);
+            return;
+          }
           if (top !== null && top !== "tool") {
             setPanel(top, false);
             refocus(top);
@@ -228,8 +234,11 @@ function Shell() {
         <TrafficLegend />
         <BottleneckList />
         <TrafficPanel />
+        <TransitLegend />
+        <StopPanel />
         <PlanPanel />
         <CarPanel />
+        <BusPanel />
         <Notes />
       </div>
       {/* Top right: settings and statistics, and the panels they open, under their buttons. */}
@@ -266,6 +275,7 @@ function Shell() {
       <LandValueReadout />
       <BudgetReadout />
       <TrafficReadout />
+      <TransitReadout />
     </>
   );
 }

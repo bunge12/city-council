@@ -84,6 +84,7 @@ export const OVERLAY_ICONS: Record<string, LucideIcon> = {
   landValue: Gem,
   budget: BadgeDollarSign,
   traffic: CarFront,
+  transit: BusFront,
 };
 
 export const ICONS = {
