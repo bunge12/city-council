@@ -1768,10 +1768,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     return id < 0 ? -1 : stationStopOf(mirror.state.stops as StopState, id);
   }
   /** Whether a building stands along `ray` nearer than `limit`. A bus station does not: its lanes and its people are in the open under its canopies. */
-  const behindBuilding = (ray: Ray, limit: number): boolean => {
-    const id = view.pickBuilding(ray, limit);
-    return id >= 0 && stationOf(id) < 0;
-  };
+  const behindBuilding = (ray: Ray, limit: number): boolean => view.pickBuilding(ray, limit, (id) => stationOf(id) >= 0) >= 0;
   /** What the stop tool is over with the pointer at screen point `p` and `ground` under it. */
   const stopHoverAt = (ground: { x: number; z: number } | null, p: { x: number; y: number } | null): StopHover => ({ ground, segment: p ? segmentAt(p) : -1, deck: p ? segmentAt(p, -1, true) : -1 });
   /**

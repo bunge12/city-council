@@ -81,12 +81,27 @@ describe("the theme's station yards", () => {
 
 describe("assignBays", () => {
   it("gives every line its own bay by id, a second call a free one, and shares a line's own when none is left", () => {
-    const call = (line: number, hop: number) => ({ line, hop, stop: 9 });
+    const call = (line: number, hop: number) => ({ line, made: line, hop, stop: 9 });
     const bays = assignBays([call(0, 0), call(0, 3), call(2, 1), call(5, 0), call(5, 2)], () => 4);
     expect([[0, 0], [2, 1], [5, 0], [0, 3], [5, 2]].map(([l, h]) => bays.get(callId(l ?? 0, h ?? 0)))).toEqual([0, 1, 2, 3, 2]);
   });
+  it("moves no one when a line comes or goes, and gives a new line a free bay before a second call's", () => {
+    const call = (line: number, hop: number, made = line) => ({ line, made, hop, stop: 9 });
+    const kept = new Map<string, number>();
+    const at = (calls: ReturnType<typeof call>[]) => {
+      const bays = assignBays(calls, () => 4, kept);
+      return calls.map((c) => bays.get(callId(c.line, c.hop)));
+    };
+    expect(at([call(0, 0), call(1, 0), call(1, 2)])).toEqual([0, 1, 2]);
+    expect(at([call(1, 0), call(1, 2)])).toEqual([1, 2]);
+    expect(at([call(1, 0), call(1, 2), call(3, 0), call(4, 0)])).toEqual([1, 2, 0, 3]);
+    // No bay left: the second call gives its up to a line that has none, and shares its own.
+    expect(at([call(1, 0), call(1, 2), call(3, 0), call(4, 0), call(5, 0)])).toEqual([1, 1, 0, 3, 2]);
+    // Another line under an old one's id is a new line.
+    expect(at([call(1, 0), call(3, 0, 99), call(4, 0)])).toEqual([1, 0, 3]);
+  });
   it("puts six lines in six bays", () => {
-    const bays = assignBays([0, 1, 2, 3, 4, 5].map((line) => ({ line, hop: 0, stop: 1 })), () => 6);
+    const bays = assignBays([0, 1, 2, 3, 4, 5].map((line) => ({ line, made: line, hop: 0, stop: 1 })), () => 6);
     expect(new Set(bays.values()).size).toBe(6);
   });
 });
@@ -143,6 +158,37 @@ describe("buses at a station", () => {
         }
       }
     }
+  });
+
+  it.each([-40, -24, -8, 0, 8, 16, 24, 40])("drive between the station and a kerb stop %i m along the same road without a jump", (off) => {
+    const ids: number[] = [];
+    const close = busTown({
+      buses: [1, 1],
+      before(state, send) {
+        // The stop first: one may not be placed this near a stop that stands.
+        send("PlaceStop", { x: X1 + 120 + off, z: Z0 });
+        ids.push(state.stops.flags.length - 1, placeStation(state, send, "busStation12", X1 + 120, Z0 + 20));
+        expect(Math.abs((state.stops.x[ids[1] ?? 0] ?? 0) - X1 - 120)).toBeLessThan(6);
+        const [kerb, station] = ids as [number, number];
+        send("CreateLine", { stops: [1, station, kerb] });
+        send("CreateLine", { stops: [1, kerb, station] });
+      },
+    });
+    const buses = createBuses({ state: () => close, terrain: () => terrain, stopAt: () => null, stationAt: (id) => siteOf(close, id) }, LENGTH);
+    for (let k = 0; k < 200; k++) buses.update(VIEW);
+    const was = new Map<number, Bus>();
+    let worst = 0;
+    for (let t = 0; t < 400; t += FRAME) {
+      buses.update({ ...VIEW, clock: FRAME });
+      for (const line of [2, 3]) {
+        const bus = buses.bus(busId(line, 0));
+        const p = was.get(line);
+        if (bus && p) worst = Math.max(worst, Math.hypot(bus.x - p.x, bus.z - p.z));
+        if (bus) was.set(line, { ...bus });
+      }
+    }
+    expect(was.size).toBe(2);
+    expect(worst).toBeLessThan(1.3);
   });
 
   it("is no station for a stop at the kerb, and its door is on its own side of the road", () => {

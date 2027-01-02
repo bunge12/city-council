@@ -92,6 +92,13 @@ export function previewStation(city: City, payload: PlaceBusStationPayload, plan
   return { ...same, ok: true, price: p.price, refusal: p.refusal, reason: null, cells, corners: p.corners, stop: { x: p.stop.x, z: p.stop.z } };
 }
 
+/** Whether two lots on one side of a road share frontage. */
+function overlap(a: StationPreview, b: StationPreview): boolean {
+  const [p, q] = [a.payload, b.payload];
+  const wide = (v: StationPreview): number => busStationKind(v.station)?.width ?? 0;
+  return p.segment === q.segment && p.side === q.side && p.place < q.place + wide(b) && q.place < p.place + wide(a);
+}
+
 /** What the controller needs from the page. */
 export interface StationToolHost {
   get(): RoadToolState & StationToolState;
@@ -162,8 +169,14 @@ export class StationToolController {
     const city = this.host.city();
     const payload = this.payloadAt(hover);
     if (!city || !payload) return null;
-    const key = `${this.host.version()},${money},${payload.station},${payload.segment},${payload.side},${payload.place}`;
-    if (key !== this.memo.key) this.memo = { key, preview: previewStation(city, payload, this.host.plan(payload)) };
+    const pending = this.host.get().stationPending;
+    const key = `${this.host.version()},${money},${payload.station},${payload.segment},${payload.side},${payload.place},${pending.map((p) => p.id).join(";")}`;
+    if (key !== this.memo.key) {
+      const preview = previewStation(city, payload, this.host.plan(payload));
+      // One sent onto this lot and not answered yet: a second would only be refused.
+      const taken = pending.some(({ preview: p }) => overlap(p, preview));
+      this.memo = { key, preview: taken && preview.ok ? { ...preview, ok: false, reason: "A bus station is being built here already" } : preview };
+    }
     return this.memo.preview;
   }
 

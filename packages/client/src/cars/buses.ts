@@ -193,6 +193,26 @@ export function lineRound(
   const places = hopIndices(row.stops.length, row.served, row.loop);
   const dwell = TRAFFIC_BALANCE.modes.bus.dwellSeconds.value;
   const hops: HopRun[] = [];
+  const n = row.hops.length;
+  const onSeg = (seg: number, s: number): number => Math.max(0, Math.min(net.segLength[seg] ?? 0, s));
+  /**
+   * Metres along its segment a bus stands at the kerb where hop `h` ends, and so where the next hop sets out. Past the
+   * stop, or short of it, where a station stands so close on the same road that the way out of its yard meets the road
+   * beyond the stop, or the way in leaves it before: a bus drives on and never back.
+   */
+  const kerb = (h: number): number => {
+    const path = row.hops[h]?.path ?? [];
+    const edge = path[path.length - 1] ?? 0;
+    const [seg, forward] = [edge >> 1, (edge & 1) === 0];
+    const dir = forward ? 1 : -1;
+    let s = standsAt(stop(places[h]?.[1] ?? 0), forward, net.segLength[seg] ?? 0, busLength);
+    const leave = path.length === 1 ? bay((h + n - 1) % n)?.leave(forward) : undefined;
+    if (leave) s = dir * Math.max(dir * s, dir * onSeg(seg, leave.at + dir * leave.round) + CARS.leastPiece);
+    const next = row.hops[(h + 1) % n]?.path ?? [];
+    const enter = next.length === 1 && next[0] === edge ? bay((h + 1) % n)?.enter(forward) : undefined;
+    if (enter) s = dir * Math.min(dir * s, dir * onSeg(seg, enter.at - dir * enter.round) - CARS.leastPiece);
+    return onSeg(seg, s);
+  };
   let start = 0;
   let gone = false;
   row.hops.forEach((hop, h) => {
@@ -220,10 +240,11 @@ export function lineRound(
         leave = out.leave(forward);
         from = onRoad(leave.at + dir * leave.round);
       } else if (i === 0) {
-        from = standsAt(stop(a), forward, length, busLength);
+        // On from where the last hop stood.
+        from = before[before.length - 1] === edge ? kerb((h + n - 1) % n) : standsAt(stop(a), forward, length, busLength);
         // Where the last hop came in the other way the line turns back: on a little, and round.
         if (before[before.length - 1] === (edge ^ 1)) {
-          const stood = standsAt(stop(a), !forward, length, busLength);
+          const stood = kerb((h + n - 1) % n);
           from = Math.max(0, Math.min(length, stood + (forward ? -1 : 1) * BUSES.turnAhead));
           pieces.push({ seg, from: stood, to: from, speed: v });
         }
@@ -232,11 +253,12 @@ export function lineRound(
       if (i === last && into) {
         enter = into.enter(forward);
         to = onRoad(enter.at - dir * enter.round);
-      } else if (i === last) to = standsAt(stop(b), forward, length, busLength);
-      // Between a station and a stop close by on one road, a bus still drives on and never back.
-      if ((leave || enter) && i === last && (to - from) * dir < CARS.leastPiece) {
-        if (enter) from = onRoad(to - dir * CARS.leastPiece);
-        else to = onRoad(from + dir * CARS.leastPiece);
+      } else if (i === last) to = kerb(h);
+      // Into a yard close by: straight from another's, or after a turn round, which is then made further on.
+      if (enter && i === last && (to - from) * dir < CARS.leastPiece) {
+        from = onRoad(to - dir * CARS.leastPiece);
+        const turn = i === 0 ? pieces[0] : undefined;
+        if (turn) turn.to = from;
       }
       pieces.push({ seg, from, to, speed: v });
     }
@@ -338,6 +360,8 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
   let seen: readonly unknown[] = [];
   let seenSpeeds: readonly unknown[] = [];
   let roads = 0;
+  /** The bays the calls at the stations were given last (`assignBays`). */
+  const bayOf = new Map<string, number>();
   const junctions = new Map<number, Junction | null>();
 
   const junctionOf = (net: RoadNet, node: number): Junction | null => {
@@ -380,10 +404,10 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       if (!row) continue;
       hopIndices(row.stops.length, row.served, row.loop).forEach(([, b], hop) => {
         const stop = row.stops[b] ?? -1;
-        if (hop < row.hops.length && siteOf(stop)?.seg === row.placeSeg[b]) calls.push({ line, hop, stop });
+        if (hop < row.hops.length && siteOf(stop)?.seg === row.placeSeg[b]) calls.push({ line, made: row.made, hop, stop });
       });
     }
-    const bays = assignBays(calls, (stop) => siteOf(stop)?.bays.length ?? 0);
+    const bays = assignBays(calls, (stop) => siteOf(stop)?.bays.length ?? 0, bayOf);
     for (let line = 0; line < state.lines.flags.length; line++) {
       const buses = state.lines.buses[line] ?? 0;
       const row = buses > 0 ? linePathOf(s, line) : null;
@@ -640,6 +664,7 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       roads++;
       junctions.clear();
       runs = new Map();
+      bayOf.clear();
       list = [];
       near = [];
       kept = null;

@@ -114,6 +114,8 @@ export function stationSite(host: StationHost, id: number, yardOf: (typeId: stri
 /** One call of a line's round at a station: the hop that ends there. */
 export interface BayCall {
   line: number;
+  /** The line's identity (`LinePathRow.made`), since another line may take its id. */
+  made: number;
   hop: number;
   stop: number;
 }
@@ -121,33 +123,61 @@ export interface BayCall {
 export const callId = (line: number, hop: number): number => line * 4096 + hop;
 
 /**
- * The bay each call stands in, by `callId`, of the `count(stop)` at its station. Every line has one of its own, in the
- * order of their ids, and a line that calls twice a round, once each way, takes a second where one is left, or shares
- * its own. `calls` are in the order of their lines.
+ * The bay each call stands in, by `callId`, of the `count(stop)` at its station. Every line has one of its own, and a
+ * line that calls twice a round, once each way, takes a second where one is left, or shares its own. `calls` are in
+ * the order of their lines. `kept` is the bays given last time, and is brought up to date: a call keeps the one it
+ * had, so a line that comes or goes moves no other line's buses.
  */
-export function assignBays(calls: readonly BayCall[], count: (stop: number) => number): Map<number, number> {
+export function assignBays(calls: readonly BayCall[], count: (stop: number) => number, kept: Map<string, number> = new Map()): Map<number, number> {
   const out = new Map<number, number>();
-  const own = new Map<string, number>();
-  const taken = new Map<number, number>();
-  const later: BayCall[] = [];
-  for (const c of calls) {
-    const key = `${c.stop}/${c.line}`;
-    const bays = count(c.stop);
-    if (bays < 1) continue;
-    if (own.has(key)) {
-      later.push(c);
-      continue;
-    }
-    const n = taken.get(c.stop) ?? 0;
-    taken.set(c.stop, n + 1);
-    own.set(key, n % bays);
-    out.set(callId(c.line, c.hop), n % bays);
+  const given = new Map<string, number>();
+  const taken = new Map<number, Set<number>>();
+  const nth = new Map<string, number>();
+  const first: { call: BayCall; key: string }[] = [];
+  const later: { call: BayCall; key: string; own: string }[] = [];
+  for (const call of calls) {
+    if (count(call.stop) < 1) continue;
+    const line = `${call.stop}/${call.line}/${call.made}`;
+    const n = nth.get(line) ?? 0;
+    nth.set(line, n + 1);
+    if (n === 0) first.push({ call, key: `${line}/0` });
+    else later.push({ call, key: `${line}/${n}`, own: `${line}/0` });
   }
-  for (const c of later) {
-    const n = taken.get(c.stop) ?? 0;
-    const free = n < count(c.stop);
-    if (free) taken.set(c.stop, n + 1);
-    out.set(callId(c.line, c.hop), free ? n : (own.get(`${c.stop}/${c.line}`) ?? 0));
+  const at = (stop: number): Set<number> => {
+    let set = taken.get(stop);
+    if (!set) taken.set(stop, (set = new Set()));
+    return set;
+  };
+  const give = (call: BayCall, key: string, bay: number): void => {
+    out.set(callId(call.line, call.hop), bay);
+    given.set(key, bay);
+    at(call.stop).add(bay);
+  };
+  /** Gives each call the bay it had, unless one before it has that now, and returns the rest. */
+  const keep = <T extends { call: BayCall; key: string }>(list: readonly T[]): T[] =>
+    list.filter(({ call, key }) => {
+      const had = kept.get(key);
+      if (had === undefined || had >= count(call.stop) || at(call.stop).has(had)) return true;
+      give(call, key, had);
+      return false;
+    });
+  /** The first bay at `stop` no call has and, where there is one, no second call had. */
+  const free = (stop: number, held: ReadonlySet<number>): number => {
+    const open = Array.from({ length: count(stop) }, (_, k) => k).filter((k) => !at(stop).has(k));
+    return open.find((k) => !held.has(k)) ?? open[0] ?? -1;
+  };
+  const heldAt = (stop: number): Set<number> => new Set(later.flatMap(({ call, key }) => (call.stop === stop ? (kept.get(key) ?? []) : [])));
+  for (const [i, { call, key }] of keep(first).entries()) {
+    const bay = free(call.stop, heldAt(call.stop));
+    give(call, key, bay >= 0 ? bay : i % count(call.stop));
   }
+  for (const { call, key, own } of keep(later)) {
+    const bay = free(call.stop, new Set());
+    if (bay >= 0) give(call, key, bay);
+    // Shared, and not kept: one of its own is taken when there is one.
+    else out.set(callId(call.line, call.hop), given.get(own) ?? 0);
+  }
+  kept.clear();
+  for (const [key, bay] of given) kept.set(key, bay);
   return out;
 }

@@ -331,7 +331,7 @@ export interface BuildingLayer {
    * one not drawn yet is skipped.
    * See building-pick.ts.
    */
-  pick(ray: Ray, limit?: number): number;
+  pick(ray: Ray, limit?: number, skip?: (id: number) => boolean): number;
   /** Counts the times a chunk's shown form changed, so a pick made on the old form is known to be stale. */
   formVersion(): number;
   /** The middle of the top of building `id`'s box as drawn, in world metres, or null. Where the bulldozer's price tag stands. */
@@ -2498,7 +2498,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       const meshes = [warmFlat, warmRisingFlat, ...[...groups.values()].map((g) => g.mesh)];
       for (const mesh of meshes) if (mesh) mesh.material = flatMaterialFor(!!mesh.geometry.getAttribute("mergedRise"));
     },
-    pick(ray, limit = Infinity) {
+    pick(ray, limit = Infinity, skip) {
       if (!root.visible) return -1;
       let best = -1;
       let bestT = limit;
@@ -2522,7 +2522,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
           if (!p) continue;
           setPickBox(probe, p, flat);
           const t = rayBoxDistance(ray, probe, bestT);
-          if (t !== null && (t < bestT || (t === bestT && id < best))) {
+          if (t !== null && (t < bestT || (t === bestT && id < best)) && !skip?.(id)) {
             best = id;
             bestT = t;
           }

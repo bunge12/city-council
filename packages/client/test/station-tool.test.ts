@@ -83,9 +83,13 @@ describe("the bus station tool", () => {
     expect(Math.max(...z)).toBeLessThan(4600);
     tool.click(at(4320, 4580));
     expect(ui().stationPending).toHaveLength(1);
+    // A second click on the lot before the sim answers sends nothing; the other side of the road is free.
+    tool.click(at(4320, 4580));
+    expect([sent.length, ui().stationNote]).toEqual([1, "A bus station is being built here already"]);
+    expect(tool.preview(at(4320, 4620))?.ok).toBe(true);
     await flush();
     expect(sent).toEqual([north?.payload]);
-    expect([ui().stationPending.length, ui().stationNote, ui().tool]).toEqual([0, null, "station"]);
+    expect([ui().stationPending.length, ui().tool]).toEqual([0, "station"]);
     expect([stopCount(state.stops), isStationStop(state.stops, 0), state.stops.x[0]]).toEqual([1, true, north?.stop?.x]);
     // On top of the one that stands now: the sim's reason, and nothing sent.
     const again = tool.preview(at(4320, 4580));

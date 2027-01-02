@@ -15,9 +15,24 @@ export function createStopSpots(state: () => Pick<WalkersState, "stops"> | null,
   let seen: unknown = null;
   const bySeg = new Map<number, number[]>();
 
+  /** The stations' spots, each worked out once while the stops stay as they are: every rider's walk asks for one. */
+  const stations = new Map<number, StopSpot>();
+  let stationsOf: unknown = null;
+
   const stop = (id: number): StopSpot | null => {
-    const station = stationOf(id);
-    if (station) return { seg: station.seg, along: station.doorAlong, stands: [], side: station.side, door: station.door };
+    const stops = state()?.stops;
+    if (stops !== stationsOf) {
+      stationsOf = stops;
+      stations.clear();
+    }
+    const known = stations.get(id);
+    if (known) return known;
+    const station = (stops?.building[id] ?? -1) >= 0 ? stationOf(id) : null;
+    if (station) {
+      const spot: StopSpot = { seg: station.seg, along: station.doorAlong, stands: [], side: station.side, door: station.door };
+      stations.set(id, spot);
+      return spot;
+    }
     const place = placeOf(id);
     if (!place) return null;
     const half = BUS_STOPS.shelter.long / 2 + 0.3;
