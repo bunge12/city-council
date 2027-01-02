@@ -9,7 +9,7 @@
 
 /** The panels that open from a button, and the tool on the dock. */
 export type PanelId = "settings" | "city" | "stats" | "trade" | "lines" | "budget" | "builder" | "log" | "debug";
-export type WindowId = PanelId | "tool" | "overlay" | "car" | "info" | "bottlenecks";
+export type WindowId = PanelId | "tool" | "overlay" | "car" | "bus" | "info" | "bottlenecks";
 
 /** The element each panel is, by id, for focus and the buttons that control it. */
 export const PANEL_ELEMENTS: Record<PanelId, string> = {

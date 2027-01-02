@@ -1602,6 +1602,44 @@ export const TRAILER_MESH = VEHICLE_MODELS.length;
 /** Half the length of the longest car, metres: how much room a car about to come in is given before its model is drawn. */
 export const LONGEST_CAR_HALF = Math.max(...CARS.models.map((m) => m.length)) / 2;
 
+/** The most buses drawn at each preset (M6-14): `street`, as buses in the street band, and `district`, as bars above it. Nearest the point looked at first. */
+export const BUS_COUNTS = {
+  low: { street: 24, district: 150 },
+  balanced: { street: 60, district: 400 },
+  high: { street: 120, district: 800 },
+} as const satisfies Record<Preset, { street: number; district: number }>;
+
+/**
+ * The buses on screen (M6-14, cars/buses.ts). They run on the cars' clock, at
+ * `CARS.carTimeScale` as cars do, and so do their waits at the stops. Metres
+ * and real seconds.
+ */
+export const BUSES = {
+  /** Real metres a second squared a bus speeds up and brakes at: gentler than a truck, for the people standing in it. */
+  accel: 2.8,
+  brake: 5,
+  /** A bus stands with its nose this far past the stop's sign. */
+  pastSign: 0.5,
+  /** A bus stands no nearer its road's end than this, where the road is long enough. */
+  fromEnd: 5,
+  /** Where a line turns back at a stop, a bus drives on this far before it turns round. */
+  turnAhead: 3,
+  /** The share of its pace a bus gains or loses to get back to its even place among its line's, after a landing or a bus more. */
+  catchUp: 0.25,
+  /** Each way from its middle to the points of its path its two ends follow, so it bends through a turn as its axles do. */
+  axle: 3.6,
+  /** Drawn within this of the point looked at, or `radiusPerHeight` for each metre of camera height. */
+  viewRadius: 1000,
+  radiusPerHeight: 3,
+  /** Most milliseconds a frame lays out paths for, past its first. */
+  layoutBudgetMs: 3,
+  /** The bar a bus is in the district band: its length, width and dark edge in CSS pixels, never shorter than a bus. */
+  bar: { long: 15, wide: 6, edge: 1.5, edgeColour: 0x14191f, lift: 1 },
+  /** The pointer picks a bus this share of its distance from the camera past its own size, and a bar within `pickPixels`. */
+  pickGrow: 0.006,
+  pickPixels: 10,
+} as const;
+
 /**
  * A route drawn on the roads (#619): a blue core on a white casing, like a
  * satnav's, with white chevrons pointing the way it is driven. Widths and

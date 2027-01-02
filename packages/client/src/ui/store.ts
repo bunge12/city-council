@@ -909,6 +909,40 @@ export const useCarPanel = create<{ car: CarCard | null; following: boolean; arr
 export function showCar(car: CarCard | null): void {
   useCarPanel.setState({ car, following: false, arrived: false, progress: null });
   useUi.setState((s) => ({ windows: stacked(s.windows, "car", car !== null) }));
+  // One vehicle's card at a time.
+  if (car !== null) showBus(null);
+}
+
+/** What the bus card shows of a bus (M6-14, ui/BusPanel.tsx). */
+export interface BusCard {
+  /** The bus's id (cars/buses.ts, `busId`), and its line's. */
+  id: number;
+  line: number;
+  /** The tick the line was made: a line made under a deleted one's id is another. */
+  made: number;
+  name: string;
+  colour: number;
+  /** Which of the line's buses it is, from 1, and how many the line runs. */
+  number: number;
+  buses: number;
+  /** The stop it is heading for, or stands at, from 1, and the stops the line's list has. */
+  stop: number;
+  stops: number;
+  standing: boolean;
+  /** The people aboard, on average over the traffic period shown (cars/buses.ts, `ridersAboard`). */
+  riders: number;
+  /** Where that stop is, or null once it is gone. */
+  at: { x: number; z: number } | null;
+}
+
+export const useBusPanel = create<{ bus: BusCard | null; following: boolean }>(() => ({ bus: null, following: false }));
+
+/** Opens the bus card on `bus`, or closes it with null, letting a followed bus go. */
+export function showBus(bus: BusCard | null): void {
+  if (bus === null && useBusPanel.getState().bus === null) return;
+  useBusPanel.setState({ bus, following: false });
+  useUi.setState((s) => ({ windows: stacked(s.windows, "bus", bus !== null) }));
+  if (bus !== null) showCar(null);
 }
 
 /**

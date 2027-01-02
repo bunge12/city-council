@@ -119,6 +119,8 @@ export interface CarsView {
   clock?: number;
   /** Whether the motion clock stands still. Then cars come into view only from the tries each answer gives (`CARS.frozenTriesPerCar`). */
   frozen?: boolean;
+  /** The buses in view, which the cars keep behind (M6-14). */
+  obstacles?: readonly RoadObstacle[];
 }
 
 /** A pop's trip a car may stand for, as `tripPopsMany` gave it, or a truck's (M5.7-15). */
@@ -914,6 +916,16 @@ export function vehicleParts(path: CarPath, metres: number, model: number, paint
   return 2;
 }
 
+/** Something on the road the cars keep behind and that keeps behind nothing itself: a bus (M6-14). `half` is half its length, `speed` real metres a second. */
+export interface RoadObstacle {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  half: number;
+  speed: number;
+}
+
 /**
  * Each car's pace for this frame. Its leader is the car ahead of it in its
  * lane going its way, within `CARS.lookAhead`. Behind it, the car drives at
@@ -933,7 +945,7 @@ export function vehicleParts(path: CarPath, metres: number, model: number, paint
  * one held at a junction is waiting its turn, not knotted, and does not count
  * towards `CARS.mostWait`.
  */
-export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64Array): void {
+export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64Array, obstacles: readonly RoadObstacle[] = []): void {
   const n = list.length;
   const cell = CARS.lookAhead;
   const cos = new Float64Array(n);
@@ -959,6 +971,8 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
   const rate = new Float64Array(n);
   const leader = new Int32Array(n);
   const ahead = new Int32Array(n).fill(-1);
+  // Held by an obstacle: the cars behind it wait for it as for a light, since it always moves on.
+  const behind = new Uint8Array(n);
   for (let k = 0; k < n; k++) {
     const c = list[k] as Car;
     const hx = cos[k] ?? 1;
@@ -976,6 +990,19 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
       const room = Math.max(0, gap - CARS.stopShort - f * seconds);
       const want = gap < CARS.stopShort ? 0 : Math.min((gap - CARS.stopShort) / CARS.relax, Math.sqrt(2 * brakeOf(c.model) * room));
       rate[k] = Math.min(1, want / f);
+    }
+    for (const o of obstacles) {
+      const dx = o.x - c.at.x;
+      const dz = o.z - c.at.z;
+      const along = dx * hx + dz * hz;
+      if (along < ((half[k] ?? 0) + o.half) / 2 || along > CARS.lookAhead) continue;
+      if (Math.abs(dz * hx - dx * hz) > CARS.laneTolerance || Math.abs(o.y - c.at.y) > 3) continue;
+      if (hx * Math.cos(o.heading) + hz * Math.sin(o.heading) < CARS.straightCos) continue;
+      const gap = along - (half[k] ?? 0) - o.half;
+      const want = gap < CARS.minGap ? 0 : Math.max(0, o.speed + (gap - CARS.minGap - o.speed * CARS.headway) / CARS.relax);
+      if (want / f >= (rate[k] ?? 1)) continue;
+      rate[k] = want / f;
+      behind[k] = 1;
     }
     if (c.waited >= CARS.mostWait) continue;
     let best = -1;
@@ -1015,7 +1042,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
     for (let depth = 0; depth < n && m >= 0; depth++) {
       const known = queued[m] ?? -1;
       if (known >= 0) return known === 1;
-      if ((stops?.[m] ?? Infinity) < Infinity) return true;
+      if ((stops?.[m] ?? Infinity) < Infinity || behind[m] === 1) return true;
       m = ahead[m] ?? -1;
     }
     return false;
@@ -1612,7 +1639,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const driven = view.running ? moved : 0;
       // Move every car on, on its own clock, taking turns at junctions, at its pace behind the car ahead.
       clock += driven;
-      keepGaps(list, driven, holdAtJunctions(list, driven, clock, controlOf));
+      keepGaps(list, driven, holdAtJunctions(list, driven, clock, controlOf), view.obstacles);
       const out = radius + CARS.leaveMargin;
       const kept: Car[] = [];
       for (const car of list) {

@@ -185,6 +185,19 @@ export function drivingOffsets(type: RoadType, forward: boolean): number[] {
   return pick.map((s) => (sign * (s.from + s.to)) / 2).sort((a, b) => a - b);
 }
 
+/**
+ * How far right of the centre line, facing the way it drives, a bus keeps (M6-14): the middle of the bus lane that
+ * way, the one nearest the kerb of several, or else of the lane nearest the kerb.
+ */
+export function busOffset(type: RoadType, forward: boolean): number {
+  const want: LaneDirection = forward ? "forward" : "backward";
+  const own = stripsOf(type).filter((s) => s.bus === want);
+  const sign = forward ? 1 : -1;
+  if (own.length > 0) return Math.max(...own.map((s) => (sign * (s.from + s.to)) / 2));
+  const lanes = drivingOffsets(type, forward);
+  return lanes[lanes.length - 1] ?? 0;
+}
+
 /** The centre of each lane on a road of `type`, as offsets, left to right, with its direction. */
 export function laneCentres(type: RoadType): { offset: number; direction: LaneDirection }[] {
   return stripsOf(type)

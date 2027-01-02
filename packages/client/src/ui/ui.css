@@ -3315,3 +3315,10 @@ kbd {
 .line-tool-readout .detail {
   color: var(--ink-soft);
 }
+
+/* The bus card (M6-14): its line's colour beside the line's name. */
+#bus-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
