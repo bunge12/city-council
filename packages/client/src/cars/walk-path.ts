@@ -477,6 +477,6 @@ function timed(xs: number[], ys: number[], zs: number[], segs: number[], marks: 
   const dist = new Float64Array(n);
   for (let i = 1; i < n; i++) dist[i] = (dist[i - 1] ?? 0) + Math.hypot((xs[i] ?? 0) - (xs[i - 1] ?? 0), (zs[i] ?? 0) - (zs[i - 1] ?? 0));
   const length = n > 0 ? (dist[n - 1] ?? 0) : 0;
-  const crossings: Crossing[] = marks.map((m) => ({ node: m.node, from: m.seg, to: m.seg, entry: dist[m.entry] ?? 0, exit: dist[m.exit] ?? 0 }));
+  const crossings: Crossing[] = marks.map((m) => ({ node: m.node, from: m.seg, to: m.seg, line: dist[m.entry] ?? 0, entry: dist[m.entry] ?? 0, exit: dist[m.exit] ?? 0 }));
   return { x: Float64Array.from(xs), y: Float64Array.from(ys), z: Float64Array.from(zs), dist, time: dist.map((d) => d / speed), seg: Int32Array.from(segs), length, duration: length / speed, crossings, moves: [] };
 }

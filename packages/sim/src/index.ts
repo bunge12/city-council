@@ -530,6 +530,7 @@ export {
   type LinePathState,
 } from "./transit/line-paths";
 export { checkBusTrips, createBusTrips, hopRiders, type BusTripState } from "./transit/bus-trips";
+export { bikeTrips, checkBikeTrips, createBikeTrips, type BikeTripState } from "./traffic/cycling";
 export { checkLineCrowds, createLineCrowds, lineCrowding, lineExtraWait, lineLoad, type LineCrowdState, type LineLoad } from "./transit/crowding";
 export { NO_COMPENSATION, applyExpropriationDelta, checkExpropriations, compensationFor, expropriationDelta, expropriationTicks } from "./economy/compensation";
 export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from "./economy/compensation";
