@@ -257,12 +257,13 @@ export function withoutBusTrips<T extends object>(state: T, version?: number): T
 }
 
 /**
- * `state` with what version 69 (M6-12, #1066) added taken out, at
+ * `state` with what version 69 (M6-12, #1066) and later added taken out, at
  * `version`: the transit fares line, the transit operating line, the
- * fare and the money by line. Leaves a budget that has none as it is.
+ * fare and the money by line, and the bikes (`withoutBikeTrips`). Leaves a
+ * budget that has none as it is.
  */
 export function withoutFares<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...(withoutBikeTrips(state) as Loose) };
   if (version !== undefined) out["version"] = version;
   const budget = out["budget"] as Loose | undefined;
   if (budget && "fare" in budget) {
@@ -289,7 +290,7 @@ export function withoutLineCrowds<T extends object>(state: T, version?: number):
 
 /**
  * `state` with what version 68 (M6-23, #1079) and later added taken out,
- * at `version`: each stop's station building, and the fares. Leaves a state that has none as
+ * at `version`: each stop's station building, the fares and the bikes. Leaves a state that has none as
  * it is.
  */
 export function withoutStations<T extends object>(state: T, version?: number): T {
@@ -302,6 +303,45 @@ export function withoutStations<T extends object>(state: T, version?: number): T
     out["stops"] = s;
   }
   return withoutFares(out as T);
+}
+
+/**
+ * `state` with what version 69 (M6-11, #1065) added taken out, at
+ * `version`: the trips by bike, and in an assignment's output in flight;
+ * the travel table's bike rows and bike sources in the last whole table; a
+ * dirty rebuild's bike times, zones and sources. Leaves a state that has
+ * none as it is.
+ */
+export function withoutBikeTrips<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["bikeTrips"];
+  const jobs = out["jobs"] as { flight?: unknown } | undefined;
+  if (jobs && Array.isArray(jobs.flight)) {
+    const flight = jobs.flight.map((job: unknown) => {
+      const j = job as { kind?: unknown; output?: unknown };
+      if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+      const o: Loose = Object.fromEntries(Object.entries(j.output as Loose).filter(([key]) => !key.startsWith("bike")));
+      return { ...j, output: o };
+    });
+    out["jobs"] = { ...jobs, flight };
+  }
+  const last = out["travelLast"] as { table?: unknown; sources?: unknown } | null | undefined;
+  // Only a table with its bike rows, so a state already without them keeps its car rows.
+  if (last && last.table instanceof Uint16Array && last.sources instanceof Int32Array && "bikeTrips" in (state as Loose)) {
+    out["travelLast"] = { ...last, table: last.table.slice(0, last.table.length / 2), sources: last.sources.slice(0, last.sources.length / 2) };
+  }
+  const graph = out["travelGraph"] as Loose | null | undefined;
+  if (graph && graph["sources"] instanceof Int32Array && "bikeTime" in graph) {
+    const g: Loose = { ...graph };
+    const sources = g["sources"] as Int32Array;
+    g["sources"] = sources.slice(0, sources.length / 2);
+    delete g["bikeTime"];
+    delete g["bikeZoneOf"];
+    delete g["bikeSources"];
+    out["travelGraph"] = g;
+  }
+  return out as T;
 }
 
 /** `state` with its node flags in bytes, as they were before version 64 (M6-25, #1098) gave them 32 bits for the main road, at `version`. */

@@ -51,7 +51,11 @@ export function checkSaveMemory(state: SimState, residents: ScaleCityResidents |
   // The 50,000 city again for its bus network (#1063): 406 stops and 56
   // lines, and their paths, took it to 112,206,580 bytes, 9 KB past its
   // 107 MiB, which M6's other state had already filled. Plus 5%.
-  const limit = residents === 0 ? 52 * 1024 : { 50000: 113, 200000: 114, 500000: 122 }[residents] * 1024 ** 2;
+  // The 200,000 and 500,000 cities again for the bike's rows of the travel
+  // table (#1065): their saves hold the last whole table, which doubles
+  // with them, in the state, its capture and its bytes. They peaked at
+  // 121,366,096 and 129,630,148 bytes. Plus 5%.
+  const limit = residents === 0 ? 52 * 1024 : { 50000: 113, 200000: 122, 500000: 130 }[residents] * 1024 ** 2;
   const report = JSON.stringify({ residents, samples, peak, growth, limit, growthLimit: 0 });
   mkdirSync("test-results", { recursive: true });
   writeFileSync(`test-results/save-memory-${residents}.json`, report);

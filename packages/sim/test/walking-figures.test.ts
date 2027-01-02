@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { PERIODS, TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, assignmentInput, prepareAssignment, runAssignment, type AssignmentInput } from "../src/traffic/assign";
-import { MODES, MODE_BUS, MODE_DRIVING, MODE_WALKING, MODE_SERIES, modeSample } from "../src/traffic/modes";
+import { MODES, MODE_BUS, MODE_CYCLING, MODE_DRIVING, MODE_WALKING, MODE_SERIES, modeSample } from "../src/traffic/modes";
 import { zoneWalking } from "../src/traffic/routes";
 import { CAR_UNITS } from "../src/traffic/trips";
 import { TRAFFIC_ZONES } from "../src/traffic/zones";
@@ -28,15 +28,13 @@ beforeAll(() => {
 }, 600_000);
 
 describe("a landing's trips by mode (M6-07)", () => {
-  it("keeps each zone's trips a day out of it by mode, driving, walking and the bus, as the trip table has them", () => {
+  it("keeps each zone's trips a day out of it by mode, driving, walking, the bus and the bike, as the trip table has them", () => {
     const M = MODES.length;
     const figures = state.traffic.modeTrips;
     expect(figures.length).toBe(TRAFFIC_ZONES * M);
     const byMode = new Float64Array(M);
     for (let i = 0; i < figures.length; i++) byMode[i % M] = (byMode[i % M] ?? 0) + (figures[i] ?? 0);
-    // No bike before issue 11; the bus on the city's network since issue 09.
-    expect(byMode[2]).toBe(0);
-    // The same people the job's trip table sends: cars times people per car, walkers and riders.
+    // The same people the job's trip table sends: cars times people per car, walkers, riders and cyclists (M6-11).
     const { table } = prepareAssignment(input);
     const bus = table.bus;
     if (!bus) return expect.fail("the city's network takes no one");
@@ -47,14 +45,20 @@ describe("a landing's trips by mode (M6-07)", () => {
     expect(byMode[MODE_WALKING]).toBeGreaterThan(0);
     expect(byMode[MODE_BUS]).toBe(sum(bus.commute.cars) + sum(bus.shopping.cars));
     expect(byMode[MODE_BUS]).toBeGreaterThan(0);
+    const bike = table.cycling;
+    if (!bike) return expect.fail("no one rides a bike");
+    expect(byMode[MODE_CYCLING]).toBe(sum(bike.commute.cars) + sum(bike.shopping.cars));
+    expect(byMode[MODE_CYCLING]).toBeGreaterThan(0);
   });
 
   it("gives the history each mode's share of the city's trips, in whole thousandths", () => {
     const sample = modeSample(state.traffic.modeTrips);
     expect(Object.keys(sample)).toEqual([...MODE_SERIES]);
     for (const share of Object.values(sample)) expect(Number.isInteger(share)).toBe(true);
-    expect(sample.drivingShare + sample.walkingShare + sample.busShare).toBeGreaterThanOrEqual(999);
-    expect(sample.drivingShare + sample.walkingShare + sample.busShare).toBeLessThanOrEqual(1001);
+    const total = sample.drivingShare + sample.walkingShare + sample.busShare + sample.cyclingShare;
+    expect(total).toBeGreaterThanOrEqual(999);
+    expect(total).toBeLessThanOrEqual(1001);
+    expect(sample.cyclingShare).toBeGreaterThan(0);
     expect(sample.busShare).toBeGreaterThan(0);
     expect(sample.walkingShare).toBeGreaterThan(100);
     expect(modeSample(new Float64Array(0))).toEqual({ drivingShare: 0, busShare: 0, cyclingShare: 0, walkingShare: 0 });
