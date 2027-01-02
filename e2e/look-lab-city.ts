@@ -24,6 +24,8 @@
 // - West of that, `SIDE_LANES`: a street with bike lanes, an avenue with
 //   bus lanes and one with bike lanes, side by side, with a street across
 //   all three (M6-02).
+// - South of those, `STATIONS`: a street with a bus station of each size on
+//   it, and bus lines that start at them (M6-24).
 //
 // The bars are held full while the city grows, with the daily assignment
 // on, so every period has traffic. The last few days run on held bars too,
@@ -37,6 +39,7 @@ import {
   draftInterchange,
   draftRoundabout,
   fundCity,
+  linePathOf,
   placeCityHallNear,
   planItems,
   serialize,
@@ -44,6 +47,7 @@ import {
   submit,
   type SimState,
 } from "../packages/sim/src/index";
+import { placeStation } from "../packages/client/test/bus-town";
 import { FULL_DEMAND, holdDemand } from "../packages/sim/test/demand-helper";
 
 export const SEED = 2026;
@@ -96,6 +100,9 @@ export const SIDE_LANES = {
     { type: "avenueBike", z: 2700 },
   ],
 } as const;
+
+/** The same ground a block south: a street from `x0` to `x1` with the small bus station north of it and the large one south, the middle of each lot at its `x`, and kerb stops at `stops`. */
+export const STATIONS = { x0: 3960, x1: 4400, z: 2860, small: 4120, large: 4240, stops: [3990, 4370] } as const;
 
 let seq = 0;
 function send(state: SimState, type: string, payload: unknown): void {
@@ -193,6 +200,26 @@ function sideLanes(state: SimState): void {
   road(state, { x: s.cross, z: s.roads[0].z - 40 }, { x: s.cross, z: s.roads[2].z + 40 }, "street");
 }
 
+/** The street of `STATIONS` with a station of each size, three lines from the small one and six from the large one, routed: a line's first bus stands in its bay at its round's start. */
+function busStations(state: SimState): void {
+  const s = STATIONS;
+  road(state, { x: s.x0, z: s.z }, { x: s.x1, z: s.z }, "street");
+  const station = (id: string, x: number, z: number): number => placeStation(state, (type, payload) => send(state, type, payload), id, x, z);
+  const small = station("busStation6", s.small, s.z - 20);
+  const large = station("busStation12", s.large, s.z + 20);
+  const kerb = s.stops.map((x) => {
+    send(state, "PlaceStop", { x, z: s.z });
+    return state.stops.flags.length - 1;
+  });
+  for (const to of [...kerb, large]) send(state, "CreateLine", { stops: [small, to] });
+  for (const to of [...kerb, ...kerb, ...kerb.slice(0, 1), small]) send(state, "CreateLine", { stops: [large, to] });
+  const last = state.lines.flags.length - 1;
+  for (let t = 0; linePathOf(state, last) === null; t++) {
+    if (t > 10 * DAY) throw new Error("no assignment routed the stations' bus lines in 10 days");
+    step(state);
+  }
+}
+
 /**
  * The state the lab city's commands start from: seed 2026, its milestones credited and its funds put in, which are
  * not commands. The M5.5 walkthrough replays the city's whole log from it (step 14).
@@ -242,6 +269,7 @@ export function labCity(): SimState {
     roundabout(state);
     interchange(state);
     sideLanes(state);
+    busStations(state);
     // The building site: a street zoned last, stepped until its first building is a third of the way up.
     road(state, { x: SITE_STREET.x, z: SITE_STREET.z0 }, { x: SITE_STREET.x, z: SITE_STREET.z1 }, "street");
     const zonedAt = state.tick;

@@ -4,7 +4,8 @@
 // costs, and the click removes it.
 //
 // Each kind of thing it removes is a target kind in `BULLDOZE_TARGETS`:
-// buildings and roads (M2), and bus stops (M6-05). Where two are under the
+// buildings and roads (M2), bus stops (M6-05), and bus stations (M6-24), which
+// are picked as buildings are. Where two are under the
 // pointer at once, the one earlier in `PICK_ORDER` wins: a raised road's
 // deck, then a bus stop, then a building, then any other road (M5-09). A kind supplies how the
 // player saw a target when they picked it, so the command can name what
@@ -25,7 +26,8 @@
 // it changed. A drag that starts on a
 // building passes over roads, and one that starts on a road removes the
 // buildings on it, as a road bulldoze does. One that starts on
-// a bus stop collects bus stops, and sends a `RemoveStop` for each. The
+// a bus stop collects bus stops, and sends a `RemoveStop` for each, and one on a
+// bus station collects stations, a `BulldozeBusStation` each. The
 // bulldozer has no menu: it takes roads, buildings and stops alike (#669).
 //
 // A road is taken a short stretch at a time around the pointer, or whole
@@ -34,7 +36,8 @@
 // grows that road's stretch.
 //
 // Removing a road can be undone, and brings back the bus stops that went with
-// it. Removing a building or a stop cannot, and asks for no confirmation: the
+// it, unless a building went with it too, a bus station among them: buildings
+// never come back. Removing a building or a stop cannot, and asks for no confirmation: the
 // tag is the warning. A plan cannot hold a bus stop (M6 spec), so with the
 // Plan switch on one is refused. Tool state lives in the UI
 // store; nothing here writes sim state.
@@ -45,12 +48,16 @@ import {
   NONE,
   buildingInfo,
   isBuilding,
+  isStation,
+  isStationStop,
   isStop,
   planBulldozeBuildings,
+  planBulldozeBusStation,
   planRemoveStop,
   spendingRefusal,
   previewBulldozeRoad,
   seeBuilding,
+  stationStopOf,
   type BuildingInfo,
   type BuildingSeen,
   type CommandResult,
@@ -71,7 +78,7 @@ import type { RoadToolState } from "./road-tool";
 import { linesAt } from "./stop-tool";
 
 /** The kinds of thing the bulldozer removes. Later milestones add theirs. */
-export type BulldozeKind = "building" | "road" | "stop";
+export type BulldozeKind = "building" | "road" | "stop" | "station";
 
 /** Why a bus stop is refused with the Plan switch on. */
 export const STOP_IN_PLAN = "A plan can't hold bus stops. Turn the Plan switch off to remove one";
@@ -131,9 +138,11 @@ export interface BulldozePreview {
   segments: readonly number[];
   /** Every building that goes: the targets themselves, or those standing on the roads' cells. Ascending ids. */
   buildings: readonly number[];
-  /** Every bus stop that goes (M6-05): the targets themselves, or those standing on the roads. */
+  /** Every bus stop at a kerb that goes (M6-05): the targets themselves, or those standing on the roads. */
   stops: readonly number[];
-  /** The names of the bus lines that call at the stops picked, for the tag. Empty for the other kinds. */
+  /** How many bus stations go (M6-24), which `buildings` holds too. */
+  stations: number;
+  /** The names of the bus lines that call at the stops or the stations picked, for the tag. Empty for the other kinds. */
   stopLines: readonly string[];
   /** The people living in those buildings, who would be displaced (M3-12). Not the room they hold. */
   residents: number;
@@ -149,7 +158,7 @@ export interface BulldozePreview {
 
 /** One command the bulldozer sends. */
 export interface BulldozeCommand {
-  type: "BulldozeRoad" | "BulldozeBuilding" | "RemoveStop";
+  type: "BulldozeRoad" | "BulldozeBuilding" | "RemoveStop" | "BulldozeBusStation";
   payload: unknown;
 }
 
@@ -195,11 +204,13 @@ function roadPlan(world: BulldozeWorld, ids: readonly number[], seen: readonly u
     length: edit.length,
     segments: [...ids],
     buildings: clears.ids,
-    stops: planned?.ok ? planned.stops : [],
+    // A station's stop goes with its building, and is counted there.
+    stops: planned?.ok ? planned.stops.filter((id) => !isStationStop(state.stops, id)) : [],
+    stations: clears.ids.filter((id) => isStation(state.buildings, id)).length,
     stopLines: [],
     residents: clears.residents,
     building: null,
-    undoable: true,
+    undoable: clears.ids.length === 0,
     commands: [{ type: "BulldozeRoad", payload: edit.command.payload }],
     road: edit,
   };
@@ -248,6 +259,7 @@ function buildingPlan(world: BulldozeWorld, ids: readonly number[], seen: readon
     segments: [],
     buildings: ok ? cleared.sort((p, q) => p - q) : [],
     stops: [],
+    stations: 0,
     stopLines: [],
     residents: ok ? residents : 0,
     building: ids.length === 1 && ok ? buildingInfo(state, ids[0] ?? NONE) : null,
@@ -285,12 +297,34 @@ function stopPlan(world: BulldozeWorld, ids: readonly number[]): BulldozePreview
     segments: [],
     buildings: [],
     stops: reason === null ? [...ids] : [],
+    stations: 0,
     stopLines: linesAt(state.lines, ids),
     residents: 0,
     building: null,
     undoable: false,
     commands,
     road: null,
+  };
+}
+
+/**
+ * Bus stations, one `BulldozeBusStation` each (M6-24): priced as the buildings they are, a landmark's demolition less the
+ * refund, with their stops and their lines' calls going with them.
+ */
+function stationPlan(world: BulldozeWorld, ids: readonly number[], seen: readonly unknown[]): BulldozePreview {
+  const state = asState(world);
+  const plan = buildingPlan(world, ids, seen);
+  const payloads = ids.map((building) => ({ building }));
+  const gone = payloads.map((p) => planBulldozeBusStation(state, p)).find((r) => !r.ok);
+  return {
+    ...plan,
+    kind: "station",
+    ok: plan.ok && !gone,
+    reason: gone && !gone.ok ? gone.reason : plan.reason,
+    split: ids.length > 1,
+    stations: plan.ok ? ids.length : 0,
+    stopLines: linesAt(state.lines, ids.map((id) => stationStopOf(state.stops, id))),
+    commands: payloads.map((payload) => ({ type: "BulldozeBusStation", payload })),
   };
 }
 
@@ -301,6 +335,12 @@ export const BULLDOZE_TARGETS: readonly BulldozeTargetKind[] = [
     see: (world, target) => seeBuilding(asState(world).buildings, target.id),
     takes: (world, id) => isBuilding(asState(world).buildings, id),
     plan: buildingPlan,
+  },
+  {
+    id: "station",
+    see: (world, target) => (isStation(asState(world).buildings, target.id) ? seeBuilding(asState(world).buildings, target.id) : null),
+    takes: (world, id) => isBuilding(asState(world).buildings, id) && isStation(asState(world).buildings, id),
+    plan: stationPlan,
   },
   {
     id: "road",
@@ -388,6 +428,10 @@ export function bulldozeItems(world: BulldozeWorld, preview: BulldozePreview): P
   for (const { type, payload } of preview.commands) {
     if (type === "BulldozeRoad") items.push(...roadEditItems(type, payload as RoadEditPayload));
     else if (type === "BulldozeBuilding") items.push(...buildingItems(world.state.roads, (payload as { buildings: NamedBuilding[] }).buildings));
+    else if (type === "BulldozeBusStation") {
+      const seen = seeBuilding(asState(world).buildings, (payload as { building: number }).building);
+      if (seen) items.push(...buildingItems(world.state.roads, [seen]));
+    }
   }
   return items;
 }
@@ -406,6 +450,7 @@ export function bulldozeItems(world: BulldozeWorld, preview: BulldozePreview): P
 export const PICK_ORDER: readonly { kind: BulldozeKind; decks: boolean }[] = [
   { kind: "road", decks: true },
   { kind: "stop", decks: false },
+  { kind: "station", decks: false },
   { kind: "building", decks: false },
   { kind: "road", decks: false },
 ];
@@ -462,7 +507,7 @@ export class BulldozeToolController {
    * click on it would only be refused.
    */
   private going(target: BulldozeTarget): boolean {
-    return this.host.get().bulldozePending.some(({ preview: p }) => (p.kind === target.kind && p.ids.includes(target.id)) || (target.kind === "building" && p.buildings.includes(target.id)) || (target.kind === "stop" && p.stops.includes(target.id)));
+    return this.host.get().bulldozePending.some(({ preview: p }) => (p.kind === target.kind && p.ids.includes(target.id)) || ((target.kind === "building" || target.kind === "station") && p.buildings.includes(target.id)) || (target.kind === "stop" && p.stops.includes(target.id)));
   }
 
   /**

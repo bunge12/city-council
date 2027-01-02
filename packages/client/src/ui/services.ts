@@ -19,6 +19,7 @@ import type { InterchangeToolController } from "../tools/interchange-tool";
 import type { RoundaboutToolController } from "../tools/roundabout-tool";
 import type { JunctionToolController } from "../tools/junction-tool";
 import type { LandmarkToolController } from "../tools/landmark-tool";
+import type { StationToolController } from "../tools/station-tool";
 import type { StopToolController } from "../tools/stop-tool";
 import type { LineToolController } from "../tools/line-tool";
 import type { LineRoutes } from "../tools/line-routes";
@@ -67,6 +68,8 @@ export interface AppServices {
   landmarkTool: LandmarkToolController;
   /** The bus stop tool's input handling (M6-05). Its state is in the UI store too. */
   stopTool: StopToolController;
+  /** The bus station tool's input handling (M6-24). Its state is in the UI store too. */
+  stationTool: StationToolController;
   /** The bus line tool's input handling (M6-06). Its state is in the UI store too. */
   lineTool: LineToolController;
   /** The way each bus line runs on the copy's roads, for its length (M6-06). */

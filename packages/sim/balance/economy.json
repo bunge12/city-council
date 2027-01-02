@@ -355,8 +355,8 @@
         "id": "busStation12",
         "name": "Large bus station",
         "lines": 12,
-        "width": 6,
-        "depth": 6,
+        "width": 7,
+        "depth": 5,
         "price": {
           "amount": 15000000,
           "sourceYear": 2024,

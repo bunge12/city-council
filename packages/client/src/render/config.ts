@@ -1659,6 +1659,8 @@ export const BUSES = {
   radiusPerHeight: 3,
   /** Most milliseconds a frame lays out paths for, past its first. */
   layoutBudgetMs: 3,
+  /** On a bus station's lot (M6-24): real metres a second it drives at, and metres from a corner it starts and ends its turn. */
+  yard: { speed: 8, round: 6.5 },
   /** The bar a bus is in the district band: its length, width and dark edge in CSS pixels, never shorter than a bus. */
   bar: { long: 15, wide: 6, edge: 1.5, edgeColour: 0x14191f, lift: 1 },
   /** The pointer picks a bus this share of its distance from the camera past its own size, and a bar within `pickPixels`. */
@@ -2490,6 +2492,8 @@ export const BUILDINGS = {
    * civic when every building is a block of its zone's colour.
    */
   landmarkFlat: 0xc0583f,
+  /** The bus stations' (M6-24), the blue of a bus stop's sign. */
+  stationFlat: 0x1b5fae,
 } as const;
 
 /**

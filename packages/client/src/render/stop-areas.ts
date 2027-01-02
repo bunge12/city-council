@@ -11,7 +11,8 @@
 // since a circle is drawn with straight sides.
 //
 // The walk is a straight line, `modes.bus.accessMetres` long, as the split
-// measures it from a zone's centre to a stop (M6-09, transit/bus-trips.ts).
+// measures it from a zone's centre to a stop (M6-09, transit/bus-trips.ts),
+// and `stationAccessMetres` to a bus station (M6-23).
 
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial, type Scene } from "three/webgpu";
 import { TRAFFIC_BALANCE } from "@city-council/sim";
@@ -22,6 +23,8 @@ import { hazeLess } from "./sky";
 export interface StopPoint {
   x: number;
   z: number;
+  /** Whether it is a bus station's, which people walk further to (M6-23). */
+  station?: boolean;
 }
 
 /** A stop's part of the ground: its corners in order round it, and for each whether the side from it to the next is on the circle. */
@@ -31,31 +34,44 @@ export interface StopArea {
   corners: { x: number; z: number; rim: boolean }[];
 }
 
-/** The parts of the ground within `radius` of `points`, each point's the ground nearer to it than to any other. `cuts` counts the work, for a test. */
-export function stopAreas(points: readonly StopPoint[], radius: number, cuts?: { n: number }): StopArea[] {
+/**
+ * The parts of the ground within `radius` of `points`, or within `stationRadius` of a bus station's, each point's the
+ * ground nearer to it than to any other. Two of different reach part along the line through where their circles cross.
+ * `cuts` counts the work, for a test.
+ */
+export function stopAreas(points: readonly StopPoint[], radius: number, cuts?: { n: number }, stationRadius = radius): StopArea[] {
   const n = STOP_AREAS.sides;
-  const circle = Array.from({ length: n }, (_, k) => {
-    const a = (2 * Math.PI * k) / n;
-    return { x: Math.cos(a) * radius, z: Math.sin(a) * radius, rim: true };
-  });
+  const circle = (r: number) =>
+    Array.from({ length: n }, (_, k) => {
+      const a = (2 * Math.PI * k) / n;
+      return { x: Math.cos(a) * r, z: Math.sin(a) * r, rim: true };
+    });
+  const kerb = circle(radius);
+  const wide = stationRadius === radius ? kerb : circle(stationRadius);
+  const reach = (p: StopPoint): number => (p.station ? stationRadius : radius);
+  const most = points.some((p) => p.station) ? Math.max(radius, stationRadius) : radius;
   const out: StopArea[] = [];
   for (const [i, p] of points.entries()) {
-    let corners = circle;
+    const own = reach(p);
+    let corners = p.station ? wide : kerb;
     // Nearest first, so the stops all about it cut it small and the rest are never looked at.
     const near = points
       .map((q, j) => ({ j, dx: q.x - p.x, dz: q.z - p.z, d2: (q.x - p.x) ** 2 + (q.z - p.z) ** 2 }))
-      .filter((q) => q.j !== i && q.d2 < 4 * radius * radius)
+      .filter((q) => q.j !== i && q.d2 < (own + reach(points[q.j] as StopPoint)) ** 2)
       .sort((a, b) => a.d2 - b.d2);
     for (const { j, dx, dz, d2 } of near) {
-      // Two at one point: the first has the ground.
+      const other = reach(points[j] as StopPoint);
+      // Two at one point: the one that reaches further has the ground, or the first.
       if (d2 < 1e-6) {
-        if (j < i) corners = [];
+        if (other > own || (other === own && j < i)) corners = [];
         continue;
       }
-      // Half way to it is past every corner left, as it is to all the stops after it.
-      if (d2 / 4 >= Math.max(...corners.map((c) => c.x * c.x + c.z * c.z))) break;
+      // The line between them, and so between it and any stop after it, is past every corner left.
+      const least = (d2 + own * own - most * most) / 2;
+      if (least > 0 && (least * least) / d2 >= Math.max(0, ...corners.map((c) => c.x * c.x + c.z * c.z))) break;
       if (cuts) cuts.n++;
-      corners = cut(corners, dx, dz, d2 / 2);
+      corners = cut(corners, dx, dz, (d2 + own * own - other * other) / 2);
+      if (corners.length < 3) break;
     }
     if (corners.length > 2) out.push({ x: p.x, z: p.z, corners: corners.map((c) => ({ x: p.x + c.x, z: p.z + c.z, rim: c.rim })) });
   }
@@ -93,8 +109,14 @@ export function buildStopAreas(areas: readonly StopArea[], height: (x: number, z
     positions.push(x, height(x, z) + STOP_AREAS.lift, z);
     return positions.length / 3 - 1;
   };
-  for (const { x, z, corners } of areas) {
+  for (const { x: px, z: pz, corners } of areas) {
     const n = corners.length;
+    // Filled from the stop outward, or from the middle of a part its stop is not in: a further reaching one has that ground.
+    const within = corners.every((a, k) => {
+      const b = corners[(k + 1) % n] ?? a;
+      return (b.x - a.x) * (pz - a.z) - (b.z - a.z) * (px - a.x) >= -1e-6;
+    });
+    const [x, z] = within ? [px, pz] : [corners.reduce((s, c) => s + c.x, 0) / n, corners.reduce((s, c) => s + c.z, 0) / n];
     const reach = Math.max(...corners.map((c) => Math.hypot(c.x - x, c.z - z)));
     const rings = Math.max(1, Math.ceil(reach / STOP_AREAS.step));
     const middle = add(x, z);
@@ -113,9 +135,9 @@ export function buildStopAreas(areas: readonly StopArea[], height: (x: number, z
       const a = corners[k];
       const b = corners[(k + 1) % n];
       if (!a?.rim || !b) continue;
-      const s = 1 - STOP_AREAS.edge / Math.max(STOP_AREAS.edge * 2, Math.hypot(a.x - x, a.z - z));
+      const s = 1 - STOP_AREAS.edge / Math.max(STOP_AREAS.edge * 2, Math.hypot(a.x - px, a.z - pz));
       const [p, q] = [add(a.x, a.z), add(b.x, b.z)];
-      const [u, v] = [add(x + (a.x - x) * s, z + (a.z - z) * s), add(x + (b.x - x) * s, z + (b.z - z) * s)];
+      const [u, v] = [add(px + (a.x - px) * s, pz + (a.z - pz) * s), add(px + (b.x - px) * s, pz + (b.z - pz) * s)];
       edge.push(p, q, u, u, q, v);
     }
   }
@@ -150,7 +172,7 @@ export function createStopAreaLayer(scene: Scene, height: (x: number, z: number)
     let areas = 0;
     return {
       set(points: readonly StopPoint[]) {
-        const list = stopAreas(points, TRAFFIC_BALANCE.modes.bus.accessMetres.value);
+        const list = stopAreas(points, TRAFFIC_BALANCE.modes.bus.accessMetres.value, undefined, TRAFFIC_BALANCE.modes.bus.stationAccessMetres.value);
         areas = list.length;
         const a = buildStopAreas(list, height);
         const position = new BufferAttribute(a.positions, 3);
@@ -184,7 +206,7 @@ export function createStopAreaLayer(scene: Scene, height: (x: number, z: number)
         allShown = allKey;
         every.set(allKey === "" ? [] : all());
       }
-      const key = one ? `${one.x},${one.z}` : "";
+      const key = one ? `${one.x},${one.z},${one.station ?? false}` : "";
       if (key !== oneShown) {
         oneShown = key;
         single.set(one ? [one] : []);

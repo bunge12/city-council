@@ -1,12 +1,13 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { BUILDING_TYPES, POPS_BALANCE, SEG_FIXED, cellAt, createState, fundCity, generateTerrain, heightAt, step, submit, syncCells, type SimState } from "../packages/sim/src/index";
+import { BUILDING_TYPES, POPS_BALANCE, SEG_FIXED, cellAt, createState, creditMilestones, fundCity, generateTerrain, heightAt, step, submit, syncCells, type SimState } from "../packages/sim/src/index";
 import { addBuilding } from "../packages/sim/src/buildings/buildings";
 import { addPop } from "../packages/sim/src/pops/pops";
 import { lotProblem } from "../packages/sim/src/buildings/where";
 import { finishConstruction } from "./building-fixtures";
 import { SEED, buildRoads, groundAt } from "./road-fixtures";
 import { frames, openCity } from "./helpers";
+import { placeStation } from "../packages/client/test/bus-town";
 
 // Issue 116: the bulldozer, a tool of its own. B turns it on, R the road
 // tool, Page Up and Page Down tilt. Whatever is under the pointer lights up
@@ -512,4 +513,86 @@ test("bulldozing a road takes its bus stop, and undoing it brings the stop back"
   await expect.poll(() => liveStops(page)).toEqual([0, 1, 2, 3]);
   expect(await roadsOn(page, 4700)).toHaveLength(1);
   expect(await page.evaluate(async () => (await window.cityCouncil.view).stopPlace(3)?.pieces.length)).toBe(3);
+});
+
+// Issue M6-24 (#1080): bus stations are a kind of the bulldozer's.
+
+/** A street with the small station south of it and the large one north, a kerb stop, id 0, and a line from it to each station. */
+function stationCity(): { state: SimState; buildings: number[]; stops: number[] } {
+  const state = createState(SEED);
+  creditMilestones(state);
+  fundCity(state, 1_000_000_000);
+  buildRoads(state, [[[4180, 4600], [4500, 4600], "street"]]);
+  let seq = 2000;
+  const send = (type: string, payload: unknown): void => {
+    const result = submit(state, { seq: ++seq, playerId: "fixture", type, payload });
+    if (!result.ok) throw new Error(`fixture ${type} refused: ${result.reason}`);
+    step(state);
+  };
+  const stops = [placeStation(state, send, "busStation6", 4250, 4620), placeStation(state, send, "busStation12", 4320, 4580)];
+  send("PlaceStop", { x: 4450, z: 4600 });
+  const kerb = state.stops.flags.length - 1;
+  send("CreateLine", { stops: [kerb, stops[0]], name: "Mill Road" });
+  send("CreateLine", { stops: [kerb, stops[1]], name: "Harbour" });
+  // Long enough that the stations stand, and then paused.
+  for (let t = 0; t < 150; t++) step(state);
+  send("SetSpeed", { speed: 0 });
+  syncCells(state);
+  const buildings = stops.map((stop) => state.stops.building[stop] ?? -1);
+  return { state, buildings, stops };
+}
+
+test("the bulldozer removes a bus station by click, and one with its road, which then cannot be undone", async ({ page }, testInfo) => {
+  const { state, buildings, stops } = stationCity();
+  const [small, large] = buildings as [number, number];
+  await openCity(page, state, { name: "Stations", query: "webgl&heldclock&preset=low", presetSettled: true });
+  await look(page, 4290, 4600, 150);
+  const tag = page.locator("#bulldoze-tag");
+  const spent = (at: number) => page.evaluate((at) => window.cityCouncil.mirror.state?.logSpent[at], at);
+  await page.keyboard.press("KeyB");
+
+  await test.step("by click, at the price on its tag, which names its lines", async () => {
+    await moveTo(page, 4250, 4625);
+    await expect.poll(() => target(page)).toBe(`station:${small}`);
+    await expect(tag).toHaveAttribute("data-kind", "station");
+    await expect(tag.locator(".what")).toContainText("Bus station");
+    await expect(page.locator("#bulldoze-stop-lines")).toHaveText("Lines: Mill Road");
+    await expect(page.locator("#bulldoze-no-undo")).toHaveText("Can't be undone");
+    const cost = Number(await tag.getAttribute("data-cost"));
+    await attach(page, testInfo, "a bus station's tag");
+    const log = (await logTypes(page)).length;
+    await page.mouse.down();
+    await page.mouse.up();
+    await advance(page);
+    await expect.poll(() => live(page)).toEqual([large]);
+    expect((await logTypes(page)).slice(log)).toEqual(["BulldozeBusStation"]);
+    expect(await spent(log)).toBe(cost);
+    expect(await liveStops(page)).not.toContain(stops[0]);
+  });
+
+  await test.step("with its road, whose tag counts it, and Undo is refused", async () => {
+    await moveTo(page, 4200, 4600);
+    await page.keyboard.down("Shift");
+    await moveTo(page, 4215, 4600);
+    await expect(tag).toHaveAttribute("data-kind", "road");
+    await expect(tag).toHaveAttribute("data-stations", "1");
+    await expect(page.locator("#bulldoze-stations")).toHaveText("Takes 1 bus station");
+    await expect(page.locator("#bulldoze-stops")).toHaveText("Takes 1 bus stop");
+    await expect(page.locator("#bulldoze-no-undo")).toHaveText("Can't be undone");
+    await attach(page, testInfo, "a road's tag with a bus station on it");
+    const log = (await logTypes(page)).length;
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await advance(page);
+    await expect.poll(() => live(page)).toEqual([]);
+    expect(await liveStops(page)).toEqual([]);
+    expect(await roadsOn(page, 4600)).toHaveLength(0);
+    expect((await logTypes(page)).slice(log)).toEqual(["BulldozeRoad"]);
+    // The Undo button and its key have nothing to bring back.
+    await page.keyboard.press("Control+KeyZ");
+    await advance(page);
+    expect(await live(page)).toEqual([]);
+    expect(await roadsOn(page, 4600)).toHaveLength(0);
+  });
 });

@@ -25,11 +25,15 @@ The player places a bus station with a tool, sees it and its buses, and removes 
 
 ## Done when
 
-- [ ] An e2e test places both sizes, ends two lines at one and is refused a seventh line at the small one
-- [ ] `bulldozer.spec.ts` removes a station by click, and removes one with its road and undoes it
-- [ ] Draw calls and triangles in the street band on the scale town with a station in view, at each preset, inside the frame budgets
-- [ ] Browser evidence: pictures of both sizes at each preset, the ghost, the readouts and the bulldozer's tag, on an artifact linked from the pull request
+- [x] An e2e test places both sizes, ends two lines at one and is refused a seventh line at the small one
+- [x] `bulldozer.spec.ts` removes a station by click, and removes one with its road, which then cannot be undone
+- [x] Draw calls and triangles in the street band on the scale town with a station in view, at each preset, inside the frame budgets
+- [x] Browser evidence: pictures of both sizes at each preset, the ghost, the readouts and the bulldozer's tag, on an artifact linked from the pull request
 
 ## Notes
 
 The lot sizes come from issue 23. If a model does not fit its lot with twelve bays, change the lot there, not the model's scale here.
+
+The large lot became 7 by 5 cells: twelve bays with lanes in and out did not fit 6 by 6.
+
+The issue asked for an undo that brings a station back with its road. A station is a building, and buildings never come back, so #1079 settled that the change cannot be undone. The road's tag says so.

@@ -63,8 +63,8 @@ import {
 } from "three/webgpu";
 import { freeMesh } from "./free-mesh";
 import { stillGroup } from "./still";
-import { BUILDING_TYPES, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
-import { landmarkTypeId } from "../theme/theme";
+import { BUILDING_TYPES, BUS_STATIONS, CHUNKS_PER_SIDE, CHUNK_SIZE, LANDMARKS, ZONING_BALANCE, type BuildingInfo } from "@city-council/sim";
+import { landmarkTypeId, stationTypeId } from "../theme/theme";
 import type { ZoomBand } from "../camera/zoom-band";
 import { BALCONY_FACE, BAY_ROW_STRIDE, CAR_SPOT, CAR_SPOT_STRIDE, CONTAINER_SPOT_STRIDE, TRAILER_SPOT_STRIDE, DETAIL_SURFACES, baysAlong, FACADE, GROUND_SURFACES, MATERIAL_BASE, MATERIAL_CODES, SHOP_CODES, SMOKE_SPOT_STRIDE, STEP_CODE, SURFACE, detailLast, simplify, type ModelArrays } from "../theme/model";
 import type { Theme } from "../theme/theme";
@@ -331,7 +331,7 @@ export interface BuildingLayer {
    * one not drawn yet is skipped.
    * See building-pick.ts.
    */
-  pick(ray: Ray, limit?: number): number;
+  pick(ray: Ray, limit?: number, skip?: (id: number) => boolean): number;
   /** Counts the times a chunk's shown form changed, so a pick made on the old form is known to be stale. */
   formVersion(): number;
   /** The middle of the top of building `id`'s box as drawn, in world metres, or null. Where the bulldozer's price tag stands. */
@@ -1209,14 +1209,16 @@ function edgeDistance2(q: readonly number[], x: number, z: number): number {
   return best;
 }
 
-/** The theme's key for a building's models and palette: its type's id, or for a landmark `landmark:` and its kind's id (M4-17). */
-function typeIdOf(info: Pick<BuildingInfo, "type" | "landmark">): string {
+/** The theme's key for a building's models and palette: its type's id, for a landmark `landmark:` and its kind's id (M4-17), and for a bus station `station:` and its kind's (M6-24). */
+export function typeIdOf(info: Pick<BuildingInfo, "type" | "landmark" | "station">): string {
+  if (info.station) return stationTypeId(BUS_STATIONS[info.type]?.id ?? "");
   if (info.landmark) return landmarkTypeId(LANDMARKS[info.type]?.id ?? "");
   return BUILDING_TYPES[info.type]?.id ?? "";
 }
 
-/** The flat form's colour for a building: its zone's at its density, as the overlay draws them, or the landmarks' own (M4-17). */
-function flatColour(info: Pick<BuildingInfo, "type" | "landmark">): number {
+/** The flat form's colour for a building: its zone's at its density, as the overlay draws them, or the landmarks' own (M4-17) or the bus stations' (M6-24). */
+function flatColour(info: Pick<BuildingInfo, "type" | "landmark" | "station">): number {
+  if (info.station) return BUILDINGS.stationFlat;
   if (info.landmark) return BUILDINGS.landmarkFlat;
   const t = BUILDING_TYPES[info.type];
   const shades = t ? CELLS.zones[t.zone] : undefined;
@@ -1450,10 +1452,10 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
   /**
    * The model number a building draws and the tick it goes up from: its
    * variant's model and the tick it was built, or for a landmark its
-   * stage's model and when it last grew (M4-17).
+   * stage's model and when it last grew (M4-17). A bus station grows no stages.
    */
   function lookOf(info: BuildingInfo): { model: number; builtAt: number } {
-    if (!info.landmark) return { model: info.variant % theme.modelCount(typeIdOf(info)), builtAt: info.builtAt };
+    if (!info.landmark || info.station) return { model: info.variant % theme.modelCount(typeIdOf(info)), builtAt: info.builtAt };
     const look = source.landmarkLook?.(info.type, info.builtAt) ?? { stage: 1, since: info.builtAt };
     return { model: Math.max(0, Math.min(theme.modelCount(typeIdOf(info)) - 1, look.stage - 1)), builtAt: look.since };
   }
@@ -1795,8 +1797,8 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       if (!info.corners) continue;
       seen.add(info.id);
       // A landmark's model and the tick it goes up from follow its stage, so a stage it grows is a new model (M4-17).
-      const look = info.landmark ? lookOf(info) : null;
-      const sig = look ? `landmark/${info.type}/${look.model}/${info.width}/${info.depth}/${look.builtAt}` : `${info.type}/${info.variant}/${info.width}/${info.depth}/${info.builtAt}`;
+      const look = info.landmark && !info.station ? lookOf(info) : null;
+      const sig = look ? `landmark/${info.type}/${look.model}/${info.width}/${info.depth}/${look.builtAt}` : `${info.station ? "station/" : ""}${info.type}/${info.variant}/${info.width}/${info.depth}/${info.builtAt}`;
       const p = placed.get(info.id);
       const use = useOf(info);
       if (p && p.sig === sig && mode === "apply" && p.chunk === c && sameCorners(p.corners, info.corners)) {
@@ -2496,7 +2498,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
       const meshes = [warmFlat, warmRisingFlat, ...[...groups.values()].map((g) => g.mesh)];
       for (const mesh of meshes) if (mesh) mesh.material = flatMaterialFor(!!mesh.geometry.getAttribute("mergedRise"));
     },
-    pick(ray, limit = Infinity) {
+    pick(ray, limit = Infinity, skip) {
       if (!root.visible) return -1;
       let best = -1;
       let bestT = limit;
@@ -2520,7 +2522,7 @@ export function createBuildingLayer(parent: Object3D, source: BuildingSource, th
           if (!p) continue;
           setPickBox(probe, p, flat);
           const t = rayBoxDistance(ray, probe, bestT);
-          if (t !== null && (t < bestT || (t === bestT && id < best))) {
+          if (t !== null && (t < bestT || (t === bestT && id < best)) && !skip?.(id)) {
             best = id;
             bestT = t;
           }
