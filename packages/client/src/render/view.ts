@@ -20,10 +20,11 @@ import {
   type Camera,
 } from "three/webgpu";
 import { heightAt, type StopState, type Terrain } from "@city-council/sim";
-import { BUILDINGS, BUILDING_PARTS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
+import { BUILDINGS, BUILDING_PARTS, BUS_STOPS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createCarLayer, type CarDraw } from "./car-meshes";
+import { createWalkerLayer, type WalkerDraw } from "./walker-meshes";
 import { createBuildingLayer, setBlockShade, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
@@ -131,8 +132,8 @@ export interface View {
   /** Shows the road layers for a zoom band, with the camera `height` metres over the ground. */
   setZoomBand(band: ZoomBand, height: number): void;
   /**
-   * The underground view on or off (M5-09): buildings, trees and street
-   * furniture hidden, the terrain faded, tunnels drawn in full and the
+   * The underground view on or off (M5-09): buildings and their smoke, trees and
+   * street furniture hidden, the terrain faded, tunnels drawn in full and the
    * other roads as their kerbs. The page's alone: the sim never sees it.
    */
   setUnderground(on: boolean): void;
@@ -214,6 +215,10 @@ export interface View {
   setCars(cars: readonly CarDraw[]): void;
   /** Cars drawn in the last frame. */
   carCount(): number;
+  /** The people on the sidewalks (M6-15), in the street band and not in the underground view. Who they are and where comes from outside the renderer. */
+  setWalkers(walkers: readonly WalkerDraw[]): void;
+  /** People drawn in the last frame. */
+  walkerCount(): number;
   /**
    * Counts what the next frame of the animation loop draws (M5.5-01):
    * passes, full-screen passes, render target bytes, draw calls and
@@ -440,6 +445,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let trafficOverlay = false;
   const cars = createCarLayer(scene, NORTH_AMERICAN.carPaints);
   let carsShown = 0;
+  const walkers = createWalkerLayer(scene, NORTH_AMERICAN.people);
+  let walkersShown = 0;
   // Drawn below CARS.highest, fading out above CARS.fadeFrom (#547).
   const carsVisible = (): boolean => height < CARS.highest && !underground;
   const carsOpacity = (): number => Math.min(1, Math.max(0, (CARS.highest - height) / (CARS.highest - CARS.fadeFrom)));
@@ -457,6 +464,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     root.decor.setVisible(!underground);
     root.props.setVisible(!underground);
     root.parts.setVisible(!underground);
+    root.smoke.setVisible(!underground);
     root.yard.setVisible(!underground);
     root.stops.setVisible(!underground);
     root.water.setUnderground(underground);
@@ -865,8 +873,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     stopPlaceAt: (net, seg, along) => terrainRoot?.stops.placeAt(net, seg, along) ?? null,
     pickStop(ray, limit) {
       const hit = terrainRoot?.stops.pick(ray, limit) ?? null;
-      // One behind a building is out of sight, and the pointer is on the building.
-      return !hit || (terrainRoot?.buildings?.pick(ray, hit.distance) ?? -1) >= 0 ? -1 : hit.stop;
+      // One behind a building is out of sight, and the pointer is on the building. A building is a box here and most
+      // roofs slope, so a ray that only clips the box's top is taken to pass over the roof, where the stop can be seen.
+      return !hit || (terrainRoot?.buildings?.pick({ ...ray, oy: ray.oy + BUS_STOPS.roofSlope }, hit.distance) ?? -1) >= 0 ? -1 : hit.stop;
     },
     stopCounts: () => terrainRoot?.stops.counts() ?? { signs: 0, shelters: 0 },
     stopShelters: () => terrainRoot?.stops.shelters() ?? false,
@@ -881,6 +890,13 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       carsShown = cars.count();
     },
     carCount: () => cars.count(),
+    setWalkers(list) {
+      walkers.draw(band === "street" && !underground ? list : []);
+      // As the cars.
+      if (walkers.count() > 0 || walkersShown > 0) dirty = true;
+      walkersShown = walkers.count();
+    },
+    walkerCount: () => walkers.count(),
     frameFigures() {
       // The next frame of the loop, not one drawn beside it: a shadow map redraws once per frame of the loop, so a frame drawn out of it would leave its pass out.
       return new Promise<FrameFigures>((resolve) => {

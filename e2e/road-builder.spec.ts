@@ -268,6 +268,33 @@ test("a built-in type opens read-only, and Copy fills the slots from it", async 
   await attach(page, testInfo, "copied into the builder, highway lanes locked");
 });
 
+test("Cancel, and closing the panel any other way, drops the row and the name", async ({ page }, testInfo) => {
+  await openCity(page, serialize(city()), { name: "Builder cancel" });
+  const section = page.locator(".road-builder .rb-section").first();
+  const ways: [string, () => Promise<void>][] = [
+    ["Cancel", () => page.locator("#rb-cancel").click()],
+    ["the close button", () => page.getByLabel("Close the road builder").click()],
+    ["Shift R", () => page.keyboard.press("Shift+KeyR")],
+    ["Escape", () => page.keyboard.press("Escape")],
+  ];
+  await page.keyboard.press("Shift+KeyR");
+  for (const [way, close] of ways) {
+    await test.step(way, async () => {
+      await fillRow(page, "medium", EXIT);
+      await page.locator("#rb-name").fill("Parking avenue");
+      await page.locator("#rb-name").blur();
+      if (way === "Cancel") await attach(page, testInfo, "a row half made, with Cancel beside Save");
+      await close();
+      await expect(panel(page)).toBeHidden();
+      await page.keyboard.press("Shift+KeyR");
+      await expect(page.locator("#rb-class-small")).toHaveAttribute("aria-pressed", "true");
+      await expect(section).toHaveAttribute("data-slots", "empty,empty,empty,empty");
+      await expect(page.locator("#rb-name")).toHaveValue("");
+    });
+  }
+  await expect(page.locator("#rb-no-custom")).toBeVisible();
+});
+
 test("two custom types that differ by one slot are told apart in the road picker, and one previews at its width with its lanes", async ({ page }, testInfo) => {
   await openCity(page, serialize(city()), { name: "Picker" });
   expect(await page.evaluate(() => window.cityCouncil.sendCommand("SetSpeed", { speed: 0 }))).toEqual({ ok: true });

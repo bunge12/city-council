@@ -66,11 +66,11 @@ import { NO_BUILDING, buildingChunk } from "./buildings/where";
 import { carriagewaysOf } from "./roads/carriageways";
 import { SPLIT_NONE, roadTypeFlags } from "./roads/types";
 import { JUNCTION_MIN_ROADS, junctionDelaySeconds, junctionTypeOf } from "./roads/junctions";
-import { NETWORK_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
+import { NETWORK_ROAD, NODE_MAIN_ROAD, NONE, SEG_ALIVE, nodeIdLimit, observeNetwork, segmentIdLimit, type RoadNetwork } from "./roads/network";
 import { NO_EDGE, ROUTING_BALANCE, freeFlowTime, routingGraphOf } from "./roads/routing";
 import type { SimState } from "./state";
 import { FORWARD, MORNING_PEAK, SPILL_STEPS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "./traffic/traffic";
-import { addJunctionLoad } from "./traffic/junction-load";
+import { addJunctionLoad, addMainRoads } from "./traffic/junction-load";
 import { DerivedCache } from "./derived-cache";
 
 
@@ -205,7 +205,9 @@ interface TravelTimes {
   roadZones: number;
   /**
    * By node: the delay of the junction there (roads/junctions.ts, #488),
-   * which every edge into it pays, 0 where there is none. Kept from the
+   * which every edge into it pays, 0 where there is none. 0 with a main
+   * road too (M6-25), where not every edge pays the same: what the roads
+   * that yield pay is in the rebuild's copy of the times (`addMainRoads`). Kept from the
    * network's events, so a rebuild reads it and works out no junction:
    * on the 30,000 segment city that took the step that compacts the graph
    * from about 1.6 ms to 6 ms (#479).
@@ -345,7 +347,8 @@ function refreshDelay(tt: TravelTimes, node: number): void {
     grown.set(tt.junctionDelay);
     tt.junctionDelay = grown;
   }
-  tt.junctionDelay[node] = (tt.roadDegree[node] ?? 0) < JUNCTION_MIN_ROADS ? 0 : junctionDelaySeconds(junctionTypeOf(tt.net, node));
+  const type = (tt.roadDegree[node] ?? 0) < JUNCTION_MIN_ROADS ? "none" : junctionTypeOf(tt.net, node);
+  tt.junctionDelay[node] = type === "mainRoad" ? 0 : junctionDelaySeconds(type);
 }
 
 /** The junctions at both ends of segment `seg`, which it joins or leaves. Any segment counts: a junction's type reads the roads alone. */
@@ -439,6 +442,21 @@ function rebuildTicks(tt: TravelTimes): number {
 }
 
 /**
+ * The copy a rebuild with none given reads (M6-25): the free-flow times with
+ * what each road that yields to a main road pays at no load, which is not in
+ * `junctionDelay`. Empty, so every edge reads its free-flow time, where no
+ * junction has a main road.
+ */
+function mainRoadBasis(net: RoadNetwork): Float32Array {
+  if (!net.nodeFlags.some((flags) => (flags & NODE_MAIN_ROAD) !== 0)) return new Float32Array(0);
+  const { segFlags, segNetwork } = net;
+  const basis = new Float32Array(2 * segmentIdLimit(net));
+  for (let seg = 0; 2 * seg < basis.length; seg++) if (((segFlags[seg] ?? 0) & SEG_ALIVE) !== 0 && segNetwork[seg] === NETWORK_ROAD) basis[2 * seg] = basis[2 * seg + 1] = freeFlowTime(net, seg, true);
+  addMainRoads(basis, net, new Uint16Array(0), TRAFFIC_PERIODS, MORNING_PEAK);
+  return basis;
+}
+
+/**
  * The road graph of `net` as it is now, compacted to the nodes a road
  * reaches, in ascending id, with each zone's source marked. Reads the
  * nodes `findSources` has just marked, so the caller runs it first. Two
@@ -471,7 +489,7 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   const { segType } = net;
   // The delay of the junction a car enters at each node (#488), on every edge into it, kept from the network's events.
   const delay = tt.junctionDelay;
-  const based = basis ?? new Float32Array(0);
+  const based = basis ?? mainRoadBasis(net);
   const copied = based.length;
   tt.first = room(tt.first, n + 1, (k) => new Int32Array(k));
   tt.cursor = room(tt.cursor, n, (k) => new Int32Array(k));
@@ -962,6 +980,7 @@ export function congestedBasis(state: SimState): Float32Array {
   }
   // A junction's delay at no load the table adds itself; the load adds the rest, on the way in (M5.7-11).
   addJunctionLoad(basis, net, watched(net).junctionDelay, state.traffic.junctionFactor, TRAFFIC_PERIODS, MORNING_PEAK);
+  addMainRoads(basis, net, state.traffic.junctionFactor, TRAFFIC_PERIODS, MORNING_PEAK);
   return basis;
 }
 

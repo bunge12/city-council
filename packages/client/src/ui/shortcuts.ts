@@ -21,6 +21,7 @@ export type ShortcutAction =
   | { kind: "zoneTool" }
   | { kind: "landmarkTool" }
   | { kind: "stopTool" }
+  | { kind: "lineTool" }
   | { kind: "interchangeTool" }
   | { kind: "roundaboutTool" }
   | { kind: "junctionTool" }
@@ -62,8 +63,10 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyB"], label: "B", description: "bulldozer on or off: remove roads, buildings and bus stops", action: { kind: "bulldozeTool" } },
   // Not Shift B: Shift is held to bulldoze whole roads, and B pressed with it must still be the bulldozer.
   { codes: ["Period"], label: ".", description: "bus stop tool on or off: place stops along the roads", action: { kind: "stopTool" } },
+  // Beside the period: a line is drawn through stops.
+  { codes: ["Comma"], label: ",", description: "bus line tool on or off: click stops in order, then Enter or a double click makes the line", action: { kind: "lineTool" } },
   { codes: ["KeyG"], label: "G", description: "grid tool on or off", action: { kind: "gridTool" } },
-  { codes: ["Enter", "NumpadEnter"], label: "Enter", description: "build the grid drawn with the grid tool", action: { kind: "confirm" } },
+  { codes: ["Enter", "NumpadEnter"], label: "Enter", description: "build the grid drawn with the grid tool, or make the bus line drawn", action: { kind: "confirm" } },
   { codes: ["KeyV"], label: "V", description: "upgrade tool on or off", action: { kind: "upgradeTool" } },
   { codes: ["KeyK"], label: "K", description: "zone tool, with the zoning overlay, on or off", action: { kind: "zoneTool" } },
   { codes: ["KeyF"], label: "F", description: "Plan switch on or off: the road, grid, upgrade and bulldoze tools draft into a plan instead of building", action: { kind: "planMode" } },
@@ -81,7 +84,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { codes: ["KeyI"], label: "I", description: "draw highway ramps, the one-lane, one-way roads on and off a highway, or upgrade to one, once highways are unlocked", action: { kind: "roadType", type: "highwayRamp" } },
   { codes: ["KeyI"], shift: true, label: "Shift I", description: "interchange tool on or off, once highways are unlocked: point at a highway crossing a road or ending on another highway", action: { kind: "interchangeTool" } },
   { codes: ["KeyU"], shift: true, label: "Shift U", description: "roundabout tool on or off: point at a ground junction of three to five roads", action: { kind: "roundaboutTool" } },
-  { codes: ["KeyT"], shift: true, label: "Shift T", description: "traffic light tool on or off: point at a junction to see what lights and yield signs cost there, and click to switch it", action: { kind: "junctionTool" } },
+  { codes: ["KeyT"], shift: true, label: "Shift T", description: "road signs tool on or off: point at a junction to see what its signs cost there, and click to change them", action: { kind: "junctionTool" } },
   { codes: ["KeyT"], label: "T", description: "draw straight roads", action: { kind: "drawMode", mode: "straight" } },
   { codes: ["KeyY"], label: "Y", description: "draw curved roads", action: { kind: "drawMode", mode: "curved" } },
   { codes: ["KeyU"], label: "U", description: "draw continuous roads", action: { kind: "drawMode", mode: "continuous" } },
@@ -122,7 +125,7 @@ export const CAMERA_KEYS: readonly { label: string; description: string }[] = [
   { label: "Right-click while brushing", description: "with the zone tool: drop the brush stroke" },
   { label: "Click a highway crossing", description: "with the interchange tool: draft an interchange there, then drag its handles to move where the ramps leave and land" },
   { label: "Click a junction", description: "with the roundabout tool: draft a roundabout there, then drag its handle to change the ring's size" },
-  { label: "Click lights or yield signs", description: "with the traffic light tool: switch it between traffic lights and yield signs" },
+  { label: "Click lights or signs", description: "with the road signs tool: choose traffic lights, yield signs or a main road there" },
   { label: "Click beside a road", description: "with the City Hall tool: place City Hall on the side the pointer is" },
   { label: "Click along a road", description: "with the bus stop tool: place a stop there, for both directions" },
   { label: "Ctrl Z, Cmd Z", description: "undo your last road or zoning change" },

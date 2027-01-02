@@ -1,5 +1,9 @@
 import {
   AssignedRoutes,
+  LINE_IN_USE,
+  isLine,
+  readLine,
+  type LineState,
   ROAD_LEVELS,
   bridgeDeckLevel,
   evenGradeHeight,
@@ -41,6 +45,8 @@ import {
   ZONING_BALANCE,
   trafficLoad,
   type Block,
+  isStop,
+  type StopState,
   type BuildingGround,
   type BuildingInfo,
   type HomeCommute,
@@ -90,11 +96,11 @@ import { crossingDirection, routeCentreLine, type RouteLine } from "./render/rou
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
 import { junctionUnder } from "./protocol/junction-hover";
-import { BOTTLENECK_LOOK, BUILDINGS, CARS, LANDMARK_PREVIEW, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
+import { BOTTLENECK_LOOK, BUILDINGS, CARS, LANDMARK_PREVIEW, LINE_LOOK, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
-import { snapMarks } from "./render/snap-marks-geometry";
+import { snapMarks, type SnapMark } from "./render/snap-marks-geometry";
 import { zonedCellLookup } from "./tools/cell-snap";
 import { BlockOverlayController, blockLabelPoint, blockShapes } from "./tools/block-overlay";
 import { BulldozeToolController, type BulldozeKind, type BulldozePreview, type BulldozeTarget } from "./tools/bulldoze-tool";
@@ -109,8 +115,12 @@ import { ZoneToolController, type ZoneHover, type ZonePreview } from "./tools/zo
 import { InterchangeToolController } from "./tools/interchange-tool";
 import { RoundaboutToolController } from "./tools/roundabout-tool";
 import { INTERCHANGE_TOOL } from "./tools/config";
-import { JunctionToolController } from "./tools/junction-tool";
+import { JunctionToolController, junctionCardPlace, mainRoadShapes } from "./tools/junction-tool";
 import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
+import { LineToolController, draftColour, nearestStop, type LineHover, type LinePreview, type PlacingStop } from "./tools/line-tool";
+import { LineRoutes, hopCentreLine, openStops, stopPoint, type LandedLine, type LineLength, type LinePoint } from "./tools/line-routes";
+import { lineHex } from "./ui/line-rows";
+import { createStopAreaLayer, type StopPoint } from "./render/stop-areas";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
 import { allForward } from "./render/road-strips";
@@ -130,10 +140,15 @@ import {
   setLandValueHover,
   setInterchangeHover,
   setRoundaboutHover,
+  setJunctionCard,
   setJunctionHover,
   setLandmarkHover,
   setStopHover,
   setStopToolHover,
+  setLineMarks,
+  setLineToolHover,
+  raiseTool,
+  selectLine,
   setPanel,
   setPlanItemHover,
   setRoadHover,
@@ -153,6 +168,7 @@ import {
   useTrafficTrips,
   useUi,
   type BlockLabel,
+  type LineMark,
   type CarCard,
   type StopRoad,
 } from "./ui/store";
@@ -164,12 +180,15 @@ import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-li
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
+import { WALKER_IDS, WALK_ALL, WALK_TO_STOP, createWalkers, type Walker, type WalkersReport } from "./cars/walkers";
+import { WALKING_SPEED } from "./cars/walk-path";
+import { createStopSpots } from "./cars/stop-spots";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
 import { chainRole, supplyOf } from "./ui/trade-lines";
-import { goingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
+import { goingLabel, walkGoingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -511,11 +530,39 @@ const trafficCars = createTrafficCars({
   segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
   tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
 });
+/** The people the last frame drew, once the view is up. */
+let drawnWalkers: () => number = () => 0;
+/** Where a stop is drawn, once the view is up. */
+let stopDrawnAt: View["stopPlace"] = () => null;
+// The people on the sidewalks (M6-15): from the walks the sim gives for the zones in view, in the same period. They send nothing either.
+const walkers = createWalkers({
+  state: () => mirror.state,
+  terrain: () => shownTerrain,
+  building: (id) => mirror.building(id),
+  zoneWalks: (zones, period, count) => mirror.zoneWalks(zones, period, count),
+  ...createStopSpots(() => mirror.state, (id) => stopDrawnAt(id)),
+});
 // The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
 trafficCars.setPeriod(useUi.getState().trafficPeriod);
+walkers.setPeriod(useUi.getState().trafficPeriod);
 useUi.subscribe((now, before) => {
-  if (now.trafficPeriod !== before.trafficPeriod) trafficCars.setPeriod(now.trafficPeriod);
+  if (now.trafficPeriod === before.trafficPeriod) return;
+  trafficCars.setPeriod(now.trafficPeriod);
+  walkers.setPeriod(now.trafficPeriod);
 });
+/** The cars and the walkers as the car panel sees them (M6-15): one of them is shown, followed and kept at a time, told apart by its id. */
+const movers = {
+  get: (id: number): Car | Walker | null => (id >= WALKER_IDS ? walkers.walker(id) : trafficCars.car(id)),
+  follow(id: number | null): void {
+    walkers.follow(id !== null && id >= WALKER_IDS ? id : null);
+    trafficCars.follow(id !== null && id < WALKER_IDS ? id : null);
+  },
+  followed: (): number | null => trafficCars.followed() ?? walkers.followed(),
+  keep(id: number | null): void {
+    walkers.keep(id !== null && id >= WALKER_IDS ? id : null);
+    trafficCars.keep(id !== null && id < WALKER_IDS ? id : null);
+  },
+};
 /**
  * For tests: `driveCars` steps the motion clock (render/motion-clock.ts) by
  * hand in fixed steps, and the cars with it, while the game runs, even with
@@ -573,6 +620,16 @@ function carCard(car: Car): CarCard {
     };
   }
   return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip), freight: null };
+}
+
+/** What the car panel shows of someone on foot (M6-15): the pop and its trip as for its car, and how long the walk takes at the sim's walking pace. */
+function walkerCard(w: Walker): CarCard {
+  const name = (id: number): string => {
+    const b = mirror.building(id);
+    return b ? buildingLines(b).title : "Gone";
+  };
+  const walk = w.part === WALK_ALL ? "all" : w.part === WALK_TO_STOP ? "toStop" : "fromStop";
+  return { id: w.id, pop: w.pop, size: w.size, trip: w.trip, home: w.home, place: w.place, homeDensity: mirror.building(w.home)?.density ?? null, homeName: name(w.home), placeName: name(w.place), going: walkGoingLabel(w.trip, walk), freight: null, walk: { part: walk, minutes: w.path.length / WALKING_SPEED / 60 } };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
@@ -760,6 +817,42 @@ const stopTool = new StopToolController({
   plan: (payload) => mirror.planStop(payload),
   send: (payload) => sendCommand("PlaceStop", payload),
 });
+// The way each bus line runs on the copy's roads (M6-06), found again only when the roads change.
+let lineRoads = 0;
+mirror.subscribe((u) => {
+  if (u.kind === "snapshot" || u.roadNodes.length > 0 || u.roadSegs.length > 0) lineRoads++;
+});
+const lineRoutes = new LineRoutes(
+  () => (mirror.state?.roads as RoadNet | undefined) ?? null,
+  () => lineRoads,
+);
+const lineTool = new LineToolController({
+  get: () => useUi.getState(),
+  set: (patch) => useUi.setState(patch),
+  city: () => mirror.state,
+  version: () => cityVersion,
+  plan: (payload) => mirror.planStop(payload),
+  send: (type, payload) => sendCommand(type, payload),
+  started: raiseTool,
+  // The line just made opens in the panel, which draws it. Under the tool, so Escape still reaches the next draft first.
+  done: (id) => {
+    selectLine(id);
+    setPanel("lines", true);
+    raiseTool();
+  },
+});
+// A stop or a line that goes takes its place in the draft and in the panel with it.
+let lineCityLines: unknown = null;
+let lineCityStops: unknown = null;
+mirror.subscribe(() => {
+  const state = mirror.state;
+  if (!state || (state.lines === lineCityLines && state.stops === lineCityStops)) return;
+  lineCityLines = state.lines;
+  lineCityStops = state.stops;
+  lineTool.refresh();
+  const selected = useUi.getState().lineSelected;
+  if (selected !== null && ((state.lines.flags[selected] ?? 0) & LINE_IN_USE) === 0) selectLine(null);
+});
 // The interchange tool (M5.6-13): its draft is priced through the mirror and stored as one CreatePlan.
 const interchangeTool = new InterchangeToolController({
   get: () => useUi.getState(),
@@ -778,7 +871,7 @@ const roundaboutTool = new RoundaboutToolController({
   player: () => mirror.playerId,
   send: (type, payload) => sendCommand(type, payload),
 });
-// The traffic light tool (M5.7-20). Its figures move with the traffic as well as the roads.
+// The road signs tool (M5.7-20, M6-25). Its figures move with the traffic as well as the roads.
 const junctionTool = new JunctionToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -876,6 +969,8 @@ const services: AppServices = {
   zoneTool,
   landmarkTool,
   stopTool,
+  lineTool,
+  lineRoutes,
   junctionTool,
   interchangeTool,
   roundaboutTool,
@@ -1051,6 +1146,8 @@ interface CameraHooks {
   pickBuildingAt(sx: number, sy: number): number;
   /** The bus stop whose sign or shelter is under screen point (sx, sy), or -1 (M6-05). */
   pickStopAt(sx: number, sy: number): number;
+  /** The bus stops whose ground is tinted now, and whether one's own is, for tests. */
+  stopAreas?(): { all: number; one: boolean };
   /** What the bulldozer would pick at screen point (sx, sy), with its filters, or null. */
   bulldozeTargetAt(sx: number, sy: number): BulldozeTarget | null;
 }
@@ -1146,10 +1243,12 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       view.showRoads(state.roads);
       // A snapshot may be another city: nothing asked about the last one is used.
       trafficCars.reset();
+      walkers.reset();
     }
     else if (update.roadNodes.length > 0 || update.roadSegs.length > 0) view.updateRoads(update.roadNodes, update.roadSegs);
     else return;
     trafficCars.roadsChanged();
+    walkers.roadsChanged();
     const roads = view.roadStats();
     if (roads) {
       setViewReadout({
@@ -1596,6 +1695,18 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   }
   /** What the stop tool is over with the pointer at screen point `p` and `ground` under it. */
   const stopHoverAt = (ground: { x: number; z: number } | null, p: { x: number; y: number } | null): StopHover => ({ ground, segment: p ? segmentAt(p) : -1, deck: p ? segmentAt(p, -1, true) : -1 });
+  /**
+   * What the line tool is over: the stop whose sign or shelter is under the pointer, or else the one nearest it on the
+   * ground within a few pixels, since from high up a sign is too small to point at. Not with the pointer on a raised deck,
+   * where the ground behind it is another place.
+   */
+  const lineHoverAt = (ground: { x: number; y: number; z: number; distance: number } | null, p: { x: number; y: number } | null): LineHover => {
+    const over = stopHoverAt(ground, p);
+    const drawn = p ? stopAtPointer(p) : -1;
+    const stops = mirror.state?.stops;
+    if (drawn >= 0 || !ground || !stops || (over.deck ?? -1) >= 0) return { ...over, stop: drawn };
+    return { ...over, stop: nearestStop(stops, ground.x, ground.z, Math.max(LINE_LOOK.catchMetres, LINE_LOOK.catchPx * metresPerPixel(ground))) };
+  };
   /** How the bulldozer finds each kind at screen point `p`: a building and a bus stop by their boxes under the ray, a road in screen pixels. */
   const pickerAt =
     (p: { x: number; y: number }) =>
@@ -1646,11 +1757,24 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       stopTool.click(stopHoverAt(hit, pointer), mirror.state?.budget.treasury ?? 0);
       return;
     }
+    if (lineTool.active()) {
+      lineTool.click(lineHoverAt(hit, controls.pointer()), mirror.state?.budget.treasury ?? 0);
+      return;
+    }
     // Picking the plan's items for a build of part of it (M5-05): a click picks the item under it, or lets it go.
     if (planPicking()) {
       const item = planItemUnder(hit);
       if (item >= 0) planMode.toggleSelected(item);
       return;
+    }
+    // With no tool on, a click on someone on foot opens the same panel as a car's (M6-15), and before a car's: a figure is far the smaller to hit.
+    if (useUi.getState().tool === null) {
+      const pointer = controls.pointer();
+      const walker = pointer ? walkerAtPointer(pointer) : null;
+      if (walker) {
+        showCar(walkerCard(walker));
+        return;
+      }
     }
     // With no tool on, a click on a car opens its panel (M5-19). Cars are drawn below CARS.highest only (#547).
     if (useUi.getState().tool === null && !useUi.getState().underground && rig.heightAboveGround() < CARS.highest) {
@@ -1675,7 +1799,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const pointer = controls.pointer();
       const id = pointer ? buildingAtPointer(pointer) : -1;
       const picked = id >= 0 ? mirror.building(id) : hit ? mirror.buildingAt(hit.x, hit.z) : null;
-      if (picked?.landmark) {
+      if (picked?.landmark && !picked.station) {
         setPanel("budget", true);
         return;
       }
@@ -1699,6 +1823,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const pointer = controls.pointer();
     if (editTool.active() && pointer && editTool.rightClick(segmentAt(pointer))) return;
     if (zoneTool.cancel()) return;
+    if (lineTool.active()) {
+      lineTool.back();
+      return;
+    }
     if (gridTool.active()) {
       gridTool.cancel();
       return;
@@ -1853,7 +1981,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       else editTool.dragCancel();
     },
   });
-  controls.onDoubleClick(() => roadTool.finish());
+  controls.onDoubleClick(() => (lineTool.active() ? lineTool.finish() : roadTool.finish()));
   const previews = createRoadPreviewLayer(view.scene, () => hooks.terrain);
   const marks = createSnapMarkLayer(view.scene, () => hooks.terrain);
   const connectionLayer = createConnectionMarkLayer(view.scene, () => hooks.terrain);
@@ -1866,6 +1994,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   // The bus stop tool's ghost, green or red, and the stops sent and not yet placed (M6-05).
   const stopGhosts = createStopGhostLayer(view.scene, (x, z) => heightAt(hooks.terrain, x, z));
+  // The ground the stops serve, under them.
+  const stopAreaLayer = createStopAreaLayer(view.scene, (x, z) => Math.max(heightAt(hooks.terrain, x, z), hooks.terrain.waterLevel));
+  hooks.stopAreas = () => stopAreaLayer.counts();
+  const allStops = (): StopPoint[] => {
+    const s = mirror.state?.stops;
+    return s ? Array.from(s.flags.keys()).filter((id) => isStop(s as StopState, id)).map((id) => ({ x: s.x[id] ?? 0, z: s.z[id] ?? 0 })) : [];
+  };
   /** The ghost of a stop at `along` on segment `seg`, worked out again only when the place or the city does. */
   let ghostKey = "";
   let ghostPlace: StopPlace | null = null;
@@ -1894,6 +2029,108 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const roads = mirror.state?.roads;
     if (!roads || seg < 0 || !isRoadSegment(roads, seg)) return null;
     return { type: roads.segType[seg] ?? 0, oneWay: allForward(roadTypeOf(roads, seg)) };
+  };
+  // The bus lines drawn (M6-06): the one being drawn, those sent, and the one selected in the open panel, each a ribbon on its
+  // side of the road along the client's own routes, and its stops' numbers. Built again when the line, the roads or the scale change.
+  const lineLayer = createRouteLineLayer(view.scene, { name: "bus lines", opacity: LINE_LOOK.opacity, gapPx: LINE_LOOK.gapPx, lift: LINE_LOOK.lift });
+  // Every stop, ringed while the line tool is on: from the city band the signs are not drawn, and lower down they are small.
+  const lineStopMarks = createSnapMarkLayer(view.scene, () => hooks.terrain);
+  /** One line to draw: where its stops stand, with each one's id, or below 0 for one being placed. */
+  interface DrawnLine {
+    points: LinePoint[];
+    ids: number[];
+    loop: boolean;
+    colour: number;
+    widthPx: number;
+    /** The path its buses drive (M6-08), or null to find one here. */
+    landed: LandedLine | null;
+  }
+  /** Where stop `id` of a draft stands: a stop of the city, or one being placed, on the road its preview gave. */
+  const draftPoint = (id: number, placing: readonly PlacingStop[]): LinePoint | null => {
+    const state = mirror.state;
+    if (!state) return null;
+    if (id >= 0) return stopPoint(state.stops, id);
+    const p = placing.find((q) => q.id === -id)?.preview;
+    const net = state.roads as RoadNet;
+    if (!p || !liveRoadSegment(net, p.seg)) return null;
+    const at = segPath(net, p.seg).point(p.along / 8);
+    return { seg: p.seg, x: at.x, z: at.z };
+  };
+  const drawnLine = (stops: readonly number[], loop: boolean, colour: number, widthPx: number, placing: readonly PlacingStop[]): DrawnLine => {
+    const at = stops.flatMap((id) => {
+      const point = draftPoint(id, placing);
+      return point ? [{ id, point }] : [];
+    });
+    return { points: at.map((p) => p.point), ids: at.map((p) => p.id), loop: loop && at.length > 1, colour, widthPx, landed: null };
+  };
+  let lineKey = "";
+  let lineRibbons: RouteLine[] = [];
+  let ringedStops: unknown = null;
+  let ringedStep = 0;
+  /** Draws the lines and numbers the stops of the one in hand, and gives that one: the draft, with the stop under the pointer a click would add, or null. */
+  const showLines = (over: LinePreview | null): DrawnLine | null => {
+    const ui = useUi.getState();
+    const state = mirror.state;
+    const lines: DrawnLine[] = [];
+    let draft: DrawnLine | null = null;
+    if (state) {
+      const editing = ui.lineDraft?.line?.id ?? -1;
+      if (ui.linesOpen && ui.lineSelected !== null && ui.lineSelected !== editing && isLine(state.lines as LineState, ui.lineSelected)) {
+        const row = readLine(state.lines as LineState, ui.lineSelected);
+        const { stops, loop } = openStops(row.stops);
+        lines.push({ ...drawnLine(stops, loop, row.colour, LINE_LOOK.widthPx, []), landed: lineRoutes.landed(state, row.id) });
+      }
+      for (const sent of ui.lineSent) lines.push(drawnLine(sent.draft.stops, sent.draft.loop, sent.colour, LINE_LOOK.draftPx, []));
+      if (ui.lineDraft) {
+        const next = over?.does === "add" ? [...ui.lineDraft.stops, over.stop] : ui.lineDraft.stops;
+        draft = drawnLine(next, ui.lineDraft.loop || over?.does === "close", draftColour(state.lines, ui.lineDraft), LINE_LOOK.draftPx, ui.linePlacing);
+        lines.push(draft);
+      }
+    }
+    const key = lines.length === 0 ? "" : `${lineRoutes.version()}|${lines.map((l) => `${l.colour},${l.widthPx},${l.loop},${l.landed?.from ?? ""}:${l.points.map((p) => `${p.seg},${p.x},${p.z}`).join(";")}`).join("|")}`;
+    if (key !== lineKey) {
+      lineKey = key;
+      lineRibbons = [];
+      const net = state?.roads as RoadNet | undefined;
+      if (net) {
+        const deck = bridgeDeckLevel(hooks.terrain.waterLevel);
+        for (const l of lines) {
+          for (const hop of l.landed?.hops ?? lineRoutes.drive(l.points, l.loop)) {
+            if (hop) lineRibbons.push({ points: hopCentreLine(net, hop, (f) => roadHeightAlong(net, hooks.terrain, f, deck), LINE_LOOK.step), colour: lineHex(l.colour), widthPx: l.widthPx });
+          }
+        }
+      }
+    }
+    const target = rig.pose.target;
+    lineLayer.show(lineRibbons, lineRibbons.length > 0 ? scaleAt(target.x, target.z) : 1, key);
+    document.body.dataset["lineRibbons"] = String(lineRibbons.length);
+    // The numbers of the line in hand: the draft's, or else the selected line's. The first of `lines` is the selected one.
+    const numbered = draft ?? (ui.tool === "line" ? null : (lines[0] ?? null));
+    const marks: LineMark[] = [];
+    numbered?.points.forEach((p, i) => {
+      v.set(p.x, heightAt(hooks.terrain, p.x, p.z), p.z).project(view.camera);
+      if (v.z > 1 || v.x < -1 || v.x > 1 || v.y < -1 || v.y > 1) return;
+      marks.push({ number: i + 1, stop: numbered.ids[i] ?? -1, colour: numbered.colour, x: ((v.x + 1) / 2) * canvas.clientWidth, y: ((1 - v.y) / 2) * canvas.clientHeight });
+    });
+    setLineMarks(marks);
+    // The rings' scale moves in steps of about 10%, so a zoom builds them again only now and then.
+    const stops = ui.tool === "line" ? (state?.stops ?? null) : null;
+    const ringStep = stops ? Math.round(Math.log(scaleAt(target.x, target.z)) * 10) : 0;
+    if (stops !== ringedStops || ringStep !== ringedStep) {
+      ringedStops = stops;
+      ringedStep = ringStep;
+      const rings: SnapMark[] = [];
+      for (let id = 0; stops && id < stops.flags.length; id++) if (stopPoint(stops, id)) rings.push({ shape: "ring", x: stops.x[id] ?? 0, z: stops.z[id] ?? 0, look: "node" });
+      lineStopMarks.show(rings, Math.exp(ringStep / 10));
+    }
+    return draft;
+  };
+  /** The length of the draft as it stands, and the first two stops with no road between them once the stop under the pointer is added. */
+  const draftLength = (drawn: DrawnLine | null): LineLength => {
+    const ui = useUi.getState();
+    if (!drawn || !ui.lineDraft) return { metres: 0, broken: null };
+    const now = drawnLine(ui.lineDraft.stops, ui.lineDraft.loop, drawn.colour, 0, ui.linePlacing);
+    return { metres: lineRoutes.measure(now.points, now.loop).metres, broken: lineRoutes.measure(drawn.points, drawn.loop).broken };
   };
   // The bus stop under the pointer with no tool on, looked for again only when the pointer, the camera or the city changes.
   let stopHoverKey = "";
@@ -1940,8 +2177,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   // The bus stops and lines too: they are replaced whole when one changes, so a new object says so (M6-05).
   let worldVersion = 0;
   let stopsSeen: unknown = null;
+  let stopsVersion = 0;
   let linesSeen: unknown = null;
   mirror.subscribe((u) => {
+    if (mirror.state?.stops !== stopsSeen) stopsVersion++;
     const stopsMoved = mirror.state?.stops !== stopsSeen || mirror.state?.lines !== linesSeen;
     linesSeen = mirror.state?.lines;
     stopsSeen = mirror.state?.stops;
@@ -2113,7 +2352,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       // Whether it stands as a permitted existing use, and what its ground would rebuild as (M3-14).
       hoverGround = hoverBuilding ? mirror.buildingGround(hoverBuilding.id) : null;
       // A landmark's stage, from the milestones reached (M4-17). A milestone that grows it counts as a change to it.
-      hoverStage = hoverBuilding?.landmark ? mirror.landmarkLook(hoverBuilding.type, hoverBuilding.builtAt) : null;
+      hoverStage = hoverBuilding?.landmark && !hoverBuilding.station ? mirror.landmarkLook(hoverBuilding.type, hoverBuilding.builtAt) : null;
     }
     return hoverBuilding;
   };
@@ -2573,7 +2812,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     followMark = { pans: controls.panned(), x: rig.pose.target.x, z: rig.pose.target.z };
   };
   // While a car is followed the wheel and + and - zoom on it, not on the ground under the pointer.
-  controls.holdTarget(() => trafficCars.followed() !== null);
+  controls.holdTarget(() => movers.followed() !== null);
   /** The route still to drive and the pins of the car panel's car (#619). */
   const carRouteLayer = createGpsRouteLayer(view.scene, "car route");
   const pinLayer = createMapPinLayer(view.scene);
@@ -2613,13 +2852,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       }
       pins.push(...endPins.pins);
     }
-    const car = panel.car && !panel.arrived ? trafficCars.car(panel.car.id) : null;
+    const car = panel.car && !panel.arrived ? movers.get(panel.car.id) : null;
     if (car) {
       pins.push({ x: car.at.x, y: car.at.y + MAP_PINS.carLift, z: car.at.z, colour: MAP_PINS.car });
       // Metres a pixel covers at the car, with the line's width and the chevrons' spacing in steps, so it is built again only now and then.
       const c = view.camera.position;
       const perPixel = pinMetres(Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z), view.camera.fov, canvas.clientHeight, 1);
-      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel));
+      // Someone on foot is far smaller than a car, and the line lies on a sidewalk: half as wide.
+      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel)) * (car.id >= WALKER_IDS ? 0.4 : 1);
       const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
       const width = (1 + ROUTE_LINE.rebuildScale) ** step;
       // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
@@ -2665,6 +2905,27 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
     return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
   }
+  /** The person drawn under screen point `p`, or null, unless a building stands between them and the camera. */
+  function walkerAtPointer(p: { x: number; y: number }): Walker | null {
+    if (view.walkerCount() === 0) return null;
+    const w = walkers.pickAt(p.x, p.y, projectAhead);
+    if (!w) return null;
+    const c = view.camera.position;
+    return view.pickBuilding(rig.ray(p.x, p.y), Math.hypot(w.at.x - c.x, w.at.y - c.y, w.at.z - c.z)) >= 0 ? null : w;
+  }
+  /** The walkers' frame (M6-15): moved on, asked for and drawn. */
+  const walkersFrame = (seconds: number, moved: number): void => {
+    try {
+      const target = rig.pose.target;
+      walkers.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: view.lighting().preset, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen() });
+      view.setWalkers(walkers.draws());
+    } catch (error) {
+      // As for the cars below: everyone goes, and the view is asked about again.
+      console.error("walkers:", error);
+      walkers.reset();
+      view.setWalkers([]);
+    }
+  };
   const moveCars = (seconds: number, moved: number): void => {
     if (!carsOn) return;
     try {
@@ -2681,37 +2942,38 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const carsFrame = (seconds: number, moved: number): void => {
     const panel = useCarPanel.getState();
     const want = panel.following && panel.car ? panel.car.id : null;
-    if (want !== trafficCars.followed()) {
-      trafficCars.follow(want);
+    if (want !== movers.followed()) {
+      movers.follow(want);
       followMark = null;
-      if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
+      if (want !== null && !movers.get(want)) useCarPanel.setState({ following: false });
     }
     // The panel's car stays alive wherever the camera goes, so its progress, arrival and Follow still work after Origin or Destination is clicked.
-    trafficCars.keep(panel.car && !panel.arrived ? panel.car.id : null);
-    const wasFollowed = trafficCars.followed();
+    movers.keep(panel.car && !panel.arrived ? panel.car.id : null);
+    const wasFollowed = movers.followed();
     const target = rig.pose.target;
     trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen() });
-    const arrived = trafficCars.takeArrived();
+    walkersFrame(seconds, moved);
+    const arrived = trafficCars.takeArrived() ?? walkers.takeArrived();
     // The camera ends where the followed car stopped, unless the player panned it since the last frame.
     if (arrived && arrived.id === wasFollowed && (followMark === null || followKept())) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
     // The panel's progress bar: how far the shown car is along its route, while it is on screen. Set only when the shown figure would change.
     const shown = useCarPanel.getState();
     if (shown.car && !shown.arrived) {
-      const c = trafficCars.car(shown.car.id);
+      const c = movers.get(shown.car.id);
       const next = c ? { done: Math.round(distanceAt(c.path, c.seconds) / 5) * 5, length: Math.round(c.path.length) } : null;
       const was = shown.progress;
       if (next?.done !== was?.done || next?.length !== was?.length) useCarPanel.setState({ progress: next });
     }
-    const id = trafficCars.followed();
+    const id = movers.followed();
     if (id === null) followMark = null;
     else if (followMark !== null && !followKept()) {
       // The player panned the camera: the car is let go.
-      trafficCars.follow(null);
+      movers.follow(null);
       followMark = null;
       useCarPanel.setState({ following: false });
     } else {
-      const car = trafficCars.car(id);
+      const car = movers.get(id);
       if (car) rig.pan(car.at.x - rig.pose.target.x, car.at.z - rig.pose.target.z);
       markFollow();
     }
@@ -2720,6 +2982,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   carsFrameHook = moveCars;
   motionClock = view.clock;
+  stopDrawnAt = (id) => view.stopPlace(id);
+  drawnWalkers = () => view.walkerCount();
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
   /** What traffic, industry and the hum hear (M5-20): the cars every frame, the buildings every `HUM.countEvery` seconds. */
@@ -2865,8 +3129,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     document.body.dataset["landmarkPreview"] = landmarkNow ? (landmarkNow.ok && landmarkNow.refusal === null ? "ok" : "refused") : "";
     setLandmarkHover(landmarkNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: landmarkNow } : null);
     // The bus stop tool: the stops sent, then the one a click would place.
-    const stopNow = stopTool.active() ? stopTool.preview(stopHoverAt(cursor, pointerNow), mirror.state?.budget.treasury ?? 0) : null;
-    const stopsSent = useUi.getState().stopPending;
+    // The line tool's too, where a click with it would place one on the way (M6-06).
+    const lineNow = lineTool.active() ? lineTool.preview(lineHoverAt(cursor, pointerNow), mirror.state?.budget.treasury ?? 0) : null;
+    const stopNow = stopTool.active() ? stopTool.preview(stopHoverAt(cursor, pointerNow), mirror.state?.budget.treasury ?? 0) : (lineNow?.place ?? null);
+    const placingNow = useUi.getState().linePlacing;
+    const stopsSent = placingNow.length > 0 ? [...useUi.getState().stopPending, ...placingNow] : useUi.getState().stopPending;
     const stopPlaceNow = stopNow ? ghostAt(stopNow.seg, stopNow.along) : null;
     const stopLook = stopNow && stopNow.reason === null && stopNow.refusal === null ? "ok" : "refused";
     const ghosts: StopGhost[] = stopsSent.flatMap((p) => {
@@ -2876,7 +3143,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (stopPlaceNow) ghosts.push({ place: stopPlaceNow, look: stopLook });
     stopGhosts.show(ghosts, view.stopShelters(), `${stopPlaceNow ? `${previewId(stopPlaceNow)}:${stopLook}` : "-"}|${stopsSent.map((p) => p.id).join(",")}|${view.stopShelters()}`);
     document.body.dataset["stopPreview"] = stopNow ? stopLook : "";
-    setStopToolHover(stopNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: stopNow, road: stopRoad(stopNow.seg) } : null);
+    setStopToolHover(stopTool.active() && stopNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: stopNow, road: stopRoad(stopNow.seg) } : null);
+    // The bus lines: the one being drawn, those sent and the one selected in the panel.
+    const lineDrawn = showLines(lineNow);
+    setLineToolHover(lineTool.active() && pointerNow && (lineNow || lineDrawn) ? { x: pointerNow.x, y: pointerNow.y, preview: lineNow, ...draftLength(lineDrawn) } : null);
+    document.body.dataset["linePreview"] = lineNow?.does ?? "";
     // The interchange tool: the draft open, or the default template's outline under the pointer, and why none fits there.
     const interchangeHover = interchangeTool.active() && cursor ? interchangeTool.hover(cursor.x, cursor.z) : null;
     const interchangeDraft = interchangeTool.current();
@@ -2898,9 +3169,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     document.body.dataset["roundaboutHover"] = roundaboutHover?.kind ?? "";
     const roundaboutHandle = roundaboutTool.handle();
     document.body.dataset["roundaboutHandle"] = roundaboutHandle ? JSON.stringify({ x: roundaboutHandle.x, z: roundaboutHandle.z, value: roundaboutHandle.value, dx: roundaboutHandle.dx, dz: roundaboutHandle.dz }) : "";
-    // The traffic light tool: the junction under the pointer, and what each choice costs there.
+    // The road signs tool: the junction under the pointer and what it costs there, and the card of the one clicked, held beside it as the camera moves.
     const junctionHover = junctionTool.active() && cursor ? junctionTool.hover(cursor.x, cursor.z) : null;
     setJunctionHover(junctionHover && pointerNow ? { x: pointerNow.x, y: pointerNow.y, hover: junctionHover } : null);
+    const junctionOffer = junctionTool.card();
+    const junctionAt = junctionOffer ? hooks.project(junctionOffer.x, net?.nodeHeight[junctionOffer.node] ?? 0, junctionOffer.z) : null;
+    setJunctionCard(junctionOffer && junctionAt ? { ...junctionCardPlace(junctionAt, window.innerWidth, window.innerHeight), offer: junctionOffer } : null);
+    const mainShown = junctionOffer ?? (junctionHover?.kind === "switch" ? junctionHover : null);
+    if (net && mainShown?.now.main) shapes.push(...mainRoadShapes(net, mainShown.node, mainShown.now.main));
     // The road and grid tools: the cells the roads in flight would open, then those of the road drawn.
     const opening = [...(live?.ok ? [live] : []), ...(gridNow?.ok ? [gridNow] : [])];
     // What a click with the Plan switch on sent builds nothing, so it opens no cells and clears no lots.
@@ -2994,6 +3270,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const stopOverRoad = stopRoad(stopSeg);
     setStopHover(stopOverRoad && pointerNow ? { x: pointerNow.x, y: pointerNow.y, stop: stopOver, segment: stopSeg, road: stopOverRoad, lines: mirror.state ? linesAt(mirror.state.lines, [stopOver]) : [] } : null);
     document.body.dataset["stopHover"] = stopOverRoad ? String(stopOver) : "";
+    const stops = mirror.state?.stops;
+    const servedFrom = stopOverRoad && stops ? { x: stops.x[stopOver] ?? 0, z: stops.z[stopOver] ?? 0 } : stopNow && stopLook === "ok" ? stopNow.spot : null;
+    stopAreaLayer.show(allStops, stopTool.active() ? `${stopsVersion}` : "", servedFrom);
     const underShown = planShown || stopOverRoad ? null : under;
     setBuildingHover(underShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: underShown, occupants: occupantsOf(underShown), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
     document.body.dataset["buildingHover"] = underShown ? String(underShown.id) : "";
@@ -3017,7 +3296,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     previews.show(shapes);
     planLayer.show(drawnOutlines());
     document.body.dataset["planDashes"] = String(planLayer.dashes());
-    const scale = cursor ? metresPerPixel(cursor) : 1;
+    // With the pointer over a junction's card there is no point on the ground, but its ring still shows.
+    const scale = cursor ? metresPerPixel(cursor) : junctionOffer ? scaleAt(junctionOffer.x, junctionOffer.z) : 1;
     const ui = useUi.getState();
     const shown = snap && !routeTool.active() ? snapMarks(snap, gridTool.active() ? gridTool.anchor() : roadTool.anchor(), scale) : [];
     if (gridPayload) shown.push(...gridMarks(gridPayload, gridNow?.cuts ?? []));
@@ -3037,7 +3317,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     // The interchange draft's handles, which a drag moves along their roads.
     for (const h of interchangeHandles) shown.push({ shape: "ring", x: h.x, z: h.z, look: "node" });
-    if (junctionHover) shown.push({ shape: "ring", x: junctionHover.x, z: junctionHover.z, look: "node" });
+    if (junctionOffer) shown.push({ shape: "ring", x: junctionOffer.x, z: junctionOffer.z, look: "node" });
+    if (junctionHover && junctionHover.node !== junctionOffer?.node) shown.push({ shape: "ring", x: junctionHover.x, z: junctionHover.z, look: "node" });
     if (roundaboutHandle) shown.push({ shape: "ring", x: roundaboutHandle.x, z: roundaboutHandle.z, look: "node" });
     marks.show(shown, scale);
     // The outside connections, marked at every zoom.
@@ -3181,6 +3462,19 @@ function cruiseOf(path: CarPath): CarCruise[] {
   return [...out.values()];
 }
 
+/** The people on foot for tests (M6-15): who is on screen, what they stand for and where they are, and how many the last frame drew. */
+interface WalkersState extends WalkersReport {
+  drawn: number;
+  walkers: { id: number; pop: number; size: number; trip: number; home: number; place: number; part: number; stop: number; x: number; y: number; z: number; seg: number; heading: number; length: number; done: number; crossings: number }[];
+}
+function walkersState(): WalkersState {
+  return {
+    ...walkers.report(),
+    drawn: drawnWalkers(),
+    walkers: walkers.walkers().map(({ id, pop, size, trip, home, place, part, stop, at, path, seconds }) => ({ id, pop, size, trip, home, place, part, stop, x: at.x, y: at.y, z: at.z, seg: at.seg, heading: at.heading, length: path.length, done: distanceAt(path, seconds), crossings: path.crossings.length })),
+  };
+}
+
 function carsState(): CarsState {
   return {
     ...trafficCars.report(),
@@ -3255,6 +3549,8 @@ declare global {
       simPace: () => Promise<{ tick: number; pacedMs: number }>;
       /** The cars on screen and what they stand for (M5-19). Read only. */
       cars: () => CarsState;
+      /** The people on the sidewalks and what they stand for (M6-15). Read only. */
+      walkers: () => WalkersState;
       /**
        * Stands the motion clock still, at `at` seconds if given (M5.5-01): the cars stand, and once a view has
        * filled from its answer no car comes or goes. The view is still asked about and filled.
@@ -3307,9 +3603,13 @@ window.cityCouncil = {
   simPace: () => simClock.pace(),
   sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
   cars: carsState,
+  walkers: walkersState,
   freezeClock: (at) => motionClock?.freeze(at),
   freeClock: () => motionClock?.free(),
   motionClock: () => (motionClock ? { seconds: motionClock.now(), frozen: motionClock.frozen() } : null),
   driveCars,
-  resetCars: () => trafficCars.reset(),
+  resetCars: () => {
+    trafficCars.reset();
+    walkers.reset();
+  },
 };

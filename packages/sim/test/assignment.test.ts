@@ -8,6 +8,8 @@ import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { applyAssignment, applyAssignmentPart, assignPeriod, junctionDelays, landingBasis, checkAssignmentOutput, assignmentInput, countShopping, figureIndex, prepareAssignment, routedFigures, routeSeconds, wayCosts, type AssignmentWork } from "../src/traffic/assign";
 import { BACKWARD, FORWARD, TRAFFIC_FIGURES, trafficFreight, TRAFFIC_ROOM, trafficSlots, TRAFFIC_PERIODS, applyTrafficDelta, blendShareOf, checkTraffic, checkTrafficDelta, cityFreightDelay, createTraffic, trafficCapacity, trafficDelta, trafficRoadVolume, trafficTime, trafficVolume, zoneFreightDelay } from "../src/traffic/traffic";
 import { TRADE_FIGURES } from "../src/traffic/trade-figures";
+import { noLineOutput } from "../src/transit/line-paths";
+import { busOutputOf, createBusTrips } from "../src/transit/bus-trips";
 import { hashState } from "../src/hash";
 import { congestedBasis } from "../src/travel-times";
 import { segmentIdLimit } from "../src/roads/network";
@@ -410,8 +412,22 @@ describe("the traffic in state (#477)", () => {
       trade: new Float64Array(TRAFFIC_ZONES * TRADE_FIGURES),
       tradeTotals: new Float64Array(TRADE_FIGURES),
       junctionFactor: new Float64Array(0),
+      modeTrips: new Float64Array(TRAFFIC_ZONES * 4),
+      // No line's figures (M6-08), as a city with no line gives, and no bus trips (M6-09).
+      ...noLineOutput(),
+      ...busOutputOf(createBusTrips()),
     };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
+    // The lines' figures (M6-08): each its own kind of array, packed, or none.
+    expect(checkAssignmentOutput({ ...output, lineFrom: Float64Array.of(5) }, 5)).toMatch(/lines' figures/);
+    expect(checkAssignmentOutput({ ...output, lineHopTime: new Int32Array(0) }, 5)).toMatch(/lines' figures/);
+    const { linePath, ...noPath } = output;
+    void linePath;
+    expect(checkAssignmentOutput(noPath, 5)).toMatch(/the lines'/);
+    // The trips by mode (M6-07): one a zone and mode, or none, as a job saved before version 63 gives.
+    expect(checkAssignmentOutput({ ...output, modeTrips: new Float64Array(0) }, 5)).toBeNull();
+    expect(checkAssignmentOutput({ ...output, modeTrips: new Float64Array(TRAFFIC_ZONES) }, 5)).toMatch(/modeTrips/);
+    expect(checkAssignmentOutput({ ...output, modeTrips: new Float64Array(TRAFFIC_ZONES * 4).fill(-1) }, 5)).toMatch(/modeTrips/);
     // The delay spilled back (#954): whole hundredths in 16 bits, one a figure, or none, as a job saved before version 58 gives.
     expect(checkAssignmentOutput({ ...output, spill: new Uint16Array(0) }, 5)).toBeNull();
     expect(checkAssignmentOutput({ ...output, spill: Uint16Array.of(0, 1500, 0, 0) }, 5)).toBeNull();

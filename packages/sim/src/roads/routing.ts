@@ -35,7 +35,7 @@
 import routingBalance from "../../balance/routing.json" with { type: "json" };
 import { roadTypeFlags, roadTypeOf, type RoadTypeFlags } from "./types";
 import { carriagewaysAt, type NodeCarriageways } from "./carriageways";
-import { quadPoint, segmentQuad, subControl } from "./curve";
+import { nearestOnQuad, quadPoint, segmentQuad, subControl } from "./curve";
 import {
   NETWORK_PATH,
   NETWORK_RAIL,
@@ -548,6 +548,13 @@ function attach(graph: RoutingGraph, x: number, z: number, radius: number, netwo
   return { segment: near.segment, t: near.t, x: near.x, z: near.z, offset: near.distance, along: lengthTo(graph.net, near.segment, near.t) };
 }
 
+/** Joins (x, z) to segment `seg`, whatever else is near. */
+function attachTo(graph: RoutingGraph, x: number, z: number, seg: number): Attach | null {
+  if (!isSegment(graph.net, seg)) return null;
+  const near = nearestOnQuad(segmentQuad(graph.net, seg), x, z);
+  return { segment: seg, t: near.t, x: near.x, z: near.z, offset: Math.sqrt(near.d2), along: lengthTo(graph.net, seg, near.t) };
+}
+
 /** Seconds to travel `metres` of segment `seg` in the given direction, at the edge's rate. */
 function partTime(graph: RoutingGraph, seg: number, forward: boolean, metres: number): number {
   const full = graph.net.segLength[seg] ?? 0;
@@ -562,6 +569,13 @@ export interface PointRouteOptions {
   networks?: number;
   /** How far, in metres, a point may be from the network it joins. No limit by default. */
   radius?: number;
+  /**
+   * The segment the start, or the end, stands on, where the caller knows it,
+   * as a bus stop does: the point joins there, though a road over or under
+   * it is as near.
+   */
+  fromSegment?: number;
+  toSegment?: number;
 }
 
 /**
@@ -579,14 +593,56 @@ export function findRouteBetween(
   toZ: number,
   options: PointRouteOptions = {},
 ): RouteResult<PointRoute> {
-  const { net } = graph;
   const networks = options.networks ?? NETWORKS_ROAD;
   const radius = options.radius ?? Infinity;
   checkNetworks(networks);
-  const start = attach(graph, fromX, fromZ, radius, networks);
+  const start = options.fromSegment === undefined ? attach(graph, fromX, fromZ, radius, networks) : attachTo(graph, fromX, fromZ, options.fromSegment);
   if (!start) return { ok: false, reason: "no road near the start" };
-  const end = attach(graph, toX, toZ, radius, networks);
+  const end = options.toSegment === undefined ? attach(graph, toX, toZ, radius, networks) : attachTo(graph, toX, toZ, options.toSegment);
   if (!end) return { ok: false, reason: "no road near the end" };
+  return routeAttached(graph, start, end, networks, Infinity);
+}
+
+/** Options for `findRouteAlong`. */
+export interface AlongRouteOptions {
+  /** Networks a route may use. Road only by default. */
+  networks?: number;
+  /** The longest route looked for, in seconds: the search stops there and finds none past it. No limit by default. */
+  maxTime?: number;
+}
+
+/**
+ * The quickest route from `fromAlong` metres along segment `fromSeg` from
+ * its node A to `toAlong` metres along segment `toSeg`, as
+ * `findRouteBetween` finds one between two points that join the network
+ * there: each end may leave, or be reached, in either direction its segment
+ * allows, so a place on a one-way is reached by driving round to it. For a
+ * bus stop, which knows its segment and how far along it stands (M6-08).
+ * "no route" where none joins them within `maxTime` seconds.
+ */
+export function findRouteAlong(graph: RoutingGraph, fromSeg: number, fromAlong: number, toSeg: number, toAlong: number, options: AlongRouteOptions = {}): RouteResult<PointRoute> {
+  const networks = options.networks ?? NETWORKS_ROAD;
+  checkNetworks(networks);
+  const start = attachAlong(graph, fromSeg, fromAlong, networks);
+  if (!start) return { ok: false, reason: "no road at the start" };
+  const end = attachAlong(graph, toSeg, toAlong, networks);
+  if (!end) return { ok: false, reason: "no road at the end" };
+  return routeAttached(graph, start, end, networks, options.maxTime ?? Infinity);
+}
+
+/** The place `along` metres along segment `seg` from node A, kept within the segment, or null where it is not a live segment on a network in the filter. Its point is left at node A: only the search's figures read it. */
+function attachAlong(graph: RoutingGraph, seg: number, along: number, networks: number): Attach | null {
+  const { net } = graph;
+  if (!isSegment(net, seg) || !onNetworks(net, seg, networks)) return null;
+  const length = net.segLength[seg] ?? 0;
+  const at = along < 0 ? 0 : along > length ? length : along;
+  const a = net.segA[seg] ?? NONE;
+  return { segment: seg, t: length > 0 ? at / length : 0, x: net.nodeX[a] ?? 0, z: net.nodeZ[a] ?? 0, offset: 0, along: at };
+}
+
+/** The quickest route between two places on the network, no slower than `maxTime` seconds: `findRouteBetween`'s search once both ends are joined. */
+function routeAttached(graph: RoutingGraph, start: Attach, end: Attach, networks: number, maxTime: number): RouteResult<PointRoute> {
+  const { net } = graph;
   const sLen = net.segLength[start.segment] ?? 0;
   const eLen = net.segLength[end.segment] ?? 0;
   const sA = net.segA[start.segment] ?? NONE;
@@ -597,12 +653,13 @@ export function findRouteBetween(
 
   // Straight along one segment, when the direction is allowed.
   let best: PointRoute | null = null;
-  let bestTime = Infinity;
+  // A route found slower than `maxTime` is no route: the search stops there.
+  let bestTime = maxTime;
   if (start.segment === end.segment) {
     const forward = end.along >= start.along;
     const metres = forward ? end.along - start.along : start.along - end.along;
     const time = partTime(graph, start.segment, forward, metres);
-    if (time !== NO_EDGE) {
+    if (time !== NO_EDGE && time <= bestTime) {
       best = { segments: [start.segment], forward: [forward], nodes: [], distance: metres, time, ...ends };
       bestTime = time;
     }

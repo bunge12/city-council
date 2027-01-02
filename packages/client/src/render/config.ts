@@ -297,11 +297,31 @@ export const BUS_STOPS = {
   shoulder: 2,
   /** The pointer picks a piece this share of its distance from the camera past its own size, so one far off can still be pointed at. */
   pickGrow: 0.004,
+  /** The top of a building's box a stop is seen past, since the roof slopes away inside it. */
+  roofSlope: 3,
   colours: { sign: 0x1b5fae, white: 0xf4f6f8, pole: 0x6a6e75, frame: 0x33383e, roof: 0x1b5fae, glass: 0xb7ced6, bench: 0x9a6b3f, panel: 0xe9ecef },
   /** The shelter's thickest part, for the shadow maps: a cascade with wider texels leaves it out. */
   thickness: 1.35,
   /** The ghost under the stop tool and those sent, over everything: green where the sim would take it, red where it would not. */
   ghost: { ok: 0x5be37c, refused: 0xe0533d, opacity: 0.85, pendingOpacity: 0.45, padOpacity: 0.55, padLift: 0.35 },
+} as const;
+
+/**
+ * The ground a bus stop serves, shown with the stop tool and for a stop
+ * under the pointer (render/stop-areas.ts). Lengths are metres.
+ */
+export const STOP_AREAS = {
+  /** Corners of a circle. The radius is the sim's walk to a stop, `modes.bus.accessMetres` (M6-09). */
+  sides: 96,
+  /** The widest ring of triangles, for the tint to follow the hills. */
+  step: 40,
+  lift: 0.35,
+  /** The line round the outside, inward from the rim. */
+  edge: 5,
+  colour: 0x3f97f0,
+  /** Opacities: every stop's ground, and over it the ghost's or the one under the pointer. */
+  all: { fill: 0.13, edge: 0.65 },
+  one: { fill: 0.16, edge: 0.95 },
 } as const;
 
 /**
@@ -661,7 +681,7 @@ export const ROADS = {
    * only. The sim's `junctionTypeOf` says which junctions get them (#488,
    * from `junctions` in the sim's traffic.json): a traffic light on each
    * road that brings traffic in at signals, and a yield sign on each at
-   * priority. They stand `kerbGap` metres outside the kerb on the right of
+   * priority, or on each but the main road's two where there is one (M6-25). They stand `kerbGap` metres outside the kerb on the right of
    * the incoming traffic, `setback` metres back from the crossing.
    */
   props: {
@@ -1383,6 +1403,8 @@ export const CARS = {
   laneTolerance: 1.4,
   /** Metres before a junction's stop line within which a car joins its turn there. */
   junctionApproach: 30,
+  /** How far before the stop line a car on a main road counts as coming, for the cars that yield to it (M6-25), metres: what it drives while one of them starts off and gets across. */
+  mainRoadApproach: 80,
   /** Metres short of the stop line a held car stops, past half its length. */
   stopShort: 1,
   /** Real seconds a car held at a junction waits before it goes regardless, so no junction stops for good. */
@@ -1473,6 +1495,68 @@ export const CARS = {
     /** Real seconds before a queue whose start was taken is tried again, so a jammed queue costs no frame time. */
     rest: 0.5,
   },
+} as const;
+
+/**
+ * The people on foot drawn at each preset (M6-15): at most `most`, and of
+ * each trip's people those out walking at once, `share` times over. A
+ * trip's people set out evenly through the period and are out for as long as
+ * the walk takes, and the sim counts a commute and a trip to the shops and
+ * none of a day's other walks, so drawn one for one a village of 600 has
+ * one person out. Never more are drawn than are on the trip in the period.
+ * None at Low.
+ */
+export const WALKER_COUNTS = {
+  low: { share: 0, most: 0 },
+  balanced: { share: 12, most: 200 },
+  high: { share: 24, most: 400 },
+} as const satisfies Record<Preset, { share: number; most: number }>;
+
+/**
+ * The people on the sidewalks (M6-15, PRD "Pedestrians"), in the street
+ * band only. Like the cars they run on the motion clock, not the game's.
+ */
+export const WALKERS = {
+  /** Metres from the point the camera looks at that people are asked for and drawn within, and how far past it one walks before it is taken off. */
+  viewRadius: 350,
+  leaveMargin: 60,
+  /** Picks asked of the sim for a view (`zoneWalks`), each standing for the same number of people. */
+  picks: 800,
+  /** Real seconds the camera must hold still before the client asks, metres it moves before a settled view is asked about again, and real seconds at least between asking about one view as the city changes. */
+  settleSeconds: 0.6,
+  askAgainMetres: 100,
+  askAgainSeconds: 30,
+  /** Seconds to wait for the sim's answer before asking again. */
+  answerSeconds: 30,
+  /** Most figures one pop shows as at once: a pop of 80 people is a few, not 80. */
+  mostPerPop: 3,
+  /** How much faster than the sim's walking speed they are drawn, so a street looks busy without looking hurried; each keeps a pace this share either way of it. */
+  timeScale: 1.2,
+  paceSpread: 0.15,
+  /** Milliseconds of a frame finding their ways may take, past the first, and the most tried in a frame. */
+  spawnBudgetMs: 2,
+  triesPerFrame: 40,
+  /** The most road ends a search for a way looks at. */
+  searchMost: 4000,
+  /** What the search adds, in metres, for rounding a corner, and for crossing a road on top of its width: a walker crosses no more than they need to. */
+  cornerMetres: 4,
+  crossingMetres: 12,
+  /** Metres between points of a path along a road, and round a corner. */
+  pathStep: 6,
+  cornerStep: 1.2,
+  /** Metres either side of the corner on the outside of a bend that they round it over. */
+  outerCorner: 2,
+  /** Metres past a junction's cut a road with no zebra is crossed at. */
+  pastCut: 2,
+  /** Where across a sidewalk they walk, shares of its width from the kerb: past the street trees and lights. Beside a bus shelter they pass on its kerb side. On a road with no sidewalk they walk `shoulder` metres past its edge. */
+  across: { from: 0.42, to: 0.88, pastShelter: 0.36, shoulder: 0.8 },
+  /** Metres a step takes: the two poses change over every half of one. */
+  step: 0.75,
+  /** A figure's height in metres, and how much a person's own varies either way, as a share. */
+  height: 1.74,
+  heightSpread: 0.07,
+  /** Screen pixels round a figure a click still picks it within. */
+  pickPixels: 9,
 } as const;
 
 /**
@@ -1631,6 +1715,8 @@ export const MATERIALS = {
   /** Car paint: a clear coat over colour, as the slice's paint (M5.5-02). */
   cars: { roughness: 0.3, metalness: 0.5 },
   scaffolding: { roughness: 0.7, metalness: 0.2 },
+  /** Cloth, mostly (M6-15). */
+  walkers: { roughness: 0.9, metalness: 0 },
 } as const satisfies Record<string, { roughness: number; metalness: number }>;
 
 /**
@@ -2133,6 +2219,16 @@ export const TRAFFIC_SCALE = {
  * nearer than `leastDistance` metres. Presentation only.
  */
 export const BOTTLENECK_LOOK = { colour: 0xff4fd8, widthPx: 7, gapPx: 1, lift: 0.6, opacity: 0.95, step: 25, leastDistance: 600, distancePerMetre: 1.4 } as const;
+
+/**
+ * A bus line as the page draws it (M6-06): a ribbon to the right of the way
+ * the buses drive, so out and back lie side by side on a two-way road, laid
+ * as the traffic panel's routes are. `widthPx` is a line in the city and
+ * `draftPx` the one being drawn. While the line tool is on, a click within
+ * `catchPx` of a stop on the screen, or `catchMetres` of it on the ground,
+ * takes the stop: its sign is a few pixels wide from high up.
+ */
+export const LINE_LOOK = { widthPx: 5, draftPx: 6, gapPx: 1, lift: 0.7, opacity: 0.92, step: 25, catchPx: 18, catchMetres: 20 } as const;
 
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {

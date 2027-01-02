@@ -163,7 +163,7 @@
     }
   },
   "junctions": {
-    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. Which junction a road type makes is a rule of the type, worked out from its slots (M5.6-02, `deriveRoadType`): a highway is a merge type only, a highway ramp a merge type and a priority type, a small road of one or two lanes a priority type, and every other road a signals type. A junction where every road is a merge type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is a signals type, priority (yield signs) when every road is a priority type, and none otherwise. A junction off the ground is none. A ground junction with a segment of a roundabout ring is a roundabout (M5.6-11), read after the merge rule and before signals, and the client draws no lights or yield signs there. The merge rule is read first: the highway ramp merges onto a highway and yields where it lands on a street (M5-26). Where the roads make signals or priority the player can pick the other (M5.7-20), kept on the node. The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn, at no load; a junction of none costs nothing. In a period it is that times `loadFactor` of the load entering the junction (M5.7-11): the cars' worth on every direction of its road segments that drives into it, over what those directions can carry in the period, their volume over capacity weighted by capacity. `loadFactor` gives, for each type, the factor at each of `loads`, ascending from 0, where it is 1, joined by straight lines and flat past the last. The congested routing graph adds the delay to every edge into the junction's node: the assignment and the travel table at the factor (traffic.ts `junctionFactor`), the congested graph of roads/junctions.ts at no load; M1's free-flow graph has none.",
+    "_about": "Junction types and their delay (PRD, \"Assignment\": \"Intersections add a fixed delay by type\"; #488). A node where three or more roads meet is a junction; one joining two roads, a curve joint, a grid's split or a road's end, is none, and a crossing between levels has no node. Which junction a road type makes is a rule of the type, worked out from its slots (M5.6-02, `deriveRoadType`): a highway is a merge type only, a highway ramp a merge type and a priority type, a small road of one or two lanes a priority type, and every other road a signals type. A junction where every road is a merge type is a merge, on any level. Otherwise a junction whose roads are all on the ground there is signals when one of its roads is a signals type, priority (yield signs) when every road is a priority type, and none otherwise. A junction off the ground is none. A ground junction with a segment of a roundabout ring is a roundabout (M5.6-11), read after the merge rule and before signals, and the client draws no lights or yield signs there. The merge rule is read first: the highway ramp merges onto a highway and yields where it lands on a street (M5-26). Where the roads make signals or priority the player can pick the other (M5.7-20), or a main road the other roads yield to (M6-25, `mainRoad`), kept on the node. The client draws traffic lights at signals and yield signs at priority, so what is on screen and the delay agree. `delaySeconds` is the time a car loses entering a junction of each type, whatever the turn, at no load; a junction of none costs nothing. In a period it is that times `loadFactor` of the load entering the junction (M5.7-11): the cars' worth on every direction of its road segments that drives into it, over what those directions can carry in the period, their volume over capacity weighted by capacity. `loadFactor` gives, for each type, the factor at each of `loads`, ascending from 0, where it is 1, joined by straight lines and flat past the last. The congested routing graph adds the delay to every edge into the junction's node: the assignment and the travel table at the factor (traffic.ts `junctionFactor`), the congested graph of roads/junctions.ts at no load; M1's free-flow graph has none.",
     "delaySeconds": {
       "signals": {
         "value": 15,
@@ -192,6 +192,13 @@
         "source": "Placeholder. The routing graph adds a junction's delay to every edge into its node, so a car pays it at each ring node it passes: two for the first exit of a four-arm ring, three straight on, four for the far turn, up to six on five arms (M5.6-11). At 2 s a node straight on costs 6 s, inside the Highway Capacity Manual's level of service A for a roundabout entry, up to 10 s a vehicle (7th edition, Transportation Research Board, 2022, chapter 22), and under a signal's 15 s.",
         "placeholder": true,
         "note": "Congestion on the ring's own segments adds the rest when it fills. The tuning pass, issue #486, may move it."
+      },
+      "mainRoad": {
+        "value": 12,
+        "sourceYear": 2022,
+        "source": "Placeholder in the Highway Capacity Manual's level of service B for two-way stop control, over 10 s and up to 15 s of control delay a vehicle on the minor road (HCM, 7th edition, Transportation Research Board, 2022, chapter 20). Only cars from a road that yields lose it. The main road's lose nothing, as Artur asked for on 30 December 2026.",
+        "placeholder": true,
+        "note": "More than twice yield signs' 5 s, so where two quiet roads carry the same traffic, giving one of them the way costs the cars as a whole a little more than yield signs on both."
       }
     },
     "loadFactor": {
@@ -227,6 +234,14 @@
         "source": "Placeholder. The signals' curve, on a ring node's own seconds.",
         "placeholder": true,
         "note": "The tuning pass, issue 18 (#960), may move the points."
+      },
+      "mainRoad": {
+        "loads": [0, 0.2, 0.4, 0.6, 0.8, 1, 1.5, 2],
+        "factors": [1, 1.2, 1.5, 2.1, 3.8, 8.5, 14, 20],
+        "sourceYear": 2022,
+        "source": "Placeholder from the Highway Capacity Manual's two-way stop control (HCM, 7th edition, Transportation Research Board, 2022, chapter 20), the formulas under `priority`: what the minor road's cars wait, not the mean with the main road's. The load is the one `mainRoad` describes, 1 at 1,600 cars an hour to wait for. In those cars an hour the formula gives about 11.5 s at 320, 15 at 640, 20 at 960, 40 at 1,280 and 100 or more at 1,600, over 9.4 s with an empty main road, and the points up to 1 follow its shape on 12 s: 14 s, 18, 25, 46 and 102. Past 1 it climbs to many minutes; the points there are design figures well under it, 168 s at 1.5 and 240 at 2, since it takes cars to keep coming, where here they take another road.",
+        "placeholder": true,
+        "note": "Worked out for a crossing of two streets, over all its cars: yield signs on every road cost least where both roads are quiet and alike, a main road where one road carries most of the cars, and lights where both are busy, from about 0.4 of capacity each. The next balance pass may move the points."
       }
     },
     "turnFactor": {
@@ -256,6 +271,35 @@
         "sourceYear": 2026,
         "source": "Design figure. A car on a ring only turns right, onto the ring or off it, and a left is the ring's way round, which already pays each ring node it passes (`delaySeconds.roundabout`).",
         "placeholder": false
+      },
+      "mainRoad": {
+        "values": { "straight": 1, "right": 1, "left": 1.5 },
+        "sourceYear": 2022,
+        "source": "Placeholder, for a car from a road that yields. A left from the minor road waits for a gap in both streams of the main road, the longest critical headway of any movement, 7.1 s against 6.2 s for a right and 6.5 s straight on (HCM, 7th edition, Transportation Research Board, 2022, chapter 20, the base critical headways). Half as much again, under yield signs' twice, since the 12 s here is already the yielding road's own delay and not a mean with roads that wait for nothing.",
+        "placeholder": true,
+        "note": "A left off the main road takes `mainRoad.leftOff` instead, and following the main road round a corner is free."
+      }
+    },
+    "mainRoad": {
+      "_about": "A junction where the player gave one road the way (M6-25). The main road runs along two of the roads there and its traffic drives through at no cost; every other road yields. Its load, which `loadFactor.mainRoad` reads, is not the mean the other types take: a yielding car waits for gaps in the main road's traffic, however wide that road is, and behind the cars ahead of it. So the load is the main road's cars an hour, plus `sideWeight` times the cars an hour in each lane that brings the yielding roads' traffic in, over `carsPerHour`. An avenue at half its capacity is then as hard to cross as a street that is full.",
+      "carsPerHour": {
+        "value": 1600,
+        "sourceYear": 2022,
+        "source": "Placeholder. A two-lane street's 800 vehicles an hour a lane, both ways. The formula under `loadFactor.priority` leaves the minor road about 107 vehicles an hour at that conflicting flow, an eighth of an open lane.",
+        "placeholder": true
+      },
+      "sideWeight": {
+        "value": 2,
+        "sourceYear": 2022,
+        "source": "Placeholder fitted to the formula under `loadFactor.priority`: a car an hour in the yielding road's lane adds about as much to its wait there as two on the main road. 640 on the main road and 160 in the lane give 20.1 s, 800 and 80 give 19.9, and 480 and 240 give 19.3.",
+        "placeholder": true
+      },
+      "leftOff": {
+        "value": 0.2,
+        "sourceYear": 2022,
+        "source": "Placeholder. A left off the main road waits for the oncoming side alone, with a critical headway of 4.1 s against the minor road's 7.1 (HCM, 7th edition, Transportation Research Board, 2022, chapter 20). With 1,600 cars an hour coming the formula gives it about 9 s of waiting where the minor road's cars wait 100 or more. A fifth of the yielding roads' delay is 2.4 s on an empty road and 20 s there.",
+        "placeholder": true,
+        "note": "0 would let every left off a busy main road cross the oncoming traffic for nothing."
       }
     }
   },
@@ -287,7 +331,7 @@
     }
   },
   "modes": {
-    "_about": "How a trip is split between the ways it can be made (M6-07, PRD \"M6 Public transport: buses\"). For each pair of traffic zones, each of commutes and shopping, and each wealth band, every mode offered gets a cost in perceived seconds: its time in each activity times that activity's `perceivedWeight`, plus its money turned into seconds by the band's `valueOfTime`. Driving is the travel table's morning drive at the congested weight, plus the destination's parking search at the parking weight, plus `drivingCostPerKm` over the trip's distance and the parking price. Walking is the straight line between the zones' centres times `detourFactor`, over `walkingSpeed`, at the walking weight, offered up to `longestWalkMetres`, its weight fading to nothing over the last `walkFadeMetres`; a trip inside one zone walks `sameZoneWalkMetres`. Parking at a destination rises with the people living and working in its traffic zone, by `parking`'s points, read in straight lines between them and flat past the last. A mode's weight is 1 over (1 plus (its cost over the cheapest cost, less 1, times `sharpness`) squared), and its share is its weight over the sum. The bus and the bike join in issues 09 and 11. No national survey sets the share on foot: the project owner asked on 30 December 2026 that walking not be tuned to US travel figures, and issue 21 sets the level.",
+    "_about": "How a trip is split between the ways it can be made (M6-07, PRD \"M6 Public transport: buses\"). For each pair of traffic zones, each of commutes and shopping, and each wealth band, every mode offered gets a cost in perceived seconds: its time in each activity times that activity's `perceivedWeight`, plus its money turned into seconds by the band's `valueOfTime`. Driving is the travel table's morning drive at the congested weight, plus the destination's parking search at the parking weight, plus `drivingCostPerKm` over the trip's distance and the parking price. Walking is the straight line between the zones' centres times `detourFactor`, over `walkingSpeed`, at the walking weight, offered up to `longestWalkMetres`, its weight fading to nothing over the last `walkFadeMetres`; a trip inside one zone walks `sameZoneWalkMetres`. Parking at a destination rises with the people living and working in its traffic zone, by `parking`'s points, read in straight lines between them and flat past the last. A mode's weight is 1 over (1 plus (its cost over the cheapest cost, less 1, times `sharpness`) squared), and its share is its weight over the sum. The bus and the bike join the split in issues 09 and 11. `bus` holds a bus's numbers: the dwell at each stop it serves, added to each hop's ride time (M6-08), the riders it carries at most, which issue 10 reads, how near a changed road must be for a line's path to be looked for again, and the longest hop a line's path is looked for, past which the line breaks at that stop. No national survey sets the share on foot: the project owner asked on 30 December 2026 that walking not be tuned to US travel figures, and issue 21 sets the level.",
     "perceivedWeight": {
       "values": {
         "riding": 1.0,
@@ -357,6 +401,70 @@
       "sourceYear": 2026,
       "source": "Placeholder: how fast a mode's share falls as its cost rises past the cheapest. At 4 a mode at twice the cheapest cost takes about a seventeenth of what it would at the same cost.",
       "placeholder": true
+    },
+    "bus": {
+      "dwellSeconds": {
+        "value": 20,
+        "sourceYear": 2013,
+        "source": "Placeholder: seconds a bus stands at each stop it serves, pulling in and out and the doors. Dwell times at ordinary stops run from about 10 to 60 seconds in the Transit Capacity and Quality of Service Manual, 3rd edition (TCRP Report 165, 2013), chapter 6. The figure for a stop of ordinary boardings is still to find.",
+        "placeholder": true
+      },
+      "capacity": {
+        "value": 70,
+        "sourceYear": 2013,
+        "source": "Placeholder: riders a 12 m (40 ft) bus carries at most, seated and standing, near a standard bus's load in the Transit Capacity and Quality of Service Manual, 3rd edition (TCRP Report 165, 2013). The figure a city plans to is still to find. Issue 10 reads it.",
+        "placeholder": true
+      },
+      "rerouteMetres": {
+        "value": 1000,
+        "sourceYear": 2026,
+        "source": "Placeholder: a line keeps the path it has until a road on it, or a road with an end within this many metres of the box round its stops, changes, or its stops do. Routing every line every day costs several hundred milliseconds on the 500,000 city. A road built further off is not looked at for a quicker way between its stops.",
+        "placeholder": true
+      },
+      "longestHopSeconds": {
+        "value": 900,
+        "sourceYear": 2026,
+        "source": "Placeholder: the longest ride at free flow the job looks for between two stops of a line, 15 minutes. Past it the hop has no route and the line breaks there, and a hop with no route at all costs a search no wider than this.",
+        "placeholder": true
+      },
+      "accessMetres": {
+        "value": 400,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-09): the straight line from a traffic zone's centre to a stop that its people walk to take the bus, and from a stop to the zone they walk on to. About a quarter mile, the walk transit planners most often draw round a bus stop. The client draws a stop's catchment at this radius.",
+        "placeholder": true
+      },
+      "stationAccessMetres": {
+        "value": 600,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-23): the straight line people walk from a traffic zone's centre to a bus station, and from one to the zone they walk on to, in place of `accessMetres`. A station's many lines and the change with no walk draw riders from further than a kerb stop does.",
+        "placeholder": true
+      },
+      "transferMetres": {
+        "value": 200,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-09): the straight line between two stops a rider walks to change lines, with no station. Two stops on either side of a junction are within it; two a block apart are not.",
+        "placeholder": true
+      },
+      "mostChanges": {
+        "value": 2,
+        "sourceYear": 2026,
+        "source": "Design figure (M6-09, the spec's \"The wait\"): a trip by bus rides at most three lines. A whole number."
+      },
+      "fare": {
+        "value": 1,
+        "sourceYear": 2026,
+        "source": "Placeholder (M6-09), in in-game dollars a trip, however many changes. A constant until issue 12 puts the fare in state and the budget panel, with its default in economy.json. Lower than a US city's $2 to $3, since the split turns money into perceived time at the poorest band's $8 an hour, and has no cost of owning a car to set against it. Issue 21 tunes it.",
+        "placeholder": true
+      },
+      "crowding": {
+        "_about": "A full line (M6-10, transit/crowding.ts). A hop's capacity in a period is the buses that pass in it, the period's hours over the line's wait, times `capacity`. After each landing a line's load, its fullest hop's riders an hour in the period where that is most, is blended into what it had at the road volumes' share (`assignment.blendShare`, halving after `blendHold` passes down to `blendFloor`), counted from the line's last change of buses. Its crowding is that load over the riders its buses carry an hour. A line over 1 waits its wait times the factor at its crowding more, at every boarding, on the next pass: the points joined by straight lines, 0 at 1 and below, and the last factor past the last point.",
+        "loads": [1, 1.5, 2, 3, 5, 10],
+        "factors": [0, 1, 2.5, 6, 15, 40],
+        "sourceYear": 2013,
+        "source": "Placeholder. Where more riders come to a stop over a period than its buses have room for, those left behind wait for the next bus, and the queue grows over the period: a rider arriving a fraction t of the way through waits about t (1 - 1/c) of the period more at crowding c, so the mean extra wait is half the period times (1 - 1/c), many buses' waits on a busy line. Pass-ups and the waits they add are in the Transit Capacity and Quality of Service Manual, 3rd edition (TCRP Report 165, 2013), chapter 5. The points here grow more slowly than that at first, since riders spread their trips over the period and some ride a stop back to board, and faster past twice the capacity, where whole buses arrive full. One more wait at 1.5, two and a half at twice.",
+        "placeholder": true,
+        "note": "Issue 21 (#1075) tunes the points."
+      }
     }
   }
 }

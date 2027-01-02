@@ -33,7 +33,9 @@ import {
   segmentIdLimit,
   startJournal,
   type RoadNetwork,
+  setNodeChoice,
 } from "../src/roads/network";
+import { mainRoadsAt, packMainRoad, type MainRoad } from "../src/roads/main-road";
 import { NO_EDGE, buildRoutingGraph, findRoute, freeFlowTime, routingGraphOf, sameRoutingGraph } from "../src/roads/routing";
 import { levelOffset } from "../src/roads/levels";
 import { nextFloat, nextInt, seedRng } from "../src/rng";
@@ -154,7 +156,7 @@ describe("junction types (#488)", () => {
   it("are on the sim entry file", () => {
     expect(entry.junctionTypeOf).toBe(junctionTypeOf);
     expect(entry.congestedGraphOf).toBe(congestedGraphOf);
-    expect(entry.JUNCTION_TYPES).toEqual(["none", "signals", "priority", "merge", "roundabout"]);
+    expect(entry.JUNCTION_TYPES).toEqual(["none", "signals", "priority", "merge", "roundabout", "mainRoad"]);
   });
 });
 
@@ -273,7 +275,7 @@ function stir(net: RoadNetwork, seed: number, count: number): void {
 
 /** How many nodes of each junction type `net` has. */
 function tally(net: RoadNetwork): Record<JunctionType, number> {
-  const out: Record<JunctionType, number> = { none: 0, signals: 0, priority: 0, merge: 0, roundabout: 0 };
+  const out: Record<JunctionType, number> = { none: 0, signals: 0, priority: 0, merge: 0, roundabout: 0, mainRoad: 0 };
   for (let node = 0; node < nodeIdLimit(net); node++) if (isNode(net, node)) out[junctionTypeOf(net, node)]++;
   return out;
 }
@@ -321,6 +323,13 @@ describe("congested routing graph (#488)", () => {
       stir(net, 91 + round, 10);
       reverseOps(net, endJournal(net));
     }
+    // Main roads (M6-25) at every other junction with lights, and then roads changed under them.
+    for (let node = 0; node < nodeIdLimit(net); node += 2) {
+      const main = isNode(net, node) && junctionTypeOf(net, node) === "signals" ? mainRoadsAt(net, node).at(-1) : undefined;
+      if (main) setNodeChoice(net, node, packMainRoad(net, node, main));
+    }
+    expect(sameRoutingGraph(graph, buildCongestedGraph(net))).toBe(true);
+    churnNetwork(net, 99, 20);
     // A ring node with one arm, two ring pieces and a street, which random churn seldom makes (M5.6-11).
     const ring = roadTypeIndex("roundabout1");
     const hub = addNode(net, 9000, 9000, 0);
@@ -328,6 +337,10 @@ describe("congested routing graph (#488)", () => {
     addSegment(net, hub, addNode(net, 9000, 8980, 0), { type: ring });
     addSegment(net, hub, addNode(net, 9020, 9020, 0), { type: STREET });
     expect(junctionTypeOf(net, hub)).toBe("roundabout");
+    // And a crossing with a main road, which the churn may have built over.
+    const crossing = addNode(net, 9200, 9200, 0);
+    for (const [dx, dz] of [[-20, 0], [20, 0], [0, 20]] as const) addSegment(net, crossing, addNode(net, 9200 + dx, 9200 + dz, 0), { type: STREET });
+    setNodeChoice(net, crossing, packMainRoad(net, crossing, mainRoadsAt(net, crossing)[0] as MainRoad));
     const types = tally(net);
     for (const type of entry.JUNCTION_TYPES) expect(types[type], type).toBeGreaterThan(0);
     expect(congestedGraphOf(net)).toBe(graph);

@@ -29,6 +29,10 @@
 // the city did not make for itself, in whole thousandths, from the last
 // balance landed as the month opens (traffic/trade-figures.ts), kept apart
 // from the totals, which pops and buildings count, at the same position.
+//
+// And the split between modes (M6-07): each mode's share of the city's trips
+// a day, in whole thousandths, from the last landing as the month opens
+// (`modeSample` in traffic/modes.ts), at the same position again.
 
 import { BUILDINGS_BALANCE, BUILDING_TYPES, JOB_KINDS, type JobKind } from "../buildings/balance";
 import { BUILDING_ALIVE, BUILDING_LANDMARK, OFFERS_JOBS, type BuildingState } from "../buildings/buildings";
@@ -40,6 +44,7 @@ import { popIndexOf } from "../pops/where";
 import type { SimState } from "../state";
 import type { System } from "../step";
 import { TRADE_SERIES, tradeSample, type TradeSample, type TradeSeries } from "../traffic/trade-figures";
+import { MODE_SERIES, modeSample, type ModeSample, type ModeSeries } from "../traffic/modes";
 import { ZONING_BALANCE } from "../zoning/balance";
 
 /**
@@ -139,6 +144,8 @@ export interface StatsState {
   money: Record<MoneySeries, Float64Array>;
   /** By trade series (M5.7-06): its monthly samples, whole thousandths, as long as `history`'s and written at the same position. */
   trade: Record<TradeSeries, Int32Array>;
+  /** By mode series (M6-07): its monthly samples, whole thousandths, as long as `history`'s and written at the same position. */
+  modes: Record<ModeSeries, Int32Array>;
 }
 
 /** Every total at 0. */
@@ -156,6 +163,11 @@ export function emptyTrade(length: number): Record<TradeSeries, Int32Array> {
   return Object.fromEntries(TRADE_SERIES.map((name) => [name, new Int32Array(length)])) as Record<TradeSeries, Int32Array>;
 }
 
+/** Every mode series as `length` samples of 0 (M6-07). */
+export function emptyModes(length: number): Record<ModeSeries, Int32Array> {
+  return Object.fromEntries(MODE_SERIES.map((name) => [name, new Int32Array(length)])) as Record<ModeSeries, Int32Array>;
+}
+
 /**
  * The money sample of `budget`: its treasury as the month opened, and its
  * last closed month. The opening balance, not the treasury now: the sample
@@ -168,6 +180,7 @@ export function moneySample(budget: BudgetState): MoneySample {
 
 const NO_MONEY: MoneySample = { treasury: 0, income: 0, expenses: 0, taxIncome: 0 };
 const NO_TRADE: TradeSample = { materialsImported: 0, goodsImported: 0 };
+const NO_MODES: ModeSample = { drivingShare: 0, busShare: 0, cyclingShare: 0, walkingShare: 0 };
 
 function zeroYear(): YearCounts {
   return { births: 0, deaths: 0, arrivals: 0, departures: 0 };
@@ -184,6 +197,7 @@ export function createStats(): StatsState {
     next: 0,
     money: emptyMoney(0),
     trade: emptyTrade(0),
+    modes: emptyModes(0),
   };
 }
 
@@ -490,11 +504,11 @@ export function sampleCount(stats: StatsState): number {
  * and moves it on: onto the end until the history is full, then over the
  * oldest.
  */
-export function takeSample(stats: StatsState, money: MoneySample = NO_MONEY, trade: TradeSample = NO_TRADE): void {
-  writeSample(stats, stats.totals, money, trade);
+export function takeSample(stats: StatsState, money: MoneySample = NO_MONEY, trade: TradeSample = NO_TRADE, modes: ModeSample = NO_MODES): void {
+  writeSample(stats, stats.totals, money, trade, modes);
 }
 
-function writeSample(stats: StatsState, values: StatTotals, money: MoneySample, trade: TradeSample): void {
+function writeSample(stats: StatsState, values: StatTotals, money: MoneySample, trade: TradeSample, modes: ModeSample): void {
   const grow = sampleCount(stats) < HISTORY_LENGTH;
   for (const name of STAT_TOTALS) {
     let series = stats.history[name] ?? new Int32Array(0);
@@ -526,13 +540,23 @@ function writeSample(stats: StatsState, values: StatTotals, money: MoneySample, 
     }
     series[stats.next] = trade[name];
   }
+  for (const name of MODE_SERIES) {
+    let series = stats.modes[name];
+    if (grow) {
+      const longer = new Int32Array(series.length + 1);
+      longer.set(series);
+      series = longer;
+      stats.modes[name] = series;
+    }
+    series[stats.next] = modes[name];
+  }
   stats.next = (stats.next + 1) % HISTORY_LENGTH;
 }
 
 /** The samples of total or money series `name`, oldest first. */
 export function historyOf(stats: StatsState, name: string): number[] {
   const series: Int32Array | Float64Array | undefined =
-    stats.history[name] ?? (MONEY_SET.has(name) ? stats.money[name as MoneySeries] : TRADE_SET.has(name) ? stats.trade[name as TradeSeries] : undefined);
+    stats.history[name] ?? (MONEY_SET.has(name) ? stats.money[name as MoneySeries] : TRADE_SET.has(name) ? stats.trade[name as TradeSeries] : MODE_SET.has(name) ? stats.modes[name as ModeSeries] : undefined);
   if (!series) throw new RangeError(`no total "${name}"`);
   const count = series.length;
   // Until the history is full `next` is its length, so the oldest is at 0.
@@ -548,7 +572,7 @@ function keepStats(state: SimState): void {
     state.stats.lastYear = state.stats.year;
     state.stats.year = zeroYear();
   }
-  if (isMonthStart(state.tick)) takeSample(state.stats, moneySample(state.budget), tradeSample(state.traffic.tradeTotals));
+  if (isMonthStart(state.tick)) takeSample(state.stats, moneySample(state.budget), tradeSample(state.traffic.tradeTotals), modeSample(state.traffic.modeTrips));
 }
 
 /** The name the timer hook reports for the statistics system. */
@@ -583,6 +607,8 @@ export interface StatsDelta {
   moneySamples: Float64Array;
   /** `TRADE_SERIES.length` values for each of the same samples (M5.7-06, protocol version 47). */
   tradeSamples: Int32Array;
+  /** `MODE_SERIES.length` values for each of the same samples (M6-07, protocol version 58). */
+  modeSamples: Int32Array;
 }
 
 /**
@@ -597,24 +623,27 @@ export function encodeStatsDelta(stats: StatsState, sentNext: number, sentTotals
   const samples = new Int32Array(count * STAT_TOTALS.length);
   const moneySamples = new Float64Array(count * MONEY_SERIES.length);
   const tradeSamples = new Int32Array(count * TRADE_SERIES.length);
+  const modeSamples = new Int32Array(count * MODE_SERIES.length);
   const length = sampleCount(stats);
   for (let k = 0; k < count; k++) {
     const at = (sentNext + k) % HISTORY_LENGTH;
     STAT_TOTALS.forEach((name, i) => (samples[k * STAT_TOTALS.length + i] = at < length ? (stats.history[name]?.[at] ?? 0) : 0));
     MONEY_SERIES.forEach((name, i) => (moneySamples[k * MONEY_SERIES.length + i] = at < length ? (stats.money[name][at] ?? 0) : 0));
     TRADE_SERIES.forEach((name, i) => (tradeSamples[k * TRADE_SERIES.length + i] = at < length ? (stats.trade[name][at] ?? 0) : 0));
+    MODE_SERIES.forEach((name, i) => (modeSamples[k * MODE_SERIES.length + i] = at < length ? (stats.modes[name][at] ?? 0) : 0));
   }
   const totals: StatTotals = {};
   for (const name of STAT_TOTALS) {
     const value = stats.totals[name] ?? 0;
     if (!sentTotals || sentTotals[name] !== value) totals[name] = value;
   }
-  return { totals, highestPopulation: stats.highestPopulation, year: { ...stats.year }, lastYear: { ...stats.lastYear }, samples, moneySamples, tradeSamples };
+  return { totals, highestPopulation: stats.highestPopulation, year: { ...stats.year }, lastYear: { ...stats.lastYear }, samples, moneySamples, tradeSamples, modeSamples };
 }
 
 const TOTAL_NAMES = new Set(STAT_TOTALS);
 const MONEY_SET: ReadonlySet<string> = new Set(MONEY_SERIES);
 const TRADE_SET: ReadonlySet<string> = new Set(TRADE_SERIES);
+const MODE_SET: ReadonlySet<string> = new Set(MODE_SERIES);
 
 /** Why `delta` cannot apply to any copy's statistics, or null if it can. Changes nothing. */
 export function statsDeltaProblem(delta: StatsDelta): string | null {
@@ -627,6 +656,10 @@ export function statsDeltaProblem(delta: StatsDelta): string | null {
     return "the statistics delta's trade samples are not a row for each sample";
   }
   for (const share of delta.tradeSamples) if (share < 0 || share > 1000) return "the statistics delta's trade samples are not shares of 0 to 1,000 thousandths";
+  if (!(delta.modeSamples instanceof Int32Array) || delta.modeSamples.length !== (delta.samples.length / STAT_TOTALS.length) * MODE_SERIES.length) {
+    return "the statistics delta's mode samples are not a row for each sample";
+  }
+  for (const share of delta.modeSamples) if (share < 0 || share > 1000) return "the statistics delta's mode samples are not shares of 0 to 1,000 thousandths";
   if (!isRecord(delta.totals)) return "the statistics delta's totals are not an object";
   for (const [name, value] of Object.entries(delta.totals)) {
     if (!TOTAL_NAMES.has(name)) return `the statistics delta names an unknown total "${name}"`;
@@ -660,11 +693,13 @@ export function applyStatsDelta(stats: StatsState, delta: StatsDelta): string[] 
   const sample = zeroTotals();
   const money: MoneySample = { ...NO_MONEY };
   const trade: TradeSample = { ...NO_TRADE };
+  const modes: ModeSample = { ...NO_MODES };
   for (let k = 0; k < rows; k++) {
     STAT_TOTALS.forEach((name, i) => (sample[name] = delta.samples[k * STAT_TOTALS.length + i] ?? 0));
     MONEY_SERIES.forEach((name, i) => (money[name] = delta.moneySamples[k * MONEY_SERIES.length + i] ?? 0));
     TRADE_SERIES.forEach((name, i) => (trade[name] = delta.tradeSamples[k * TRADE_SERIES.length + i] ?? 0));
-    writeSample(stats, sample, money, trade);
+    MODE_SERIES.forEach((name, i) => (modes[name] = delta.modeSamples[k * MODE_SERIES.length + i] ?? 0));
+    writeSample(stats, sample, money, trade, modes);
   }
   return changed;
 }
@@ -688,13 +723,13 @@ function wholeCounts(value: unknown, names: readonly string[]): boolean {
  * 0, a highest population no lower than today's, one history array per
  * total, all the same length of at most `HISTORY_LENGTH`, a write
  * position that is the end of the history until it is full, and one
- * Float64Array of whole dollars per money series, as long as the others, and one Int32Array of shares in thousandths per trade series, as long again. Whether the totals match the pops and buildings is not checked: a
+ * Float64Array of whole dollars per money series, as long as the others, and one Int32Array of shares in thousandths per trade series and per mode series, as long again. Whether the totals match the pops and buildings is not checked: a
  * test recounts them, and a load should not pay for it.
  */
 export function checkStats(value: unknown): string | null {
   if (!isRecord(value)) return "it is not an object";
-  const { totals, highestPopulation, year, lastYear, history, next, money, trade } = value;
-  if (Object.keys(value).length !== 8) return "it has missing or unknown fields";
+  const { totals, highestPopulation, year, lastYear, history, next, money, trade, modes } = value;
+  if (Object.keys(value).length !== 9) return "it has missing or unknown fields";
   if (!wholeCounts(totals, STAT_TOTALS)) return "its totals are not the totals this build keeps";
   if (!Number.isSafeInteger(highestPopulation) || (highestPopulation as number) < ((totals as StatTotals)["population"] ?? 0)) {
     return "its highest population is below today's";
@@ -724,6 +759,14 @@ export function checkStats(value: unknown): string | null {
     const series = trade[name];
     if (!(series instanceof Int32Array) || series.length !== count) return "its trade history is not one Int32Array per series, as long as the others";
     for (const share of series) if (share < 0 || share > 1000) return "its trade history holds a share that is not 0 to 1,000 thousandths";
+  }
+  if (!isRecord(modes)) return "its mode history is not an object";
+  const modeKeys = Object.keys(modes);
+  if (modeKeys.length !== MODE_SERIES.length || MODE_SERIES.some((name, i) => modeKeys[i] !== name)) return "its mode history does not have one series per mode series";
+  for (const name of MODE_SERIES) {
+    const series = modes[name];
+    if (!(series instanceof Int32Array) || series.length !== count) return "its mode history is not one Int32Array per series, as long as the others";
+    for (const share of series) if (share < 0 || share > 1000) return "its mode history holds a share that is not 0 to 1,000 thousandths";
   }
   return null;
 }

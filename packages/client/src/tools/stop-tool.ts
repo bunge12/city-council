@@ -36,6 +36,8 @@ export interface StopPreview {
   /** The road it would stand on, or the one that refuses it, and how far along it in eighths of a metre. */
   seg: number;
   along: number;
+  /** The snapped point on the road's centre line, or null where the sim refuses the place. */
+  spot: { x: number; z: number } | null;
 }
 
 /** A stop sent and not yet in the copy. */
@@ -102,17 +104,17 @@ export function previewStop(city: City, hover: StopHover, plan: (payload: { x: n
   const net = city.roads as unknown as RoadNetwork;
   const deck = hover.deck ?? NONE;
   const above = deck === NONE ? null : stopRoadProblem(net, deck);
-  if (above !== null) return { payload, ok: false, price: STOPS_BALANCE.price, refusal: null, reason: above, seg: deck, along: alongNear(net, deck, payload.x, payload.z) };
+  if (above !== null) return { payload, ok: false, price: STOPS_BALANCE.price, refusal: null, reason: above, spot: null, seg: deck, along: alongNear(net, deck, payload.x, payload.z) };
   const result = plan(payload);
   if (result.ok) {
     const p = result.plan;
-    return { payload, ok: true, price: p.price, refusal: p.refusal, reason: null, seg: p.seg, along: p.along };
+    return { payload, ok: true, price: p.price, refusal: p.refusal, reason: null, seg: p.seg, along: p.along, spot: { x: p.x, z: p.z } };
   }
   const near = nearestStopRoad(net, payload.x, payload.z, STOPS_BALANCE.snapMetres);
   const on = hover.segment !== NONE && liveRoadSegment(net, hover.segment) ? hover.segment : NONE;
   // On open ground there is nothing to say until a click asks.
   if (near.spot === null && near.refused === null && on === NONE) return null;
-  const refused = { payload, ok: false, price: STOPS_BALANCE.price, refusal: null, reason: result.reason };
+  const refused = { payload, ok: false, price: STOPS_BALANCE.price, refusal: null, reason: result.reason, spot: null };
   if (near.refused === null && near.spot) return { ...refused, seg: near.spot.seg, along: near.spot.along };
   return on === NONE ? { ...refused, seg: NONE, along: 0 } : { ...refused, seg: on, along: alongNear(net, on, payload.x, payload.z) };
 }

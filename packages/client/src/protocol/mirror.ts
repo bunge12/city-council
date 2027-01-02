@@ -60,6 +60,8 @@ import {
   type TripPopsMany,
   type TripQueryRefusal,
   type HomeCommute,
+  type ZoneWalking,
+  type ZoneWalks,
   upgradeClears,
   buildingTaxPerYear,
   buildingFreightDelay,
@@ -90,6 +92,9 @@ import {
   checkPlans,
   checkStops,
   checkLineRow,
+  checkLinePaths,
+  checkBusTrips,
+  checkLineCrowds,
   withLines,
   checkTrafficDelta,
   applyTrafficDelta,
@@ -929,6 +934,25 @@ export class SimMirror {
     return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askHomeCommute", id, building }));
   }
 
+  /**
+   * The trips made on foot out of traffic zone `zone`: the sim's
+   * `zoneWalking`, asked of the sim, which holds the pops (M6-07). Resolves
+   * with the answer and the tick it is as of.
+   */
+  zoneWalking(zone: number): Promise<{ tick: number; result: ZoneWalking | TripQueryRefusal }> {
+    return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askZoneWalking", id, zone }));
+  }
+
+  /**
+   * Up to `count` picks of the people on foot in period `period` in and out
+   * of the traffic zones `zones`: the sim's `zoneWalks`, asked of the sim,
+   * which holds the pops (M6-15). Resolves with the answer and the tick it
+   * is as of.
+   */
+  zoneWalks(zones: readonly number[], period: number, count: number): Promise<{ tick: number; result: ZoneWalks | TripQueryRefusal }> {
+    return this.askTrips((id) => this.transport.send({ v: PROTOCOL_VERSION, type: "askZoneWalks", id, zones: [...zones], period, count }));
+  }
+
   private askTrips<T>(send: (id: number) => void): Promise<T> {
     const id = this.nextTripQuestion++;
     return new Promise<T>((resolve) => {
@@ -1065,7 +1089,9 @@ export class SimMirror {
       case "segmentTrips":
       case "tripPops":
       case "tripPopsMany":
-      case "homeCommute": {
+      case "homeCommute":
+      case "zoneWalking":
+      case "zoneWalks": {
         const answer = this.tripQuestions.get(message.id);
         if (!answer) return;
         this.tripQuestions.delete(message.id);
@@ -1139,6 +1165,21 @@ export class SimMirror {
     }
     // And the bus lines that changed (M6-04), checked for shape.
     if (delta.lines && lineDeltaProblem(delta.lines)) {
+      this.outOfStep();
+      return;
+    }
+    // And the lines' paths, when a landing replaced them (M6-08).
+    if (delta.linePaths && checkLinePaths(delta.linePaths) !== null) {
+      this.outOfStep();
+      return;
+    }
+    // And the trips by bus, when a landing replaced them (M6-09).
+    if (delta.busTrips && checkBusTrips(delta.busTrips) !== null) {
+      this.outOfStep();
+      return;
+    }
+    // And the lines' crowding, when a landing replaced it (M6-10).
+    if (delta.lineCrowds && checkLineCrowds(delta.lineCrowds) !== null) {
       this.outOfStep();
       return;
     }
@@ -1227,6 +1268,9 @@ export class SimMirror {
     if (delta.plans) state.plans = delta.plans;
     if (delta.stops) state.stops = delta.stops;
     if (delta.lines) state.lines = withLines(state.lines, delta.lines.rows, delta.lines.freed);
+    if (delta.linePaths) state.linePaths = delta.linePaths;
+    if (delta.busTrips) state.busTrips = delta.busTrips;
+    if (delta.lineCrowds) state.lineCrowds = delta.lineCrowds;
     if (delta.jobs) state.jobs = structuredClone(delta.jobs);
     if (delta.traffic) {
       state.traffic = applyTrafficDelta(state.traffic, delta.traffic);

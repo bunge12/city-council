@@ -106,7 +106,12 @@ describe("the balance stamp", () => {
     // #1055 moved it again: roads.json gained the bus and bike lanes' prices and the three types with them.
     // #1057 moved it again: economy.json's bus stops, their price, upkeep, reach, spacing and cap.
     // #1058 moved it again: economy.json's bus lines, a bus's price and the lines' caps.
-    expect(BALANCE_STAMP).toBe("4d2ed56b9b30b59e");
+    // #1098 moved it again: traffic.json's delay, curve, turn factors and load for a junction with a main road.
+    // #1062 moved it again: traffic.json's bus, its dwell at a stop, its riders, how near a changed road re-routes a line and the longest hop a line's path is looked for.
+    // #1063 moved it again: traffic.json's bus, how far a rider walks to a stop and between stops, how many times they change and the fare.
+    // #1064 moved it again: traffic.json's bus, the curve of a full line's extra wait by its crowding.
+    // #1079 moved it again: economy.json gained the bus stations and the kerb stop's cap on lines, and traffic.json a station's reach.
+    expect(BALANCE_STAMP).toBe("60d670b6e5345c18");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {

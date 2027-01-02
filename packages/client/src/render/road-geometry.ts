@@ -66,6 +66,7 @@ import {
   heightAt,
   isStraight,
   junctionTypeOf,
+  mainRoadAt,
   levelOffset,
   minRadius,
   quadPoint,
@@ -4742,8 +4743,9 @@ function islandWedge(mesh: Mesh, terrain: Terrain, island: RingIsland, piece: nu
 /**
  * The traffic lights or yield signs at junction `j`, pushed onto `signals`
  * or `yields`. The sim decides which, by `junctionTypeOf` (#488): lights at
- * signals, and yield signs at priority and on the road joining a ring at a
- * roundabout, so what is drawn is what the sim's
+ * signals, and yield signs at priority, on the road joining a ring at a
+ * roundabout, and on every road but the main one where a junction has a main
+ * road (M6-25), so what is drawn is what the sim's
  * routes are charged for. Each road that brings traffic in gets one,
  * outside the kerb on that traffic's right, just back from the crossing,
  * turned to face it. A spot on another road is left empty.
@@ -4758,9 +4760,10 @@ function props(
 ): void {
   const type = junctionTypeOf(net as RoadNetwork, j.node);
   // At a ring's junction the road joining it gives way, and the ring does not (#828).
-  const into = type === "signals" ? signals : type === "priority" || type === "roundabout" ? yields : null;
+  const into = type === "signals" ? signals : type === "priority" || type === "roundabout" || type === "mainRoad" ? yields : null;
   if (!into) return;
-  const onRing = type !== "signals" && j.segs.some((s) => isRingSeg(net, s));
+  const main = mainRoadAt(net as RoadNetwork, j.node);
+  const onRing = type !== "signals" && main === null && j.segs.some((s) => isRingSeg(net, s));
   const P = ROADS.props;
   const arms = j.segs.map((s) => {
     const f = segPath(net, s);
@@ -4774,6 +4777,8 @@ function props(
     const a = cutPiece(net, j, i);
     // A one-way runs from node A to node B, so it brings traffic in only at B.
     if (a.f.type.oneWay && a.fromA) continue;
+    // The main road gets no sign: its traffic drives through.
+    if (main?.includes(a.seg)) continue;
     // A ring has the priority wherever a road meets it, so its pieces get no sign.
     if (onRing && isRingSeg(net, a.seg)) continue;
     const trim = a.trim;

@@ -76,13 +76,17 @@ export type { TradeFlow, TradeGood, TradeSample, TradeSeries } from "./traffic/t
 export { ASSIGNMENT_JOB, applyAssignment, assignPeriod, assignmentInput, assignmentPeriods, assignmentRoutes, checkAssignmentOutput, pairRoute, prepareAssignment, runAssignment, ZoneSearch } from "./traffic/assign";
 export type { AssignmentInput, AssignmentOutput, AssignmentWork } from "./traffic/assign";
 export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";
-export { AssignedRoutes, LOAD_GOODS, LOAD_MATERIALS, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops, tripPopsMany } from "./traffic/routes";
-export type { AssignedRoute, SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal } from "./traffic/routes";
+export { AssignedRoutes, LOAD_GOODS, LOAD_MATERIALS, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops, tripPopsMany, zoneWalking } from "./traffic/routes";
+export { SHOPPER_ORIGINS, WALKS_LIMIT, WALK_ZONES_LIMIT, zoneWalks } from "./traffic/walks";
+export type { ZoneWalks } from "./traffic/walks";
+export type { AssignedRoute, SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal, ZoneWalking } from "./traffic/routes";
+export { MODES, MODE_SERIES, modeSample } from "./traffic/modes";
+export type { Mode, ModeSample, ModeSeries } from "./traffic/modes";
 export type { ClassTrips, TripClass, TripTable, TripsInput } from "./traffic/trips";
 export { DELAYED_JUNCTIONS, JUNCTION_TYPES } from "./traffic/balance";
 export type { DelayedJunction, JunctionType } from "./traffic/balance";
 export { junctionDelayAt, junctionSwitchAt } from "./traffic/junction-load";
-export type { JunctionDelay, JunctionSwitch } from "./traffic/junction-load";
+export type { JunctionDelay, JunctionSwitch, MainRoadCost } from "./traffic/junction-load";
 export {
   TRAVEL_ZONES,
   buildingTravelTime,
@@ -129,6 +133,10 @@ export type {
   AskTripPopsMessage,
   AskHomeCommuteMessage,
   HomeCommuteMessage,
+  AskZoneWalkingMessage,
+  ZoneWalkingMessage,
+  AskZoneWalksMessage,
+  ZoneWalksMessage,
   PlanRehearsalMessage,
   RehearsePlanMessage,
   SegmentTripsMessage,
@@ -246,7 +254,7 @@ export {
 } from "./demand/demand";
 export { WAITING_PART, demandPull } from "./demand/pull";
 export { nodeReachesOutside, prepareOutside, segmentReachesOutside, segmentsReachingOutside } from "./roads/outside";
-export { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_FLAG_VALUES, BUILDING_LANDMARK, BUILDING_UNZONED, BUILDING_VACANT, buildingCount, buildingIdLimit, homeRoom, isAbandoned, isBuilding, isLandmark, isVacant, readBuilding } from "./buildings/buildings";
+export { BUILDING_ABANDONED, BUILDING_ALIVE, BUILDING_FLAG_VALUES, BUILDING_LANDMARK, BUILDING_STATION, BUILDING_UNZONED, BUILDING_VACANT, buildingCount, buildingIdLimit, cityKindOf, homeRoom, isAbandoned, isBuilding, isLandmark, isStation, isVacant, readBuilding } from "./buildings/buildings";
 export { VACANCY, VACANCY_SYSTEM, abandonedWaiting, buildingEmpty, checkVacancy, mayComeBack } from "./buildings/vacancy";
 export { REDEVELOP, REDEVELOP_SYSTEM, checkRedevelopment, planRedevelopment, type RedevelopmentPlan } from "./buildings/redevelop";
 export type { BuildingRow, BuildingState } from "./buildings/buildings";
@@ -381,7 +389,7 @@ export {
   planPlaceLandmark,
 } from "./buildings/landmarks";
 export type { LandmarkPlan, LandmarkPlanResult, PlaceLandmarkPayload } from "./buildings/landmarks";
-export type { Landmark } from "./economy/balance";
+export type { BusStationKind, Landmark } from "./economy/balance";
 export { available, costsReason, formatMoneyFull, formatMoneyShort, spendingRefusal } from "./economy/spend";
 export {
   LOAN_FIELDS,
@@ -454,7 +462,10 @@ export {
 export type { BuildingSeen, BuildingsInTheWay, RoadEffects, RoadPreview, BulldozeBuildingPayload, FilledIn, PeopleIn, Refusal } from "./buildings/bulldoze";
 export {
   STOP_IN_USE,
+  STOP_STATION,
   STOPS_BALANCE,
+  isStationStop,
+  stationStopOf,
   checkStops,
   createStops,
   isStop,
@@ -469,6 +480,18 @@ export {
   type StopSpot,
   type StopState,
 } from "./transit/stops";
+export {
+  BUS_STATIONS,
+  busStationKind,
+  lineCapProblem,
+  linesAtStop,
+  mostLinesAt,
+  planBulldozeBusStation,
+  planPlaceBusStation,
+  type BusStationPlan,
+  type BusStationPlanResult,
+  type PlaceBusStationPayload,
+} from "./transit/stations";
 export {
   LINE_IN_USE,
   LINE_NAME_LENGTH,
@@ -490,6 +513,23 @@ export {
   type LineRow,
   type LineState,
 } from "./transit/lines";
+export {
+  checkLinePaths,
+  createLinePaths,
+  hopIndices,
+  hopStops,
+  lineBroken,
+  linePathOf,
+  linePathRows,
+  linePathsFrom,
+  lineRoundTrip,
+  lineWait,
+  readLinePath,
+  type LinePathRow,
+  type LinePathState,
+} from "./transit/line-paths";
+export { checkBusTrips, createBusTrips, hopRiders, type BusTripState } from "./transit/bus-trips";
+export { checkLineCrowds, createLineCrowds, lineCrowding, lineExtraWait, type LineCrowdState } from "./transit/crowding";
 export { NO_COMPENSATION, applyExpropriationDelta, checkExpropriations, compensationFor, expropriationDelta, expropriationTicks } from "./economy/compensation";
 export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from "./economy/compensation";
 export { applyBuildingDelta, drainBuildingDelta, recordBuildingChanges } from "./buildings/delta";
@@ -629,8 +669,9 @@ export {
   sameRoutingGraph,
 } from "./roads/routing";
 export type { EdgeCost, PointRoute, PointRouteOptions, Route, RouteEnd, RouteResult, RoutingBalance, RoutingGraph } from "./roads/routing";
-export { JUNCTION_MIN_ROADS, buildCongestedGraph, congestedGraphOf, congestedTime, junctionDelaySeconds, junctionOfTypes, junctionTypeOf } from "./roads/junctions";
+export { JUNCTION_MIN_ROADS, buildCongestedGraph, congestedGraphOf, congestedTime, junctionDelaySeconds, junctionOfTypes, junctionTypeOf, mainRoadAt } from "./roads/junctions";
 export type { JunctionChoice } from "./roads/junctions";
+export type { MainRoad } from "./roads/main-road";
 export {
   CONNECTION_BALANCE,
   SIDE_EAST,

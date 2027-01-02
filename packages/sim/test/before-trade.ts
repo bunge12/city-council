@@ -11,11 +11,12 @@ type Loose = Record<string, unknown>;
  * `state` with the delay spilled back, which version 59 (M5.7-12, #954)
  * added to the traffic and to an assignment's output in flight, taken out,
  * at `version`. Leaves a state that has none as it is. The bus stops,
- * which version 61 (M6-03, #1057) added, and the bus lines version 62
- * (M6-04, #1058) added last, go too.
+ * which version 61 (M6-03, #1057) added, the bus lines version 62
+ * (M6-04, #1058) added, the trips by mode version 63 (M6-07, #1061)
+ * added and the lines' paths version 64 (M6-08, #1062) added last, go too.
  */
 export function withoutSpill<T extends object>(state: T, version?: number): T {
-  const out: Loose = { ...(state as Loose) };
+  const out: Loose = { ...withoutModeTrips(state as Loose) };
   delete out["stops"];
   delete out["lines"];
   if (version !== undefined) out["version"] = version;
@@ -165,5 +166,125 @@ export function withoutTrade<T extends object>(state: T, version?: number): T {
     });
     out["jobs"] = { ...jobs, flight };
   }
+  return out as T;
+}
+
+/**
+ * `state` with the trips by mode, which version 63 (M6-07, #1061) added to
+ * the traffic, to an assignment's output in flight and, as a history, to
+ * the statistics, taken out, at `version`. Leaves a state that has none as
+ * it is. The node flags version 64 widened go back to bytes too.
+ */
+export function withoutModeTrips<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(withByteNodeFlags(withoutLinePaths(state)) as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const traffic = out["traffic"];
+  if (traffic && typeof traffic === "object") {
+    const t: Loose = { ...(traffic as Loose) };
+    delete t["modeTrips"];
+    out["traffic"] = t;
+  }
+  const stats = out["stats"];
+  if (stats && typeof stats === "object") {
+    const s: Loose = { ...(stats as Loose) };
+    delete s["modes"];
+    out["stats"] = s;
+  }
+  const jobs = out["jobs"] as { flight?: unknown } | undefined;
+  if (jobs && Array.isArray(jobs.flight)) {
+    const flight = jobs.flight.map((job: unknown) => {
+      const j = job as { kind?: unknown; output?: unknown };
+      if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+      const o: Loose = { ...(j.output as Loose) };
+      delete o["modeTrips"];
+      return { ...j, output: o };
+    });
+    out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/**
+ * `state` with the lines' paths, which version 65 (M6-08, #1062) added
+ * last, and an assignment in flight's line figures, taken out, at
+ * `version`. Leaves a state that has none as it is.
+ */
+export function withoutLinePaths<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(withoutBusTrips(state) as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["linePaths"];
+  const jobs = out["jobs"] as { flight?: unknown } | undefined;
+  if (jobs && Array.isArray(jobs.flight)) {
+    const flight = jobs.flight.map((job: unknown) => {
+      const j = job as { kind?: unknown; output?: unknown };
+      if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+      const o: Loose = Object.fromEntries(Object.entries(j.output as Loose).filter(([key]) => !key.startsWith("line")));
+      return { ...j, output: o };
+    });
+    out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/**
+ * `state` with what version 66 (M6-09, #1063) added taken out, at `version`:
+ * the bus trips, the riders on each line and hop, and both in an assignment's
+ * output in flight. Leaves a state that has none as it is.
+ */
+export function withoutBusTrips<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(withoutLineCrowds(state) as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["busTrips"];
+  const paths = out["linePaths"];
+  if (paths && typeof paths === "object") {
+    const p: Loose = { ...(paths as Loose) };
+    delete p["hopRiders"];
+    delete p["riders"];
+    out["linePaths"] = p;
+  }
+  const jobs = out["jobs"] as { flight?: unknown } | undefined;
+  if (jobs && Array.isArray(jobs.flight)) {
+    const flight = jobs.flight.map((job: unknown) => {
+      const j = job as { kind?: unknown; output?: unknown };
+      if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+      const o: Loose = Object.fromEntries(Object.entries(j.output as Loose).filter(([key]) => !key.startsWith("bus") && key !== "lineHopRiders" && key !== "lineRiders"));
+      return { ...j, output: o };
+    });
+    out["jobs"] = { ...jobs, flight };
+  }
+  return out as T;
+}
+
+/** `state` without the lines' crowding version 67 (M6-10, #1064) added last, at `version`. Leaves a state that has none as it is. */
+export function withoutLineCrowds<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(withoutStations(state) as Loose) };
+  if (version !== undefined) out["version"] = version;
+  delete out["lineCrowds"];
+  return out as T;
+}
+
+/**
+ * `state` with what version 68 (M6-23, #1079) added taken out, at
+ * `version`: each stop's station building. Leaves a state that has none as
+ * it is.
+ */
+export function withoutStations<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const stops = out["stops"];
+  if (stops && typeof stops === "object") {
+    const s: Loose = { ...(stops as Loose) };
+    delete s["building"];
+    out["stops"] = s;
+  }
+  return out as T;
+}
+
+/** `state` with its node flags in bytes, as they were before version 64 (M6-25, #1098) gave them 32 bits for the main road, at `version`. */
+export function withByteNodeFlags<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const roads = out["roads"] as { nodeFlags?: ArrayLike<number> } | undefined;
+  if (roads?.nodeFlags) out["roads"] = { ...roads, nodeFlags: Uint8Array.from(roads.nodeFlags) };
   return out as T;
 }

@@ -73,6 +73,7 @@
 // rule 6).
 
 import { junctionDelaySeconds, junctionTypeOf } from "../roads/junctions";
+import { mainRoadOf } from "../roads/main-road";
 import { LEVEL_GROUND, NETWORK_ROAD, NODE_ALIVE, NODE_SWITCHED, NONE, SEG_ALIVE, SEG_FIXED, nodeIdLimit, segmentIdLimit, type RoadNetwork } from "../roads/network";
 import { carriagewaysOf } from "../roads/carriageways";
 import { SPLIT_NONE, roadTypeFlags, roadTypesOf, type HasRoadTypes } from "../roads/types";
@@ -83,12 +84,16 @@ import type { BackgroundJobKind, JobArray, JobData, JobParts } from "../jobs/job
 import { JUNCTION_TYPES, PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { shopJobsByZone } from "../economy/tax";
 import { FORWARD, MORNING_PEAK, ROUTED_PASSES, SPILL_STEPS, blendShareOf, carsWorth, TRAFFIC_FIGURES, TRAFFIC_PERIODS, directionLanes, finiteFigures, tradeProblem, trafficIndex, trafficSlots, type TrafficState } from "./traffic";
-import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, noTrips, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, TRIP_CLASSES, noTrips, noWalking, piecesOf, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable, type TripsInput } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, trafficZoneAt, type TrafficZones } from "./zones";
 import { tradeOf, type TradeBalance } from "./trade";
-import { addJunctionLoad, factorAt, junctionLoadOf, loadFactor, packFactor, refactorJunctions, writeJunctionFactors, type JunctionRoads } from "./junction-load";
+import { addJunctionLoad, addMainRoads, factorAt, junctionFactorOf, packFactor, refactorJunctions, writeJunctionFactors, type JunctionRoads } from "./junction-load";
 import { spillBack, type SpillRoads } from "./spill-back";
 import { TURN_BACK, TURN_LEFT, TURN_RIGHT, TURN_STRAIGHT, turnAt } from "./turns";
+import { MODES, MODE_BUS, MODE_DRIVING, MODE_WALKING } from "./modes";
+import { BUS_OUTPUT_KEYS, BusSearch, busNetworkOf, busOutputOf, busRidersOf, busTripsOfOutput, checkBusTrips, createBusTrips, type BusOutput } from "../transit/bus-trips";
+import { landedCrowds } from "../transit/crowding";
+import { HELD_LINE_KEYS, LINE_OUTPUT_KEYS, checkLineOutput, createLinePaths, landedLinePaths, lineOutputOf, linePathsOfOutput, linesInput, routeLines, type HeldLines, type LineOutput, type LinePathState, type LinesInput } from "../transit/line-paths";
 
 const P = TRAFFIC_PERIODS;
 /** Figures a segment has in state's per-period arrays: each period's two directions. */
@@ -147,7 +152,7 @@ export interface RoutedInput extends AssignmentRoads {
  * segment, that took about 1.7 ms of the start tick's 2.8 ms on the 200,000
  * city, and the whole copies take about 0.9 ms (#612).
  */
-export interface AssignmentInput extends AssignmentRoads {
+export interface AssignmentInput extends AssignmentRoads, LinesInput, HeldLines {
   /** State's `volume`, `freight` and `time` for the segment ids below the id limit, in state's order (`trafficIndex`), or all of them where they are shorter. */
   heldVolume: Float64Array;
   heldFreight: Float64Array;
@@ -174,7 +179,7 @@ export type RouteGraph = Pick<
  * when it started and the `k`th of the `n` periods it routed. `apply` keeps
  * the other periods' figures.
  */
-export interface AssignmentOutput extends JobData {
+export interface AssignmentOutput extends JobData, LineOutput, BusOutput {
   /** The start tick, for `apply` to tell which segments changed since, and the periods routed, ascending. */
   start: Float64Array;
   periods: Float64Array;
@@ -203,6 +208,12 @@ export interface AssignmentOutput extends JobData {
   shopTrips: Float64Array;
   /** The city's shopping cars a day, in thousandths: bound for a shop, with none in reach, or with no road. One figure. */
   shopTripsMade: Float64Array;
+  /**
+   * By traffic zone and mode (M6-07, `TrafficState.modeTrips`): the trips a
+   * day out of the zone by each mode, in thousandths of a person. Empty in
+   * the output of a job saved before version 63, which lands none.
+   */
+  modeTrips: Float64Array;
   /** By traffic zone and period routed, `zone * n + k`: its freight's vehicle-seconds on its routes at the times routed on, and on the same routes at free-flow times (#480). */
   freightCongested: Float64Array;
   freightFree: Float64Array;
@@ -265,6 +276,8 @@ export function assignmentInput(state: SimState, periods: readonly number[] = as
     periods: Float64Array.from(periods),
     blendAge: t.blendAge.slice(),
     junctionFactor: t.junctionFactor.slice(),
+    // The stops and lines, whose paths the job finds (M6-08).
+    ...linesInput(state.stops, state.lines, state.linePaths, state.lineCrowds),
   };
 }
 
@@ -388,7 +401,7 @@ export interface Router {
   /** The roads as the search walks them. */
   rows: RouteRows;
   zones: TrafficZones;
-  /** By node of `rows`, a carriageway's second node included: the delay of the junction there. */
+  /** By way of `rows`: the delay at no load of the junction it drives into, 0 where it does on the main road there (M6-25). */
   delay: Float64Array;
   /**
    * By turn of `rows` (`RouteRows.turnFirst`), the seconds it adds at no
@@ -407,9 +420,10 @@ export interface Router {
 /**
  * A router over `graph`, whose zones are `zones`, junction delays `delay`
  * and junction types `types` (`junctionTypeCodes`), both by the network's
- * node. With no types every turn is free, as before M5.7-13.
+ * node, and whose main roads are `onMain` (`mainRoadEdges`). With no types
+ * every turn is free, as before M5.7-13.
  */
-export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64Array, types: Uint8Array = NO_TYPES): Router {
+export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64Array, types: Uint8Array = NO_TYPES, onMain: Uint8Array = NO_EDGES): Router {
   const rows = routeRowsOf(graph);
   const { real } = rows;
   // A carriageway's second node is on its node's piece of road and has its junction.
@@ -419,8 +433,8 @@ export function routerOf(graph: RouteGraph, zones: TrafficZones, delay: Float64A
     graph,
     rows,
     zones,
-    delay: Float64Array.from(real, (node) => delay[node] ?? 0),
-    turnSeconds: turnSecondsOf(graph, rows, delay, types),
+    delay: Float64Array.from(rows.to, (n, w) => (onMain[rows.edge[w] ?? 0] === 1 ? 0 : (delay[real[n] ?? 0] ?? 0))),
+    turnSeconds: turnSecondsOf(graph, rows, delay, types, onMain),
     connectionZone: Int32Array.from(graph.connections, (node) => (node >= 0 ? trafficZoneAt(graph.nodeX[node] ?? 0, graph.nodeZ[node] ?? 0) : NO_ZONE)),
     search: new ZoneSearch(real, piece),
     local: new ZoneSearch(real, piece),
@@ -440,24 +454,37 @@ export interface AssignmentWork extends Router {
   /** By node: its junction's type (`junctionTypeCodes`). */
   types: Uint8Array;
   output: AssignmentOutput;
+  /** The bus's search and the lines' paths, while the riders on them are still to count (`countRiders`); null once counted, or where no line runs. */
+  riders: { bus: BusSearch; paths: LinePathState } | null;
 }
 
 /**
  * The trips, the zones, the junction delays and each zone's own streets,
  * from the input. The zones and the trip table are built from it unless
  * `built` hands them over, as a part on another worker has them (#569).
+ * An input with state's figures routes the lines; one routed on a pass's
+ * times, as the trip questions build, reads `landed`, the paths that
+ * landed, so its table offers the bus as the job's did (M6-09).
  */
-export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: { zones: TrafficZones; table: TripTable }): AssignmentWork {
+export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: { zones: TrafficZones; table: TripTable }, landed?: LinePathState): AssignmentWork {
   const input = routedFigures(given);
   const zones = built?.zones ?? tripZonesOf(input);
-  // The freight comes from the day's balance, worked out once here for both.
-  const trade = built ? null : tradeOf(input, zones);
-  const table = built?.table ?? tripsOf(input, zones, trade ?? undefined);
-  const segs = input.segFlags.length;
   // The copy has every field the junction rule reads.
   // Each node's junction type is worked out once, for its delay and its turns.
   const types = junctionTypeCodes(input as unknown as RoadNetwork);
   const delay = delaysOfTypes(types);
+  // By way, 1 where it drives into a junction on its main road (M6-25): the cars' router and the lines' ride times both cost it no delay there.
+  const onMain = mainRoadEdges(input as unknown as RoadNetwork, types);
+  // Each line's path, hop times and wait (M6-08), found once where the work is prepared from state's copy: a part on another worker has none to find.
+  // A question that routes on state's figures hands over the paths that landed instead (`landed`).
+  const paths = !built && "heldTime" in given ? routeLines(given as AssignmentInput, delay, onMain) : (landed ?? createLinePaths());
+  // The bus in the split (M6-09): the lines' stops and hops as the search rides them, where a line runs.
+  const network = built ? null : busNetworkOf(input as unknown as AssignmentInput, paths, zones);
+  const bus = network ? new BusSearch(network) : null;
+  // The freight comes from the day's balance, worked out once here for both.
+  const trade = built ? null : tradeOf(input, zones);
+  const table = built?.table ?? tripsOf(input, zones, trade ?? undefined, bus);
+  const segs = input.segFlags.length;
 
   // Each zone's own streets: the live, unfixed ground segments of a joining type at its joins.
   const ownFirst = new Int32Array(TRAFFIC_ZONES + 1);
@@ -505,9 +532,13 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     tradeTotals: new Float64Array(0),
     junctionFactor: new Float64Array(input.nodeFlags.length * n),
     spill: new Uint16Array(input.volume.length),
+    modeTrips: new Float64Array(TRAFFIC_ZONES * MODES.length),
+    // The riders go in once counted (`countRiders`).
+    ...lineOutputOf(paths),
+    ...busOutputOf(createBusTrips()),
   };
   return {
-    ...routerOf(input, zones, delay, types),
+    ...routerOf(input, zones, delay, types, onMain),
     input,
     table,
     trade,
@@ -516,7 +547,24 @@ export function prepareAssignment(given: AssignmentInput | RoutedInput, built?: 
     ownShare: Float64Array.from(share),
     types,
     output,
+    riders: bus ? { bus, paths } : null,
   };
+}
+
+/**
+ * The riders on the lines' hops and stops, and the pairs by bus kept for
+ * state, into the work's output (M6-09), once. Only the output reads them,
+ * so the worker that took the job counts them while its helpers route
+ * (`ASSIGNMENT_PARTS.runHere`), off their path, or `finish` does.
+ */
+export function countRiders(work: AssignmentWork): void {
+  const pending = work.riders;
+  if (pending === null) return;
+  work.riders = null;
+  const { bus, paths } = pending;
+  const { table, input, output } = work;
+  const riders = busRidersOf(bus, table.bus ? [table.bus.commute, table.bus.shopping] : [], paths.pathFirst.length, paths.from.length, input.start[0] ?? 0);
+  Object.assign(output, lineOutputOf({ ...paths, hopRiders: riders.hopRiders, riders: riders.lineRiders }), busOutputOf(riders.trips));
 }
 
 /** By node of `net`: its junction's type, as its place in JUNCTION_TYPES, 0 (none) where there is none. */
@@ -525,6 +573,26 @@ export function junctionTypeCodes(net: RoadNetwork): Uint8Array {
   const types = new Uint8Array(nodes);
   for (let node = 0; node < nodes; node++) if (((net.nodeFlags[node] ?? 0) & NODE_ALIVE) !== 0) types[node] = JUNCTION_TYPES.indexOf(junctionTypeOf(net, node));
   return types;
+}
+
+/** No edge on a main road. */
+const NO_EDGES = new Uint8Array(0);
+
+/**
+ * By edge of `net`, `2 * seg` into its node B and one more into its node A:
+ * 1 where the segment is on the main road of the junction there (M6-25),
+ * whichever way it is driven. `types` is `junctionTypeCodes` of it. Empty
+ * where no junction has a main road, as in most cities.
+ */
+export function mainRoadEdges(net: RoadNetwork, types: Uint8Array): Uint8Array {
+  const code = JUNCTION_TYPES.indexOf("mainRoad");
+  let edges = NO_EDGES;
+  for (let node = 0; node < types.length; node++) {
+    if (types[node] !== code) continue;
+    if (edges.length === 0) edges = new Uint8Array(2 * net.segFlags.length);
+    for (const seg of mainRoadOf(net, node) ?? []) edges[2 * seg + (net.segB[seg] === node ? 0 : 1)] = 1;
+  }
+  return edges;
 }
 
 /** No junction types: every node none, so every turn free. */
@@ -546,12 +614,18 @@ const TURN_EXTRA = JUNCTION_TYPES.map((type) => {
  * times its factor less one (M5.7-13). The junction is the network node's,
  * a carriageway's second node sharing it. A left from a one-way onto a
  * one-way crosses no oncoming side, and takes the right's factor.
+ *
+ * From the main road of a junction that has one (`onMain`, M6-25) the way in
+ * paid nothing. Following the main road stays free, round a corner too, and
+ * so does a right off it; a left off it crosses the oncoming side, and costs
+ * `mainRoad.leftOff` of the yielding roads' delay.
  */
-function turnSecondsOf(graph: RouteGraph, rows: RouteRows, delay: Float64Array, types: Uint8Array): Float64Array {
+function turnSecondsOf(graph: RouteGraph, rows: RouteRows, delay: Float64Array, types: Uint8Array, onMain: Uint8Array): Float64Array {
   const seconds = new Float64Array(rows.turnKind.length);
   if (types.length === 0) return seconds;
   const { oneWay } = roadTypeFlags(graph);
-  const { first, to, seg, real, turnFirst, turnKind } = rows;
+  const { first, to, seg, real, turnFirst, turnKind, edge } = rows;
+  const leftOff = TRAFFIC_BALANCE.junctions.mainRoad.leftOff.value;
   for (let w = 0; w < to.length; w++) {
     const n = to[w] ?? 0;
     const node = real[n] ?? 0;
@@ -560,8 +634,15 @@ function turnSecondsOf(graph: RouteGraph, rows: RouteRows, delay: Float64Array, 
     const extra = TURN_EXTRA[types[node] ?? 0] as Float64Array;
     const fromOneWay = oneWay[graph.segType[seg[w] ?? 0] ?? 0] === 1;
     const base = (turnFirst[w] ?? 0) - (first[n] ?? 0);
+    const fromMain = onMain[edge[w] ?? 0] === 1;
     for (let v = first[n] ?? 0; v < (first[n + 1] ?? 0); v++) {
       let kind = turnKind[base + v] ?? TURN_BACK;
+      if (fromMain) {
+        // The way out's own edge back into this node says whether its road is the main one.
+        const offLeft = kind === TURN_LEFT && onMain[(edge[v] ?? 0) ^ 1] !== 1 && !(fromOneWay && oneWay[graph.segType[seg[v] ?? 0] ?? 0] === 1);
+        seconds[base + v] = offLeft ? flat * leftOff : 0;
+        continue;
+      }
       if (kind === TURN_LEFT && fromOneWay && oneWay[graph.segType[seg[v] ?? 0] ?? 0] === 1) kind = TURN_RIGHT;
       seconds[base + v] = flat * (extra[kind] ?? 0);
     }
@@ -604,7 +685,7 @@ function delaysOfTypes(types: Uint8Array): Float64Array {
   return Float64Array.from(types, (type) => seconds[type] ?? 0);
 }
 
-/** By node of `net`: the delay of the junction there, 0 where there is none. */
+/** By node of `net`: the delay of the junction there, 0 where there is none. With a main road, what the roads that yield to it pay (`mainRoadEdges`). */
 export function junctionDelays(net: RoadNetwork): Float64Array {
   const nodes = net.nodeFlags.length;
   const delay = new Float64Array(nodes);
@@ -642,7 +723,7 @@ export function wayCosts(router: Router, time: Float64Array, period = 0, periods
   for (let w = 0; w < cost.length; w++) {
     const seg = rows.seg[w] ?? 0;
     const to = rows.to[w] ?? 0;
-    const atNoLoad = delay[to] ?? 0;
+    const atNoLoad = delay[w] ?? 0;
     // Times 1 where the factor is 1, so a city with no load routes to the bit as before M5.7-11.
     const junction = atNoLoad > 0 ? atNoLoad * factorAt(factors, real[to] ?? 0, P, factorPeriod) : 0;
     cost[w] = routeSteps((time[(seg * periods + period) * 2 + ((rows.edge[w] ?? 0) & 1)] ?? 0) + junction);
@@ -833,6 +914,7 @@ export function countShopping(work: AssignmentWork): void {
   for (const [trips, scale] of [
     [table.shopping, 1],
     [table.walking.shopping, 1 / perCar],
+    [(table.bus ?? NO_BUS).shopping, 1 / perCar],
   ] as const) {
     for (let k = 0; k < trips.to.length; k++) {
       let day = 0;
@@ -844,6 +926,39 @@ export function countShopping(work: AssignmentWork): void {
     }
   }
   output.shopTripsMade[0] = received + (table.unservedCars[1] ?? 0) + (table.droppedCars[1] ?? 0);
+}
+
+/** No trips by bus, for a table built by hand. */
+const NO_BUS = noWalking();
+
+/**
+ * Each zone's trips a day out of it by mode, into `work.output` (M6-07):
+ * commutes both ways and shopping, in thousandths of a person. A row's cars
+ * carry `peoplePerCar` people each; the walking and bus tables hold people (M6-09).
+ * Freight is no one's trip, and the trips with no shop in reach or no road
+ * are left out: no mode made them.
+ */
+export function countModes(work: AssignmentWork): void {
+  const { table, output } = work;
+  const out = output.modeTrips;
+  out.fill(0);
+  const M = MODES.length;
+  const perCar = TRAFFIC_BALANCE.trips.peoplePerCar.values;
+  for (const [trips, mode, people] of [
+    [table.commute, MODE_DRIVING, perCar.commute],
+    [table.shopping, MODE_DRIVING, perCar.shopping],
+    [table.walking.commute, MODE_WALKING, 1],
+    [table.walking.shopping, MODE_WALKING, 1],
+    [(table.bus ?? NO_BUS).commute, MODE_BUS, 1],
+    [(table.bus ?? NO_BUS).shopping, MODE_BUS, 1],
+  ] as const) {
+    for (let o = 0; o < TRAFFIC_ZONES; o++) {
+      let day = 0;
+      const end = trips.first[o + 1] ?? 0;
+      for (let k = trips.first[o] ?? 0; k < end; k++) for (let p = 0; p < P; p++) day += trips.cars[k * P + p] ?? 0;
+      if (day > 0) out[o * M + mode] = (out[o * M + mode] ?? 0) + day * people;
+    }
+  }
 }
 
 /** What `routePairs` tells a walker, pair by pair. */
@@ -1171,7 +1286,9 @@ export function countTrade(work: AssignmentWork): void {
 export function runAssignment(input: AssignmentInput): AssignmentOutput {
   const work = prepareAssignment(input);
   countShopping(work);
+  countModes(work);
   countTrade(work);
+  countRiders(work);
   for (let k = 0; k < input.periods.length; k++) assignPeriod(work, k);
   return work.output;
 }
@@ -1187,7 +1304,33 @@ const CLASS_FIELDS = ["first", "to", "cars"] as const;
  * search comes to read, such as the control points #580 added for where a
  * ramp joins a highway, goes too without a list here to keep up.
  */
-const LEFT_OUT: readonly string[] = ["lotPlaced", "lotX", "lotZ", "lotFirstSeg", "buildingFlags", "buildingType", "popFlags", "popHome", "popWork", "popSize", "popChildren", "popWealth", "travelTable", "travelSources"];
+const LEFT_OUT: readonly string[] = [
+  "lotPlaced",
+  "lotX",
+  "lotZ",
+  "lotFirstSeg",
+  "buildingFlags",
+  "buildingType",
+  "popFlags",
+  "popHome",
+  "popWork",
+  "popSize",
+  "popChildren",
+  "popWealth",
+  "travelTable",
+  "travelSources",
+  // The stops and lines, which only the prepared work routes (M6-08).
+  "stopSeg",
+  "stopAlong",
+  "stopFlags",
+  "lineFlags",
+  "lineMade",
+  "lineFirst",
+  "lineCount",
+  "lineStops",
+  "lineExtraWait",
+  ...HELD_LINE_KEYS,
+];
 /** The figures a part carries by period, and what it gives back. */
 const PERIOD_FIGURES = ["volume", "freight", "time"] as const;
 const PART_OUTPUT = ["volume", "freight", "time", "routed", "spill", "freightCongested", "freightFree", "junctionFactor"] as const;
@@ -1229,6 +1372,7 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
   prepare: (input) => {
     const work = prepareAssignment(input as AssignmentInput);
     countShopping(work);
+    countModes(work);
     countTrade(work);
     return work;
   },
@@ -1266,6 +1410,7 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
       unservedCars: arrays["table.unservedCars"] as Float64Array,
       // Only the prepared work counts the walkers (`countShopping`); a part routes cars alone.
       walking: { commute: noTrips(), shopping: noTrips() },
+      bus: { commute: noTrips(), shopping: noTrips() },
     };
     const work = prepareAssignment(input as unknown as RoutedInput, { zones, table });
     for (let k = 0; k < work.input.periods.length; k++) assignPeriod(work, k);
@@ -1273,6 +1418,7 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     return Object.fromEntries(PART_OUTPUT.map((key) => [key, output[key]]));
   },
   runHere: (work, ks) => {
+    countRiders(work);
     for (const k of ks) assignPeriod(work, k);
   },
   takeShare: (work, ks, done) => {
@@ -1281,7 +1427,10 @@ export const ASSIGNMENT_PARTS: JobParts<AssignmentWork> = {
     // By segment, a pair of directions a period; by zone or node, one figure a period.
     for (const key of PART_OUTPUT) putPeriods(output[key], n, ks, key === "volume" || key === "freight" || key === "time" || key === "routed" || key === "spill" ? 2 : 1, done[key] as Float64Array | Uint16Array);
   },
-  finish: (work) => work.output,
+  finish: (work) => {
+    countRiders(work);
+    return work.output;
+  },
 };
 
 /** `array` at length `size`: itself when it has it, else a new array with as much of it as fits. */
@@ -1365,7 +1514,16 @@ export function applyAssignmentPart(state: SimState, output: AssignmentOutput, p
     blendFrom: old.blendFrom,
     ...factorsLanded(old, output, changedNodes(state.roads, old.stamp, start)),
     spill,
+    // Last, where version 63 put it. A job saved before counted none: the last figures stay until the next landing.
+    modeTrips: output.modeTrips.length > 0 ? output.modeTrips : old.modeTrips,
   };
+  // Each line's path and hop times (M6-08), for the lines as they are now: one changed since the job started keeps what it had.
+  const heldPaths = state.linePaths;
+  state.linePaths = landedLinePaths(state.lines, state.stops, heldPaths, linePathsOfOutput(output));
+  // The trips by bus (M6-09), whole.
+  state.busTrips = busTripsOfOutput(output, start);
+  // Each line's crowding and extra wait (M6-10), from the riders that landed, last in state.
+  state.lineCrowds = landedCrowds(state.lines, state.linePaths, heldPaths, state.lineCrowds, start);
   // A junction the player has switched may have been the other type when the job started (M5.7-20).
   refactorJunctions(state, switchedJunctions(state.roads), false);
 }
@@ -1550,9 +1708,10 @@ function landedBasis(state: SimState, output: AssignmentOutput, morning: number,
     return seg < had && (outTime[2 * n * seg] as number) > 0 ? (outVolume[2 * (n * seg + morning) + dir] as number) : 0;
   };
   for (const node of switchedJunctions(net)) {
-    if (node < nodes) factors[node] = packFactor(loadFactor(junctionTypeOf(net, node), junctionLoadOf(net, node, MORNING_PEAK, landed)));
+    if (node < nodes) factors[node] = packFactor(junctionFactorOf(net, node, MORNING_PEAK, landed));
   }
   addJunctionLoad(basis, net, delay, factors, 1, 0);
+  addMainRoads(basis, net, factors, 1, 0);
   return basis;
 }
 
@@ -1646,13 +1805,23 @@ function landFigures(state: SimState, output: AssignmentOutput, part: number, pa
   return { volume, freight, time, routed, routedEarlier, routedEarliest, spill };
 }
 
-const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "spill", "shopTrips", "shopTripsMade", "freightCongested", "freightFree", "trade", "tradeTotals", "junctionFactor"] as const;
+const OUTPUT_KEYS = ["start", "periods", "volume", "freight", "time", "routed", "spill", "shopTrips", "shopTripsMade", "modeTrips", "freightCongested", "freightFree", "trade", "tradeTotals", "junctionFactor"] as const;
+/** The line figures' keys (M6-08), each its own kind of array (`checkLineOutput`). */
+const LINE_KEYS = Object.keys(LINE_OUTPUT_KEYS);
+/** The trips by bus's keys (M6-09, `checkBusTrips`). */
+const BUS_KEYS = Object.keys(BUS_OUTPUT_KEYS);
 
 /** Null when `output` is an output this job gives, or what is wrong with it. */
 export function checkAssignmentOutput(output: unknown, start?: number): string | null {
   if (typeof output !== "object" || output === null) return "it is not an object";
   const o = output as Record<string, unknown>;
-  if (Object.keys(o).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => o[key] instanceof (key === "spill" ? Uint16Array : Float64Array))) return "it is not the start tick, the periods, Float64Arrays by segment, the spill's Uint16Array and the zones' figures";
+  if (
+    Object.keys(o).length !== OUTPUT_KEYS.length + LINE_KEYS.length + BUS_KEYS.length ||
+    !OUTPUT_KEYS.every((key) => o[key] instanceof (key === "spill" ? Uint16Array : Float64Array)) ||
+    !LINE_KEYS.every((key) => key in o) ||
+    !BUS_KEYS.every((key) => key in o)
+  )
+    return "it is not the start tick, the periods, Float64Arrays by segment, the spill's Uint16Array, the zones' figures, the lines' and the trips by bus";
   const from = (o["start"] as Float64Array)[0];
   if ((o["start"] as Float64Array).length !== 1 || !Number.isSafeInteger(from) || (from as number) < 0) return "its start tick is not a whole number";
   if (start !== undefined && from !== start) return "its start tick is not its job's";
@@ -1677,6 +1846,9 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
     if (array.length !== TRAFFIC_ZONES * per) return `its ${key} is not one figure a traffic zone${per > 1 ? " and period" : ""}`;
     if (!finiteFigures(array)) return `its ${key} holds a figure that is not a finite number of at least 0`;
   }
+  const modeTrips = o["modeTrips"] as Float64Array;
+  if (modeTrips.length !== 0 && modeTrips.length !== TRAFFIC_ZONES * MODES.length) return "its modeTrips is not one figure a traffic zone and mode";
+  if (!finiteFigures(modeTrips)) return "its modeTrips holds a figure that is not a finite number of at least 0";
   const made = o["shopTripsMade"] as Float64Array;
   if (made.length !== 1 || !((made[0] as number) >= 0 && (made[0] as number) < Infinity)) return "its shopping trips made are not one finite number of at least 0";
   const factors = o["junctionFactor"] as Float64Array;
@@ -1685,6 +1857,10 @@ export function checkAssignmentOutput(output: unknown, start?: number): string |
     const f = factors[i] as number;
     if (!(f >= 1 && f < Infinity)) return "its junctions' factors hold a figure that is not a finite number of at least 1";
   }
+  const lineProblem = checkLineOutput(o);
+  if (lineProblem !== null) return `its lines' figures are malformed: ${lineProblem}`;
+  const busProblem = checkBusTrips(Object.fromEntries(Object.entries(BUS_OUTPUT_KEYS).map(([key, field]) => [field, o[key]])), false);
+  if (busProblem !== null) return `its trips by bus are malformed: ${busProblem}`;
   return tradeProblem(o["trade"] as Float64Array, o["tradeTotals"] as Float64Array);
 }
 
@@ -1963,7 +2139,7 @@ export class ZoneSearch {
   /**
    * Route steps to settled `node` along the route the last search found, at
    * free-flow times: the start time of the start it leaves from, then each
-   * edge's `segFree` seconds plus the delay of the junction it enters, to
+   * edge's `segFree` seconds plus the delay it pays at the junction it enters, by way (`Router.delay`), to
    * the nearest step as `wayCosts` prices them, and each turn's `freeTurn`
    * steps on `rows` (`turnCosts` at no load, M5.7-13), none where it is
    * empty. Infinity if not reached. Worked out once a node a search, so
@@ -1987,7 +2163,7 @@ export class ZoneSearch {
     let t = freeAt[n] ?? 0;
     while (climb.length > 0) {
       const c = climb.pop() as number;
-      t += routeSteps((segFree[via[c] ?? 0] ?? 0) + (delay[c] ?? 0));
+      t += routeSteps((segFree[via[c] ?? 0] ?? 0) + (delay[viaWay[c] ?? 0] ?? 0));
       // The turn at the node it was reached from, by the way that node was reached over: none from a start.
       const p = parent[c] ?? NONE;
       const wayIn = turns ? (viaWay[p] ?? NONE) : NONE;

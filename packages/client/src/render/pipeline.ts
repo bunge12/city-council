@@ -105,10 +105,15 @@ const KEEP_NORMAL = "keepNormal";
 /**
  * Marks `material`'s pixels as leaving the normal target as it was under
  * them: a soft see-through thing standing in the air, such as a puff of
- * smoke, whose quad's normal would draw the occlusion as a dark square.
+ * smoke, whose quad's normal would draw the occlusion as a dark square, or a
+ * tint laid over a whole district (stop-areas.ts).
  */
 export function keepNormalUnder(material: Material): void {
   material.userData[KEEP_NORMAL] = true;
+  // three leaves `userData` out of the key it shares a built shader by (as in sky.ts, `hazeLess`), so without this one
+  // alike but for the mark could be drawn with the other's shader, normals and all.
+  const base = material.customProgramCacheKey.bind(material);
+  material.customProgramCacheKey = () => `${base()},keep-normal`;
 }
 
 /**

@@ -106,7 +106,7 @@ M5.7, goods and trade, is done:
 - Imports cut a factory's output and a shop's sales, so a city with no industry runs on imports and earns less. A city with a road cut off from outside trades only inside itself and closes no building
 - Trucks drive every flow and enter and leave at the outside connections, each loading a road as two cars, and yards fill with trailers, containers and steam
 - A trade panel, readouts that say where a building's goods come from, and graphs of the share imported
-- Traffic that settles from one day to the next, junctions that cost more as they load, queues that spill back onto the roads behind them, a left turn that costs more than going straight, and a junction tool that swaps traffic lights for yield signs and back
+- Traffic that settles from one day to the next, junctions that cost more as they load, queues that spill back onto the roads behind them, a left turn that costs more than going straight, and a road signs tool that gives a junction traffic lights, yield signs or a main road the others yield to
 - The overlay shows a few days' average, a list of the worst bottlenecks, and roads over capacity drawn as queues
 
 ## Roadmap

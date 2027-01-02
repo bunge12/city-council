@@ -20,6 +20,8 @@ import type { RoundaboutToolController } from "../tools/roundabout-tool";
 import type { JunctionToolController } from "../tools/junction-tool";
 import type { LandmarkToolController } from "../tools/landmark-tool";
 import type { StopToolController } from "../tools/stop-tool";
+import type { LineToolController } from "../tools/line-tool";
+import type { LineRoutes } from "../tools/line-routes";
 import type { PlanDrafter } from "../tools/plan-mode";
 
 /** What a download wrote, for the page and Playwright. */
@@ -64,11 +66,15 @@ export interface AppServices {
   landmarkTool: LandmarkToolController;
   /** The bus stop tool's input handling (M6-05). Its state is in the UI store too. */
   stopTool: StopToolController;
+  /** The bus line tool's input handling (M6-06). Its state is in the UI store too. */
+  lineTool: LineToolController;
+  /** The way each bus line runs on the copy's roads, for its length (M6-06). */
+  lineRoutes: LineRoutes;
   /** The interchange tool's input handling (M5.6-13). Its state is in the UI store too. */
   interchangeTool: InterchangeToolController;
   /** The roundabout tool's input handling (M5.6-16). Its state is in the UI store too. */
   roundaboutTool: RoundaboutToolController;
-  /** The traffic light tool's input handling (M5.7-20). Its state is in the UI store too. */
+  /** The road signs tool's input handling (M5.7-20). Its state is in the UI store too. */
   junctionTool: JunctionToolController;
   /** The Plan switch and the plan the road tools draft into (M5-04). Its state is in the UI store too. */
   planMode: PlanDrafter;

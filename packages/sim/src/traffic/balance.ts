@@ -28,14 +28,14 @@ export type WealthLevel = (typeof WEALTH_LEVELS)[number];
 
 /**
  * What kind of junction a node is (#488): traffic lights, yield signs, a
- * highway merge, or none. A node's type is worked out by `junctionTypeOf`
+ * highway merge, a roundabout, a main road the others yield to (M6-25), or none. A node's type is worked out by `junctionTypeOf`
  * (roads/junctions.ts) from the lists under `junctions` in traffic.json.
  */
-export const JUNCTION_TYPES = ["none", "signals", "priority", "merge", "roundabout"] as const;
+export const JUNCTION_TYPES = ["none", "signals", "priority", "merge", "roundabout", "mainRoad"] as const;
 export type JunctionType = (typeof JUNCTION_TYPES)[number];
 
 /** The junction types that cost a delay. A junction of none costs nothing. */
-export const DELAYED_JUNCTIONS = ["signals", "priority", "merge", "roundabout"] as const;
+export const DELAYED_JUNCTIONS = ["signals", "priority", "merge", "roundabout", "mainRoad"] as const;
 export type DelayedJunction = (typeof DELAYED_JUNCTIONS)[number];
 
 /** The kinds of turn that take a factor (M5.7-13): the way back, at a dead end, takes none. */
@@ -147,6 +147,15 @@ export interface TrafficBalance {
      * already pays. At least 1, so no turn costs less than nothing.
      */
     turnFactor: Record<DelayedJunction, SourcedValues<TurnFactorKind>>;
+    /** What a junction with a main road (M6-25) has besides: how its load is worked out, and what a left off the main road costs. */
+    mainRoad: {
+      /** Cars an hour crossing a yielding road's way that make a load of 1. */
+      carsPerHour: SourcedValue;
+      /** How many of those one car an hour in a lane of the yielding roads counts as. */
+      sideWeight: SourcedValue;
+      /** The share of the yielding roads' delay a left off the main road costs. */
+      leftOff: SourcedValue;
+    };
   };
   /** How a trip is split between the ways it can be made (M6-07, modes.ts). */
   modes: {
@@ -168,6 +177,32 @@ export interface TrafficBalance {
     walkFadeMetres: SourcedValue;
     sameZoneWalkMetres: SourcedValue;
     sharpness: SourcedValue;
+    /**
+     * A bus (M6-08, transit/line-paths.ts): seconds it stands at each stop
+     * it serves, the riders it carries at most, how near a road that changed
+     * must be for a line's path to be looked for again, and the longest ride
+     * at free flow a line's path is looked for between two stops. And for
+     * the bus in the split (M6-09, transit/bus-trips.ts): how far a zone's
+     * centre may be from a stop to walk to it, how far apart two stops may
+     * be to walk between them to change lines, the most changes a trip
+     * makes, and the fare, a constant until issue 12 puts it in state. And
+     * a full line (M6-10, transit/crowding.ts): the factor on a line's wait
+     * by its crowding, points joined by straight lines, 0 up to the first
+     * and flat past the last. And how far a zone's centre may be from a bus
+     * station (M6-23).
+     */
+    bus: {
+      dwellSeconds: SourcedValue;
+      capacity: SourcedValue;
+      rerouteMetres: SourcedValue;
+      longestHopSeconds: SourcedValue;
+      accessMetres: SourcedValue;
+      stationAccessMetres: SourcedValue;
+      transferMetres: SourcedValue;
+      mostChanges: SourcedValue;
+      fare: SourcedValue;
+      crowding: Sourced & { loads: number[]; factors: number[] };
+    };
   };
   /**
    * Queues that spill back (M5.7-12, spill-back.ts): the seconds a direction
@@ -397,7 +432,53 @@ function modeProblems(m: Record<string, unknown>): string[] {
     ...valueProblems(m["walkFadeMetres"], RATE, "modes.walkFadeMetres"),
     ...valueProblems(m["sameZoneWalkMetres"], { min: 0, aboveMin: true }, "modes.sameZoneWalkMetres"),
     ...valueProblems(m["sharpness"], { min: 0, aboveMin: true }, "modes.sharpness"),
-    ...unknownKeys(m, ["perceivedWeight", "valueOfTime", "drivingCostPerKm", "parking", "walkingSpeed", "detourFactor", "longestWalkMetres", "walkFadeMetres", "sameZoneWalkMetres", "sharpness"], "modes"),
+    ...busProblems(m["bus"]),
+    ...unknownKeys(m, ["perceivedWeight", "valueOfTime", "drivingCostPerKm", "parking", "walkingSpeed", "detourFactor", "longestWalkMetres", "walkFadeMetres", "sameZoneWalkMetres", "sharpness", "bus"], "modes"),
+  ];
+}
+
+/**
+ * Problems with the curve of a full line's extra wait by its crowding
+ * (M6-10): as many factors as loads, at least two points, the loads rising
+ * from 1, the factor 0 at 1 and never falling, so a fuller line never waits
+ * less, and no line under its capacity waits more.
+ */
+function crowdingProblems(value: unknown, where: string): string[] {
+  if (!isRecord(value)) return [`${where} is missing`];
+  const errors = sourceProblems(value, where);
+  const { loads, factors } = value;
+  const numbers = (list: unknown): list is number[] => Array.isArray(list) && list.every((v) => typeof v === "number" && Number.isFinite(v));
+  if (!numbers(loads) || !numbers(factors) || loads.length < 2 || loads.length !== factors.length) errors.push(`${where} must have as many loads as factors, two or more, all numbers`);
+  else {
+    if (loads[0] !== 1) errors.push(`${where}.loads must start at 1, a line at its capacity`);
+    if (factors[0] !== 0) errors.push(`${where}.factors must start at 0, a line at its capacity waiting no more`);
+    for (let i = 1; i < loads.length; i++) {
+      if (!((loads[i] as number) > (loads[i - 1] as number))) errors.push(`${where}.loads must rise from each point to the next`);
+      if (!((factors[i] as number) >= (factors[i - 1] as number))) errors.push(`${where}.factors must never fall`);
+    }
+    if (factors.some((f) => f > 1000)) errors.push(`${where}.factors must be at most 1000`);
+  }
+  errors.push(...unknownKeys(value, ["loads", "factors", ...SOURCE_KEYS], where));
+  return errors;
+}
+
+/** Problems with a bus's numbers (M6-08). */
+function busProblems(value: unknown): string[] {
+  if (!isRecord(value)) return ["modes.bus is missing"];
+  return [
+    ...valueProblems(value["dwellSeconds"], { min: 0 }, "modes.bus.dwellSeconds"),
+    ...valueProblems(value["capacity"], { min: 1, whole: true }, "modes.bus.capacity"),
+    ...valueProblems(value["rerouteMetres"], { min: 0 }, "modes.bus.rerouteMetres"),
+    // A search with no bound would cross the whole city for a hop that has no route.
+    ...valueProblems(value["longestHopSeconds"], { min: 0, aboveMin: true, max: 7200 }, "modes.bus.longestHopSeconds"),
+    // A walk to a stop is a short one: past a traffic zone's neighbours the search would file each stop under too many zones.
+    ...valueProblems(value["accessMetres"], { min: 0, aboveMin: true, max: 1000 }, "modes.bus.accessMetres"),
+    ...valueProblems(value["stationAccessMetres"], { min: 0, aboveMin: true, max: 1000 }, "modes.bus.stationAccessMetres"),
+    ...valueProblems(value["transferMetres"], { min: 0, max: 1000 }, "modes.bus.transferMetres"),
+    ...valueProblems(value["mostChanges"], { min: 0, max: 4, whole: true }, "modes.bus.mostChanges"),
+    ...valueProblems(value["fare"], { min: 0 }, "modes.bus.fare"),
+    ...crowdingProblems(value["crowding"], "modes.bus.crowding"),
+    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds", "accessMetres", "stationAccessMetres", "transferMetres", "mostChanges", "fare", "crowding"], "modes.bus"),
   ];
 }
 
@@ -441,7 +522,15 @@ function junctionProblems(j: Record<string, unknown>): string[] {
     for (const type of DELAYED_JUNCTIONS) errors.push(...valuesProblems(turns[type], TURN_FACTOR_KINDS, { min: 1 }, `junctions.turnFactor.${type}`));
     errors.push(...unknownKeys(turns, DELAYED_JUNCTIONS, "junctions.turnFactor"));
   }
-  errors.push(...unknownKeys(j, ["delaySeconds", "loadFactor", "turnFactor"], "junctions"));
+  const main = j["mainRoad"];
+  if (!isRecord(main)) errors.push("junctions.mainRoad is missing");
+  else {
+    errors.push(...valueProblems(main["carsPerHour"], { min: 0, aboveMin: true }, "junctions.mainRoad.carsPerHour"));
+    errors.push(...valueProblems(main["sideWeight"], RATE, "junctions.mainRoad.sideWeight"));
+    errors.push(...valueProblems(main["leftOff"], { min: 0, max: 1 }, "junctions.mainRoad.leftOff"));
+    errors.push(...unknownKeys(main, ["_about", "carsPerHour", "sideWeight", "leftOff"], "junctions.mainRoad"));
+  }
+  errors.push(...unknownKeys(j, ["delaySeconds", "loadFactor", "turnFactor", "mainRoad"], "junctions"));
   return errors;
 }
 

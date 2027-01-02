@@ -2945,3 +2945,257 @@ kbd {
 .trade-trend .hint {
   margin: 0;
 }
+
+/* The road signs tool's card (M6-25), beside the junction it is for. */
+.junction-card {
+  position: absolute;
+  width: 250px;
+  box-sizing: border-box;
+}
+
+.junction-card .detail {
+  color: var(--ink-soft);
+}
+
+.junction-choices {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.junction-choices button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.junction-choices .seconds {
+  font-variant-numeric: tabular-nums;
+}
+
+.junction-main {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 8px;
+}
+
+/* The bus line panel (M6-06): a row a line, the selected one opened under its row. */
+.lines-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lines-list,
+.line-stops {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.lines-list > .line {
+  border-top: 1px solid var(--line);
+}
+
+/* Its colour, its name and why it does not run on the left, its figures under the name. */
+#ui .line-row,
+#ui .line-row[aria-expanded="true"],
+#ui .line-row[aria-expanded="true"]:hover:not(:disabled) {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: 1px 8px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+#ui .line-row:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.06);
+}
+
+.line-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.line-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: var(--weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.line-figures,
+.line-why {
+  grid-column: 2;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+
+.line-why {
+  color: var(--bad);
+}
+
+.line-detail {
+  padding: 4px 4px 10px;
+}
+
+.line-buses {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.line-buses output {
+  min-width: 18px;
+  text-align: center;
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.line-colours {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 5px;
+  margin-top: 8px;
+}
+
+#ui .line-colour {
+  min-width: 0;
+  min-height: 0;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+}
+
+#ui .line-colour[aria-pressed="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.line-stops li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+  border-block: 2px solid transparent;
+}
+
+.line-stops li.dragged {
+  position: relative;
+  z-index: 1;
+  background: var(--stat-surface);
+  border-radius: var(--control-radius);
+}
+
+/* Where the stop being dragged would land. */
+.line-stops li.drop-above {
+  border-top-color: var(--accent);
+}
+
+.line-stops li.drop-below {
+  border-bottom-color: var(--accent);
+}
+
+#ui .line-stop-handle,
+#ui .line-stop-remove {
+  min-width: 0;
+  min-height: 24px;
+  padding: 0 6px;
+}
+
+#ui .line-stop-handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+#ui .line-stop-name {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+#ui .line-stop-name:hover {
+  text-decoration: underline;
+}
+
+.line-stop-number,
+.line-mark {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.line-stop-hop {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+
+.line-rename-form {
+  display: flex;
+  flex: 1 1 100%;
+  order: -1;
+  gap: 4px;
+}
+
+.line-rename-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.line-confirm {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--readout-radius);
+  background: var(--bad-bg);
+  color: var(--bad-ink);
+}
+
+.line-confirm p {
+  margin: 0;
+}
+
+/* The drawn line's stops, numbered on the map as the panel's list numbers them. */
+.line-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.line-mark {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 2px solid #ffffff;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  box-shadow: var(--panel-shadow);
+}
+
+.line-tool-readout .detail {
+  color: var(--ink-soft);
+}

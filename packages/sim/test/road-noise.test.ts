@@ -306,11 +306,19 @@ describe("the grids through a session and at load", () => {
       },
       end: () => undefined,
     };
+    let checked = 0;
     for (let k = 0; k < 2 * TIME_BALANCE.ticksPerDay; k++) {
       before = state.traffic;
       step(state, timer);
+      // Each part is walked once, on the step that lands it (#1049): what the step kept is what a fresh build gives, on every tick of the landing.
+      if (state.traffic !== before) {
+        const sets = roadNoiseSets(state);
+        expect(sets.kept, `tick ${state.tick - 1}`).toEqual(sets.fresh);
+        checked++;
+      }
     }
     expect(parts).toBeGreaterThan(1);
+    expect(checked).toBeGreaterThan(parts);
     expect(behindAtSystems).toBe(0);
     const sets = roadNoiseSets(state);
     expect(sets.kept).toEqual(sets.fresh);

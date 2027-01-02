@@ -1393,6 +1393,8 @@ describe("snapshot transfer", () => {
     const moneyBuffers = Object.values(state.stats.money).map((value) => value.buffer);
     // One series each of the shares imported, raw materials and goods (M5.7-06).
     const tradeBuffers = Object.values(state.stats.trade).map((value) => value.buffer);
+    // One series each of the modes' shares of the trips (M6-07).
+    const modeBuffers = Object.values(state.stats.modes).map((value) => value.buffer);
     // The ledger's two months, the tax rates, the development charges (M4-08) and the loans (M4-11).
     const budgetBuffers = [state.budget.month.buffer, state.budget.lastMonth.buffer, state.budget.taxRates.buffer, state.budget.chargeRates.buffer, state.budget.loans.buffer];
     expect(typedArrayBuffers(state)).toEqual([
@@ -1405,6 +1407,7 @@ describe("snapshot transfer", () => {
       ...statBuffers,
       ...moneyBuffers,
       ...tradeBuffers,
+      ...modeBuffers,
       ...budgetBuffers,
       // The milestones reached (M4-12).
       state.milestones.buffer,
@@ -1416,11 +1419,18 @@ describe("snapshot transfer", () => {
       ...(state.travelBasis ? [state.travelBasis.buffer] : []),
       // The six arrays of the bus stops (M6-03).
       ...Object.values(state.stops).map((value) => value.buffer),
-      // The seven typed arrays of the bus lines (M6-04), last in state, and not their names.
+      // The seven typed arrays of the bus lines (M6-04), and not their names.
       ...Object.values(state.lines).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
+      // The fifteen arrays of the lines' paths, ride times and riders (M6-08, M6-09).
+      ...Object.values(state.linePaths).map((value) => value.buffer),
+      // The eight typed arrays of the trips by bus (M6-09), and not their start tick.
+      ...Object.values(state.busTrips).flatMap((value) => (ArrayBuffer.isView(value) ? [value.buffer] : [])),
+      // The six arrays of the lines' load and crowding (M6-10), last in state.
+      ...Object.values(state.lineCrowds).map((value) => value.buffer),
     ]);
     expect(moneyBuffers).toHaveLength(4);
     expect(tradeBuffers).toHaveLength(2);
+    expect(modeBuffers).toHaveLength(4);
     // Twenty-one building arrays, the mark of a building paid for (M4-09) among them.
     expect(buildingBuffers).toHaveLength(21);
     // Fifteen pop arrays, the days of grace (#361), the three of the displacement mark (M4-10) and the commute (M5-15) among them, and the queue of displaced pops.
