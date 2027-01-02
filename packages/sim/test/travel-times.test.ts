@@ -288,6 +288,40 @@ describe("keeping the table current", () => {
     });
   });
 
+  it("gives the bike's rows ticks for no more than a ride reaches, and no step settles more than its share (M6-11)", () => {
+    withSettlesPerTick(40, () => {
+      /** A strip of streets 9.9 km long, two rows 100 m apart: the rows search a few zones of it, where the car's search the whole. */
+      const strip = (protectedLane: boolean): SimState => {
+        const state = createBareState(1);
+        const ids = grid(state.roads, 1010, 1010, 100, 2, 100);
+        if (protectedLane) addSegment(state.roads, ids[0] ?? 0, ids[101] ?? 0, { type: roadTypeIndex("avenueBike") });
+        prepareTravelTimes(state);
+        addSegment(state.roads, ids[50] ?? 0, ids[151] ?? 0, { type: STREET });
+        markRoadsChanged(state);
+        step(state);
+        return state;
+      };
+      const plain = strip(false);
+      const { nodes, zones, bikeMost } = travelRebuildSize(plain);
+      expect(bikeMost).toBeGreaterThan(0);
+      expect(bikeMost).toBeLessThan(0.6 * zones * nodes);
+      // One road type with a protected lane lets a ride reach further, so the rows get more ticks.
+      expect(travelRebuildSize(strip(true)).bikeMost).toBeGreaterThan(bikeMost);
+      for (const state of [plain, strip(true)]) {
+        const settled: number[] = [];
+        while (!travelTimesReady(state)) {
+          step(state);
+          settled.push(travelStepSettled(state));
+        }
+        // The rows settled no more than the ticks were given for, so the last step had nothing left to finish.
+        const size = travelRebuildSize(state);
+        expect(settled.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(size.zones * size.nodes + size.bikeMost);
+        expect(settled.at(-1)).toBeLessThanOrEqual(40);
+        expect(allAnswers(state)).toEqual(allAnswers(cloneState(state)));
+      }
+    });
+  });
+
   it("leaves the share of a step that applied a command reading the cells to the steps after it, on the same ready tick (#602)", () => {
     withSettlesPerTick(40, () => {
       /** The grid with an avenue added, eleven steps into its rebuild: past the start, the rows building a share a step. */

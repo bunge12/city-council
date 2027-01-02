@@ -89,6 +89,10 @@ export interface BikeWays {
   comfortBack: Float64Array;
   /** `modes.cycling.speed`, metres a second. */
   speed: number;
+  /** The hill curve, `modes.cycling.hill`, and the steepest grade at which it is still 0, so a flat segment skips it. */
+  grades: readonly number[];
+  penalties: readonly number[];
+  flat: number;
 }
 
 /** The bike's ways by road type for `roads`' types. */
@@ -107,26 +111,42 @@ export function bikeWaysOf(roads: HasRoadTypes): BikeWays {
       comfortBack[i] = comfortPenalty(t.bikeLaneBackward, t.speedKmh);
     }
   });
-  return { ridden, comfortForward, comfortBack, speed: cycling().speed.value };
+  const H = cycling().hill;
+  let flat = 0;
+  for (let i = 0; i < H.grades.length && (H.penalties[i] ?? 0) === 0; i++) flat = H.grades[i] ?? 0;
+  return { ridden, comfortForward, comfortBack, speed: cycling().speed.value, grades: H.grades, penalties: H.penalties, flat };
 }
 
 /**
- * Seconds riding segment `seg` of `roads`, from A to B or, with `back`, from
- * B to A, penalties in, or Infinity where a bike does not ride it that way.
+ * Seconds riding each segment of `roads` each way, penalties in, into
+ * `out`: from A to B at `2 * seg`, from B to A at `2 * seg + 1`, or Infinity
+ * where a bike does not ride it that way. One pass with the arrays in
+ * locals, as the rebuild's compaction reads it for every segment.
  */
-export function bikeSeconds(ways: BikeWays, roads: BikeRoads, seg: number, back: boolean): number {
-  if (((roads.segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || roads.segNetwork[seg] !== NETWORK_ROAD) return Infinity;
-  if (!rideableLevel(roads.segLevelA[seg] ?? 0) || !rideableLevel(roads.segLevelB[seg] ?? 0)) return Infinity;
-  const type = roads.segType[seg] ?? 0;
-  const r = ways.ridden[type] ?? 0;
-  if (r === 0 || (back && r === 2)) return Infinity;
-  const a = roads.segA[seg] ?? 0;
-  const b = roads.segB[seg] ?? 0;
-  const length = roads.segLength[seg] ?? 0;
-  const rise = back ? (roads.nodeHeight[a] ?? 0) - (roads.nodeHeight[b] ?? 0) : (roads.nodeHeight[b] ?? 0) - (roads.nodeHeight[a] ?? 0);
-  const hill = length > 0 ? hillPenalty(rise / length) : 0;
-  const comfort = back ? (ways.comfortBack[type] ?? 0) : (ways.comfortForward[type] ?? 0);
-  return (length / ways.speed) * (1 + comfort + hill);
+export function bikeRides(ways: BikeWays, roads: BikeRoads, out: Float64Array): void {
+  const { segType, segFlags, segNetwork, segLevelA, segLevelB, segA, segB, segLength, nodeHeight } = roads;
+  const { ridden, comfortForward, comfortBack, speed, grades, penalties, flat } = ways;
+  const alive = SEG_ALIVE;
+  const road = NETWORK_ROAD;
+  const n = segFlags.length;
+  out.fill(Infinity, 0, 2 * n);
+  for (let seg = 0; seg < n; seg++) {
+    // The type first: it turns away every highway and ramp in one read.
+    const type = segType[seg] ?? 0;
+    const r = ridden[type] ?? 0;
+    if (r === 0 || ((segFlags[seg] ?? 0) & alive) === 0 || segNetwork[seg] !== road) continue;
+    if (!rideableLevel(segLevelA[seg] ?? 0) || !rideableLevel(segLevelB[seg] ?? 0)) continue;
+    const length = segLength[seg] ?? 0;
+    const rise = (nodeHeight[segB[seg] ?? 0] ?? 0) - (nodeHeight[segA[seg] ?? 0] ?? 0);
+    // Over the grades where the curve is still 0 it reads 0, so most segments skip it. Downhill adds nothing.
+    const up = length > 0 ? rise / length : 0;
+    const down = -up;
+    const hillForward = up > flat ? onCurve(grades, penalties, up) : 0;
+    out[2 * seg] = (length / speed) * (1 + (comfortForward[type] ?? 0) + hillForward);
+    if (r === 2) continue;
+    const hillBack = down > flat ? onCurve(grades, penalties, down) : 0;
+    out[2 * seg + 1] = (length / speed) * (1 + (comfortBack[type] ?? 0) + hillBack);
+  }
 }
 
 /** The longest ride, in metres: `longestRideMetres`. */

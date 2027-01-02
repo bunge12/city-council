@@ -85,7 +85,7 @@ import type { SimState } from "./state";
 import { FORWARD, MORNING_PEAK, SPILL_STEPS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "./traffic/traffic";
 import { addJunctionLoad, addMainRoads } from "./traffic/junction-load";
 import { DerivedCache } from "./derived-cache";
-import { bikeSeconds, bikeWaysOf, longestRideMetres, longestRideSeconds } from "./traffic/cycling";
+import { bikeRides, bikeWaysOf, longestRideMetres, longestRideSeconds } from "./traffic/cycling";
 
 
 /** Travel zones on the map: one per 500 m chunk, numbered as chunks are. */
@@ -271,6 +271,8 @@ interface TravelTimes {
   bikeZoneOf: Int32Array;
   /** By node: a bike rides a segment ending there, for the bike sources. */
   bikeMark: Uint8Array;
+  /** Scratch: each segment's ride each way (`bikeRides`), kept between rebuilds. */
+  bikeRide: Float64Array;
   dist: Float64Array;
   /** The nodes a row's search reached, so the next row resets only those and not the whole of `dist` (#326). */
   reached: Int32Array;
@@ -328,6 +330,7 @@ function watched(net: RoadNetwork): TravelTimes {
       zoneOf: new Int32Array(0),
       bikeZoneOf: new Int32Array(0),
       bikeMark: new Uint8Array(0),
+      bikeRide: new Float64Array(0),
       dist: new Float64Array(0),
       reached: new Int32Array(0),
       stepSettled: 0,
@@ -497,38 +500,74 @@ function rebuildTicks(tt: TravelTimes, bikes: boolean): number {
 }
 
 /**
- * The most nodes the bike's rows settle (M6-11): a row settles no node
- * further from its source than the longest ride, penalties adding to a
- * ride and never taking away, so none in a zone more than `reach` zones
- * away across or along. For each zone a road reaches, the road nodes in
- * the square of zones `reach` around it, from a sum over the zones'
- * counts, so a step pays one pass over the zones whatever the size of the
- * roads. An upper bound, so the rows are done by the step before the ready
- * tick, as the car rows are (#326).
+ * The most nodes the bike's rows settle (M6-11). A row settles no node
+ * further from its source than the longest ride at the least a metre costs
+ * on the roads there are: each metre costs its time at the bike's speed
+ * times one plus the comfort penalty of its road type and a hill penalty of
+ * 0 or more, so the ride reaches no further than `longestRideMetres` over
+ * the least one plus comfort penalty of any type a bike rides that has a
+ * segment. With no protected lane anywhere that is about half the longest
+ * ride. For each zone a road reaches, the road nodes in the zones any part
+ * of which is that near any part of it, from sums along each row of zones,
+ * so a step pays a pass over the zones and one over the segments' types,
+ * whatever the size of the roads. An upper bound, so the rows are done by
+ * the step before the ready tick, as the car rows are (#326).
  */
 function bikeRowsMost(tt: TravelTimes): number {
+  const net = tt.net;
+  const ways = bikeWaysOf(net);
+  const { segType, segFlags, segNetwork } = net;
+  let least = Infinity;
+  const seen = new Uint8Array(256);
+  for (let seg = 0; seg < segFlags.length; seg++) {
+    if (((segFlags[seg] ?? 0) & SEG_ALIVE) === 0 || segNetwork[seg] !== NETWORK_ROAD) continue;
+    const type = segType[seg] ?? 0;
+    if (seen[type] === 1) continue;
+    seen[type] = 1;
+    const r = ways.ridden[type] ?? 0;
+    if (r === 0) continue;
+    const forward = ways.comfortForward[type] ?? 0;
+    const back = ways.comfortBack[type] ?? 0;
+    const comfort = r === 2 || forward < back ? forward : back;
+    if (comfort < least) least = comfort;
+  }
+  if (least === Infinity) return 0;
+  const reachMetres = longestRideMetres() / (1 + least);
   const side = CHUNKS_PER_SIDE;
-  const reach = Math.floor(longestRideMetres() / CHUNK_SIZE) + 1;
-  // Road nodes in zones up to column i and row j, at (j + 1) * (side + 1) + i + 1.
+  const size = CHUNK_SIZE;
+  const reach = Math.floor(reachMetres / size) + 1;
+  // Road nodes in zones up to column i of row j, at j * (side + 1) + i + 1.
   const w = side + 1;
-  const sum = new Float64Array(w * w);
+  const sum = new Float64Array(w * side);
   const counts = tt.zoneRoadNodes;
   for (let j = 0; j < side; j++) {
-    let row = 0;
-    for (let i = 0; i < side; i++) {
-      row += counts[j * side + i] ?? 0;
-      sum[(j + 1) * w + i + 1] = (sum[j * w + i + 1] ?? 0) + row;
+    for (let i = 0; i < side; i++) sum[j * w + i + 1] = (sum[j * w + i] ?? 0) + (counts[j * side + i] ?? 0);
+  }
+  // For each row offset, how many columns either way a zone that near may be.
+  const across = new Int32Array(reach + 1);
+  for (let dj = 0; dj <= reach; dj++) {
+    // Zones dj rows apart are at least dj - 1 zones apart along that way, as are zones di columns apart.
+    const gapZ = dj > 1 ? (dj - 1) * size : 0;
+    let half = -1;
+    for (let di = 0; di <= reach; di++) {
+      const gapX = di > 1 ? (di - 1) * size : 0;
+      if (gapX * gapX + gapZ * gapZ > reachMetres * reachMetres) break;
+      half = di;
     }
+    across[dj] = half;
   }
   let most = 0;
   for (let j = 0; j < side; j++) {
     for (let i = 0; i < side; i++) {
       if ((counts[j * side + i] ?? 0) === 0) continue;
-      const i0 = i - reach < 0 ? 0 : i - reach;
-      const j0 = j - reach < 0 ? 0 : j - reach;
-      const i1 = i + reach + 1 > side ? side : i + reach + 1;
-      const j1 = j + reach + 1 > side ? side : j + reach + 1;
-      most += (sum[j1 * w + i1] ?? 0) - (sum[j0 * w + i1] ?? 0) - (sum[j1 * w + i0] ?? 0) + (sum[j0 * w + i0] ?? 0);
+      for (let dj = -reach; dj <= reach; dj++) {
+        const row = j + dj;
+        const half = across[dj < 0 ? -dj : dj] ?? -1;
+        if (row < 0 || row >= side || half < 0) continue;
+        const i0 = i - half < 0 ? 0 : i - half;
+        const i1 = i + half + 1 > side ? side : i + half + 1;
+        most += (sum[row * w + i1] ?? 0) - (sum[row * w + i0] ?? 0);
+      }
     }
   }
   return most;
@@ -617,7 +656,9 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
   const time = tt.time;
   const bikeTime = tt.bikeTime;
   // The bike's seconds each way (M6-11), and the nodes a bike rides from.
-  const ways = bikeWaysOf(net);
+  tt.bikeRide = room(tt.bikeRide, 2 * segFlags.length, (k) => new Float64Array(k));
+  const bikeRide = tt.bikeRide;
+  bikeRides(bikeWaysOf(net), net, bikeRide);
   tt.bikeMark = room(tt.bikeMark, limit, (k) => new Uint8Array(k));
   const bikeMark = tt.bikeMark;
   bikeMark.fill(0, 0, limit);
@@ -642,7 +683,7 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
       cursor[outA] = e + 1;
       to[e] = inB;
       time[e] = (heldForward > 0 ? heldForward : forward) + (delay[nodeB] ?? 0);
-      const ride = bikeSeconds(ways, net, seg, false);
+      const ride = bikeRide[2 * seg] ?? Infinity;
       bikeTime[e] = ride;
       if (ride < Infinity) bikeMark[nodeA] = bikeMark[nodeB] = 1;
     }
@@ -652,7 +693,7 @@ function compact(tt: TravelTimes, sources: Int32Array, basis: Float32Array | nul
       cursor[outB] = e + 1;
       to[e] = inA;
       time[e] = (heldBack > 0 ? heldBack : back) + (delay[nodeA] ?? 0);
-      const ride = bikeSeconds(ways, net, seg, true);
+      const ride = bikeRide[2 * seg + 1] ?? Infinity;
       bikeTime[e] = ride;
       if (ride < Infinity) bikeMark[nodeA] = bikeMark[nodeB] = 1;
     }

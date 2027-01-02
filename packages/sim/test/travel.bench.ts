@@ -184,10 +184,11 @@ test("travel times between zones on the scale city", async ({ bench, annotate })
   };
   await annotate(JSON.stringify(report, null, 2), "travel times");
 
-  // The table is about 660 KB, two bytes a pair, rebuilt in place; the
-  // compacted graph and the search's scratch are kept between rebuilds.
-  expect(bytes.table).toBeLessThan(1 << 20);
-  expect(bytes.table + bytes.buffers).toBeLessThan(3 << 20);
+  // The table is about 1.3 MB, two bytes a pair, the car's rows and the
+  // bike's (M6-11), rebuilt in place; the compacted graph, with the bike's
+  // time on each edge, and the search's scratch are kept between rebuilds.
+  expect(bytes.table).toBeLessThan(3 << 19);
+  expect(bytes.table + bytes.buffers).toBeLessThan(4 << 20);
   for (const name of [
     "the step that applies one BuildRoad, the travel times left to rebuild",
     "the first step of the rebuild after it, which is left to the zoning cells",
