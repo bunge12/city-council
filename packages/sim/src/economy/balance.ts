@@ -5,7 +5,7 @@
 
 import balance from "../../balance/economy.json" with { type: "json" };
 import { isRecord, isShare, unknownKeys } from "../balance-fields";
-import { BUILDINGS_BALANCE, JOB_KINDS, type JobKind } from "../buildings/balance";
+import { JOB_KINDS, WIDEST_LOT, type JobKind } from "../buildings/balance";
 import { ROAD_BALANCE } from "../roads/balance";
 import { ZONING_BALANCE } from "../zoning/balance";
 
@@ -405,7 +405,7 @@ function landmarkProblems(value: unknown, toYear: number, list = "landmarks"): s
     }
     const width = entry["width"];
     const depth = entry["depth"];
-    if (!Number.isSafeInteger(width) || (width as number) < 1 || (width as number) > BUILDINGS_BALANCE.maxLotWidth) errors.push(`${at}.width must be a whole number of cells from 1 to ${BUILDINGS_BALANCE.maxLotWidth}`);
+    if (!Number.isSafeInteger(width) || (width as number) < 1 || (width as number) > WIDEST_LOT) errors.push(`${at}.width must be a whole number of cells from 1 to ${WIDEST_LOT}`);
     if (!Number.isSafeInteger(depth) || (depth as number) < 1 || (depth as number) > ZONING_BALANCE.zoneDepthCells) errors.push(`${at}.depth must be a whole number of cells from 1 to ${ZONING_BALANCE.zoneDepthCells}`);
     errors.push(...priceProblems(entry["price"], `${at}.price`, toYear));
     const space = entry["floorSpace"];

@@ -1080,6 +1080,8 @@ Each delta carries a copy of the totals and the yearly counts, plus any samples 
 
 The statistics panel (M3-16) opens from the top bar's Stats button or with P. It graphs one series at a time over 1, 10 or 100 game years, never reaching back before the city's first month, and any breakdown below the graph can take population's place on it. A series is one entry in a list in the client (`stat-series.ts`): a label, a colour, where its value and monthly history are read and how its numbers are written, so a later module adds a line by adding an entry. The panel reads the client's copy and changes nothing in state.
 
+How people travel (M6-19, #1073). A group of its own after Traffic lists the trips a day by car, bus, bike and on foot, all trips, and the bus riders, as the last landing counted them. A rider who changes lines counts on each, as in the line panel, so the riders can be more than the trips by bus. Any of the four puts one graph up with a line for each mode's share of the trips, 0% to 100%, and a legend with the shares now. It is the one graph with more than one line, since the shares only mean something beside each other. A month with no trips counted has no point, so a city saved before M6 shows nothing before its first landing. Each mode has one colour wherever a graph or an overlay tells them apart (`MODE_COLOURS`): car blue, bus red and bike green as their lanes are, on foot amber. The debug panel gives the trips out of the traffic zone under the cursor and their shares, for tuning.
+
 #### Balance check and the first tuning pass
 
 **`pnpm balance`** (M3-21, #192). `scripts/balance.mjs` runs each standard city in a Node process of its own, side by side, and prints one table per city with a line per game year: population, each bar's average over the year, how many times each bar changed sign as the top bar shows it, unemployment, jobs per resident, vacant and abandoned buildings, births, deaths, arrivals and departures, empty places in homes, the share of each zone's cells with no building, and the jobs by kind. The table goes to stdout and is the same on every run; how long each city took goes to stderr, about 5 to 30 s each on the development container. `--set file.path=value` changes one number for the run, in `buildings`, `demand`, `economy`, `landvalue`, `pops`, `progression`, `roads`, `time` or `traffic` (since #486), before the sim loads, so even a number read once at load, such as a type's `jobsPerCell`, takes it, and the sim's own checks see it. `--city` runs some of the cities, `--years` changes the ten. The runner, `packages/sim/test/balance/run.ts`, steps the sim in Node with no worker and no clock: Node 22's `--experimental-transform-types` runs the TypeScript as it stands, with a resolve hook (`scripts/ts-hook.mjs`) for the sources' imports without an extension. It is for reading, not a test: the scenario tests pin behaviour.
@@ -2555,7 +2557,7 @@ At honest prices a bike lane costs a tiny fraction of a rail line. That gives a 
 
 The Subway Builder table has no cycling weight. The cycling weight, the comfort penalties and the 5 km range are my starting guesses and need a source before balancing.
 
-The cycling overlay shows riders per segment and where the lane network has gaps.
+The cycling overlay shows where people ride from and to, by 250 m zone, and which roads have bike lanes, so a break in the lane network can be seen. This document first had it show riders by segment; "Cycling as built" says why it does not.
 
 #### Pedestrians
 
@@ -2675,14 +2677,25 @@ The overlay and the readouts came in #1071.
 
 #### Bus stations as built
 
-Bus stations came in #1079. Placing and drawing them is M6-24.
+Bus stations came in #1079. Placing and drawing them is #1080, below.
 
-- **A station is a building.** Each kind is in `busStations` in economy.json, beside the landmarks: a small station for 6 lines on a 4 by 4 lot and a large one for 12 on a 6 by 6 lot, each with a price, a floor space and an upkeep share, all placeholders. A station is a landmark's row in the building arrays with a station flag beside the landmark's, so everything that passes over a landmark passes over it. Unlike a landmark, a city may hold any number, and no unlock opens them. Its upkeep goes on the building upkeep line, and clearing it costs a landmark's clearing.
+- **A station is a building.** Each kind is in `busStations` in economy.json, beside the landmarks: a small station for 6 lines on a 4 by 4 lot and a large one for 12 on a 7 by 5 lot (6 by 6 until M6-24, whose twelve bays did not fit it), each with a price, a floor space and an upkeep share, all placeholders. A station is a landmark's row in the building arrays with a station flag beside the landmark's, so everything that passes over a landmark passes over it. Unlike a landmark, a city may hold any number, and no unlock opens them. Its upkeep goes on the building upkeep line, and clearing it costs a landmark's clearing.
 - **Its stop.** `PlaceBusStation` puts it on a free lot beside a ground road of kind road, as a landmark is placed, with a stop of its own on that road at the middle of the lot's front. The stop is a row in the stops table, flagged as a station's and naming the building, so every line command and the job treat it as a stop. It may stand within 100 m of a kerb stop. `RemoveStop` refuses it; `BulldozeBusStation` or the bulldozer clears the station and its stop together, out of every line through it.
 - **It goes with its road, and does not come back.** Removing the road under a station removes the building with its lot, and its stop with it, as any building goes. Buildings never come back, so that change cannot be undone, which is not what the M6-23 issue asked: it asked for an undo that put the station back. Taken on 31 December 2026 to keep the rule; an undo for stations can be added later.
 - **The cap.** A kerb stop takes at most `stops.mostLines`, four, and a station its kind's lines. `CreateLine` and `SetLineStops` refuse a stop that has them all. A line keeps a stop it has, so a city saved with more lines at a stop keeps them.
 - **In the job.** A station is one stop, so changing lines inside one costs the next line's wait and no walk. People walk to a station from `modes.bus.stationAccessMetres`, 600 m, where a kerb stop draws from 400 m. A bus dwells and turns at a station's stop as at a kerb stop: the line paths already leave a terminus either way.
 - **In state.** The stops gain the building of each station's stop (snapshot version 68, protocol version 63).
+
+Placing and drawing them came in #1080, in the client alone but for the large lot's size:
+
+- **The tool.** Station 6 and Station 12 stand beside the stop tool. The lot snaps to the side of the road the pointer is on, as City Hall's does, with a ghost of the building and its price, lot, lines and upkeep beside the pointer. A plan holds no stations, so the Plan switch does not hold the tool back. Neither has a key.
+- **The yard.** Six rows of bays lie along the road under canopies, with a hall behind them. A bus comes in by a lane at one end of its row and goes out by a lane at the other, so it never backs up. The small station has one bank of rows, the large one two. The theme gives the yard as a table (`Theme.stationYard`), and the buses are driven by the same table the model is built from.
+- **Buses inside.** The sim has a line call at the station's stop on the road. The client gives every line that calls a bay of its own and draws its buses off the road into it for their dwell, whether the line ends there or passes through. When more calls are made than there are bays, a line's second call shares its own.
+- **People.** Walkers who board or leave at a station walk to and from the hall's door, at Balanced and High.
+- **The line tool.** A click anywhere on a station adds its stop. A station, or a kerb stop, that has all its lines refuses another in the readout, before the click.
+- **The bulldozer.** A station is a target of its own, priced as the building it is, and its tag names its lines. A road's tag counts the stations it takes. A road that takes any building now says it can't be undone: it never could be, and the tag did not say so.
+- **The ground it serves.** The stop tint reaches 600 m round a station, as the job's walk does.
+- **The frame.** The scale town's frame budgets are measured with two small stations in view. Its blocks have no room for the large one, which the look lab's `station` scene draws.
 
 #### Pedestrians as built
 
@@ -2698,11 +2711,11 @@ Bus stations came in #1079. Placing and drawing them is M6-24.
 
 Each line's buses are due evenly spaced in time round its round, and until #1136 each was drawn exactly where its timetable had it. So buses of lines that share a stop or a road stood and drove inside each other, and through the cars. Artur asked that buses neither bunch up nor drive into one another, nor through traffic. This is the client's drawing: the sim's ride times, waits and riders do not change, and nothing goes back to it.
 
-- **Apart.** Each bus within 800 m of the point looked at holds the stretch of its path it may need to stop in, and drives only on what it holds. No two hold ground that overlaps. It holds a junction, or the turn round at a line's end, whole or not at all, so it never stops in the middle of one.
+- **Apart.** Each bus within 800 m of the point looked at holds the stretch of its path it may need to stop in, and drives only on what it holds. No two hold ground that overlaps. It holds a junction, a sharp bend, the way on or off a station's lot, or the turn round at a line's end, whole or not at all, so it never stops in the middle of one.
 - **Among the cars.** A bus keeps behind the cars ahead, waits for a green light, and at yield signs comes up to the junction before it takes it. Cars wait for a bus that holds a junction across their way. A bus the cars have kept waiting for 6 seconds gets its turn.
 - **Spread out.** A bus stays at a stop until six tenths of the average time between that stop's buses has passed since the last one left, for at most 12 seconds past its dwell. One held up makes up its time as it drives, and its line's others fall back toward it.
-- **More buses than a stop can take.** They stand there for less, down to 4 seconds, and past that their lines' rounds are drawn slower. Where the streets still hold fewer than there are, those with no room are not drawn until there is some, and one stuck behind others for 90 seconds is taken off and comes on again further along. The line panel's figures count every bus.
-- **Turning round.** A line that turns back at a stop does so 18 m past it, clear of a bus across the road.
+- **More buses than a stop can take.** They stand there for less, down to 4 seconds, and past that their lines' rounds are drawn slower. Where the streets still hold fewer than there are, those with no room are not drawn until there is some, and one that stands on its way for 90 seconds, or for 40 behind the same cars, is taken off and comes on again further along. The line panel's figures count every bus.
+- **Turning round.** A line that turns back at a stop does so 22 m past it, clear of a bus across the road.
 
 #### Fares and running cost (M6-12)
 
@@ -2724,6 +2737,7 @@ The bike joined the split in #1065 (M6-11).
 - **Times by zone, not a search a trip.** A search from every origin zone inside the assignment job cost about 480 ms more on the job's longest path on the 500,000 city, where the budget had under 150 to spare. On 2 January 2027 the project owner chose the spec's fallback: bike times come from the travel table's 500 m zones. The table gains a second block of rows, one search a travel zone from the rideable node nearest its middle, over the bike's costs and no further than `modes.cycling.longestRideMetres`, 5 km, at its weight. They are built with the car rows, in the same rebuild over ticks, and kept in the last whole table. A change that touches no road, such as a new building, rebuilds the car rows alone and keeps the bike rows. A city with no rideable road near a zone's middle has no bike source there and no bike trips from it. A change of roads gives the rebuild ticks for the bike rows too, bounded by the road nodes within the reach of the least a ride costs a metre on the roads there are: about half of 5 km with no protected lane anywhere. On the 500,000 city a street built takes the table 627 ticks to rebuild, from 514, the step that compacts the graph 4 ms, from 2, and the table 1.3 MB, from 0.67. The job's longest path does not change.
 - **In the split.** A pair in one travel zone, or closer than the longest walk, rides its straight line times the detour factor at the origin zone's pace a metre: the best of the eight neighbouring zones' bike rows, or the no-lane street pace where none reaches. A longer pair reads its travel zones' bike row. Each end adds `modes.cycling.endsSeconds`, 300 s, for the bike parked and fetched. The ride is weighed at `perceivedWeight`, 1.6, and fades out over the last `rideFadeMetres` to 5 km. A trip inside one traffic zone may ride, as it may walk.
 - **No cyclists per street.** With times by zone, the job knows where people ride from and to, not which streets they take, so no segment counts cyclists and cyclists add no road volume. The cycling overlay (M6-16) colours zones by their bike trips, its gap marks go, and the cyclists it draws follow the zone trips on ways the client finds, as its spec said for this fallback.
+- **The overlay (M6-16, #1070).** Its key is `;`. Every cell drawn takes the colour of its 250 m traffic zone by the bike trips a day that start or end in the zone, a trip inside it counted once, on one green scale by the log of the trips: 1 at the light end, 10,000 or more at the dark end, and grey for none. On the 50,000 and 500,000 cities, with no bike lanes, half the zones with any have under 20 and the busiest has 730 and 1,020. Cells under buildings are coloured too, as for the budget. With no cyclists by street there is no gap to mark, so the overlay shows the lane network itself instead: a road is blue in each direction that has a bike lane, darker for a protected one, and a road without one keeps its own colour. The lanes show as soon as they are built. The zones follow at the landing that reads the new travel times. Pointing at a zone with trips gives them, out and in, and pointing at a road gives what bike lanes it has each way. A tunnel counts as having none, since no bike rides one. Over a zone with no trips the building under the pointer speaks as usual.
 - **In state.** `bikeTrips`, last in state, holds each traffic zone's trips by bike a day, out and in. The travel table's last whole table and a rebuild in flight hold twice the rows and sources (snapshot version 70, protocol version 66). A city saved before gets bike rows that reach nothing until its next rebuild, and no trips by bike until the next landing.
 - **What it does.** The 50,000 city rides for about 5% of its trips with no bike lanes, and 32% with every road given protected lanes. In the commute town, bike lanes on the avenue put over a fifth of its trips on bikes, twenty times and more what the same avenue carries without them, and its morning cars fall by more than half. A pair 8 km apart is never offered the bike. M6-21 sets the levels.
 
@@ -2765,12 +2779,12 @@ The bike joined the split in #1065 (M6-11).
 - [ ] The cycling overlay and cyclists drawn
 - [x] The transit overlay and the readouts of a stop and a line
 - [ ] Following a rider onto a bus and off
-- [ ] Mode share in the statistics panel
+- [x] Mode share in the statistics panel
 - [ ] Sound: buses and street life
 - [ ] Balance runs, sources, and M5's traffic checks done again
 - [ ] Walkthrough
 - [x] Bus stations for 6 and 12 lines, and the cap on a kerb stop (M6-23, added on 30 December 2026)
-- [ ] Bus stations placed, drawn and bulldozed (M6-24)
+- [x] Bus stations placed, drawn and bulldozed (M6-24)
 - [x] A main road at a junction, which the other roads yield to (M6-25, added on 30 December 2026)
 
 ### M7 Rail transport

@@ -11,7 +11,7 @@
 import { buildingInfo, generateTerrain, heightAt, type SimState } from "../packages/sim/src/index";
 import { isSegment } from "../packages/sim/src/roads/network";
 import { CONSTRUCTION } from "../packages/client/src/render/config";
-import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, INTERCHANGE, MIXED_STREET, ROUNDABOUT, SEED, SIDE_LANES } from "./look-lab-city";
+import { BRIDGE, DOWNTOWN, FACTORY_STREET, FLYOVER, FLYOVER_STREET, GATE, HOUSE_STREET, INTERCHANGE, MIXED_STREET, ROUNDABOUT, SEED, SIDE_LANES, STATIONS } from "./look-lab-city";
 
 export type Vec3 = readonly [number, number, number];
 
@@ -64,7 +64,7 @@ function siteBuilding(state: SimState): number {
  * The lab city's scenes by name, in the order labCityScenes gives them. Each is a look lab test of its own at each
  * preset and backend (#711), named before the lab city is built.
  */
-export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district", "roundabout", "interchange", "side-lanes"] as const;
+export const LAB_CITY_SCENE_NAMES = ["downtown", "hall", "houses", "mixed", "factories", "site", "highway", "shore", "parts", "parts-near", "pullback", "district", "roundabout", "interchange", "side-lanes", "station"] as const;
 
 /** The lab city's scenes, each with its cameras. */
 export function labCityScenes(state: SimState): LabScene[] {
@@ -182,6 +182,14 @@ export function labCityScenes(state: SimState): LabScene[] {
       cameras: [
         camera("street", "From the south-west, 38 m up, along the three roads", SIDE_LANES.cross - 100, SIDE_LANES.roads[2].z + 32, 38, SIDE_LANES.cross - 45, SIDE_LANES.roads[1].z + 6),
         camera("junction", "Down over the bus lanes' junction from 75 m, where every lane stops at its edge", SIDE_LANES.cross - 18, SIDE_LANES.roads[1].z + 30, 75, SIDE_LANES.cross - 14, SIDE_LANES.roads[1].z + 4),
+      ],
+    },
+    {
+      name: "station",
+      about: "A bus station of each size on one street, with buses of the lines that start there in the bays (M6-24)",
+      cameras: [
+        camera("small", "From across the street, 30 m up, into the small station's yard", STATIONS.small + 24, STATIONS.z + 30, 30, STATIONS.small, STATIONS.z - 20),
+        camera("large", "From across the street, 45 m up, over the large station's two banks of bays", STATIONS.large + 20, STATIONS.z - 42, 45, STATIONS.large, STATIONS.z + 26),
       ],
     },
   ];

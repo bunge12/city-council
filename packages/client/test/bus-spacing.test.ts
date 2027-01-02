@@ -90,7 +90,7 @@ describe("buses of lines that share stops and cross", () => {
 });
 
 describe("fitRounds", () => {
-  const hop = (drive: number, dwell: number): HopRun => ({ start: 0, drive, total: drive + dwell, drawn: drive + dwell, to: 0, pieces: [], speeds: "" });
+  const hop = (drive: number, dwell: number): HopRun => ({ start: 0, drive, total: drive + dwell, drawn: drive + dwell, to: 0, pieces: [], leave: null, enter: null, speeds: "" });
   const line = (buses: number) => ({ buses, hops: [hop(40, 10), hop(40, 10)], stops: ["a", "b"] });
   const at = (buses: number) => fitRounds([line(buses)]).rounds[0] ?? expect.fail("no round");
 

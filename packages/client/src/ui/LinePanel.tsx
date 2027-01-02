@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
-import { LINES_BALANCE, LINE_NAME_LENGTH, formatMoneyFull, readLine, type CommandResult, type LineRow, type LineState } from "@city-council/sim";
+import { BUS_STATIONS, LINES_BALANCE, LINE_NAME_LENGTH, formatMoneyFull, readLine, type CommandResult, type LineRow, type LineState } from "@city-council/sim";
 import { shownRoadType } from "../protocol/road-types-shown";
 import { openStops, stopPoint } from "../tools/line-routes";
 import { formatDistance } from "../tools/route-tool";
@@ -70,11 +70,15 @@ function LineName({ line, send }: { line: LineEntry; send: Send }) {
   );
 }
 
-/** The road a stop stands on, by its type's name. */
+/** The road a stop stands on, by its type's name, or its bus station's name (M6-24). */
 function useStopRoads(line: LineEntry): string[] {
   const { mirror } = useServices();
   const state = mirror.state;
-  return line.open.map((id) => shownRoadType(state?.roads.segType[state.stops.seg[id] ?? -1] ?? -1)?.name ?? "Road");
+  const station = (id: number) => {
+    const info = mirror.building(state?.stops.building[id] ?? -1);
+    return info?.station ? BUS_STATIONS[info.type]?.name : undefined;
+  };
+  return line.open.map((id) => station(id) ?? shownRoadType(state?.roads.segType[state.stops.seg[id] ?? -1] ?? -1)?.name ?? "Road");
 }
 
 /** The line's stops in order: dragged by their handles, or moved with the arrow keys on one, and taken off the line. */

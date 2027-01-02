@@ -19,14 +19,15 @@
 //   it who is not on it yet, so a steady flow lets it in.
 // - What else is on the road counts too (`RoadAhead`): a bus takes no ground a
 //   car is on or cannot stop short of, takes a junction on green, and waits
-//   for the cars already on it and for people on a crossing. One that stands
-//   behind the same cars for `BUSES.carWait` seconds drives on, as a car does.
+//   for the cars already on it and for people on a crossing.
 // - Buses may still come to wait for each other in a ring, as two do that
 //   turn round at one stop from either side. Nothing on the road would end
 //   that, so after `BUSES.knotWait` seconds one of them is given up
 //   (`step`'s answer): buses.ts takes it off and brings it on again where
-//   there is room. So is one that stood behind others for `BUSES.mostWait`,
-//   as happens only where a few streets carry more buses than fit.
+//   there is room. So is one that stood behind the same cars for
+//   `BUSES.carWait`, which may wait for it to turn, and one that stood on its
+//   way for `BUSES.mostWait`, as where a few streets carry more buses than
+//   fit. Only the one the camera follows stays, and drives on past the cars.
 
 import { BUSES, CARS } from "../render/config";
 import type { CarPath, Crossing } from "../render/car-path";
@@ -80,6 +81,8 @@ export interface HeldJunction {
 const LEVEL = 3;
 /** Metres between the places along its path a bus is tried at. */
 const STEP = 1.5;
+/** The cosine of the most a bus that drives straight faces off its road. */
+const STRAIGHT = 0.999;
 /** The cells, in metres, that buses are looked up by. */
 const CELL = 20;
 
@@ -156,15 +159,30 @@ export function wholesOf(path: CarPath, length: number): Whole[] {
   if (known) return known;
   const half = length / 2;
   const all: Whole[] = path.crossings.map((c) => ({ from: c.line - half - BUSES.shortOfLine, to: c.exit + half }));
-  // A turn round: the path comes back the other way within `turnSpan` metres.
+  const heading = (m: number): number => poseAt(path, m).heading;
+  // A turn round, where the path comes back the other way within `turnSpan` metres, and a sharp bend: one at a corner
+  // of two roads, or on and off a bus station's lot, where a bus swings over the lane beside its own.
   const span = BUSES.turnSpan;
-  let turn: Whole | null = null;
-  for (let m = 0; m + span <= path.length; m += STEP) {
-    const [a, b] = [poseAt(path, m), poseAt(path, m + span)];
-    const back = Math.cos(a.heading - b.heading) < -0.7;
-    if (back && !turn) all.push((turn = { from: m, to: m + span }));
-    else if (back && turn) turn.to = m + span;
-    else turn = null;
+  const sharp = (most: number): Whole[] => {
+    const found: Whole[] = [];
+    for (let m = 0, last: Whole | null = null; m + span <= path.length; m += STEP) {
+      if (Math.cos(heading(m) - heading(m + span)) >= most) last = null;
+      else if (last) last.to = m + span;
+      else found.push((last = { from: m, to: m + span }));
+    }
+    // It is off it once it drives straight again, and may stand there behind one that waits to turn round from the other side.
+    for (const w of found) {
+      const out = heading(w.to);
+      while (w.to - STEP > w.from && Math.cos(heading(w.to - STEP) - out) > STRAIGHT) w.to -= STEP;
+    }
+    return found;
+  };
+  all.push(...sharp(-0.7));
+  for (const w of sharp(BUSES.sharpBend)) {
+    const into = heading(w.from);
+    while (w.from + STEP < w.to && Math.cos(heading(w.from + STEP) - into) > STRAIGHT) w.from += STEP;
+    // It waits half its length short of the bend, clear of one that swings round it the other way.
+    all.push({ from: Math.max(0, w.from - half), to: w.to });
   }
   all.sort((p, q) => p.from - q.from);
   const out: Whole[] = [];
@@ -220,6 +238,8 @@ interface Held {
   rate: number;
   /** Seconds it has stood waiting for others. */
   waited: number;
+  /** Seconds it has stood on its way, for whatever reason. */
+  idle: number;
   /** The bus that holds the ground it asked for last, or -1. */
   by: number;
   /** Its place in the order they ask in, 0 first. */
@@ -301,7 +321,7 @@ export class BusSpacing {
     // Not in a junction or a turn: it could not wait there for the way on.
     if (wholesOf(path, this.size.length).some((w) => metres > w.from && metres < w.to && w.to < path.length)) return false;
     if (this.holder(at, id, BUSES.minGap, 0) || this.road?.car(at, BUSES.minGap, at)) return false;
-    const h: Held = { id, path, metres, end: metres, at, ahead: [], rate: 1, waited: 0, by: -1, rank: 0, stuck: 0, heedless: 0, behindCar: false, refused: 0, claims: [], wants: null, tried: null };
+    const h: Held = { id, path, metres, end: metres, at, ahead: [], rate: 1, waited: 0, idle: 0, by: -1, rank: 0, stuck: 0, heedless: 0, behindCar: false, refused: 0, claims: [], wants: null, tried: null };
     this.held.set(id, h);
     this.enter(h);
     return true;
@@ -441,18 +461,19 @@ export class BusSpacing {
       h.rate = bus.standing ? 1 : Math.min(want, h.rate + (BUSES.accel * seconds) / Math.max(0.01, free));
       const still = want * free < 0.3;
       h.waited = h.by >= 0 && still ? h.waited + seconds : 0;
+      h.idle = still && !bus.standing ? h.idle + seconds : 0;
       h.stuck = h.behindCar && still ? h.stuck + seconds : 0;
       if (!still || h.refused === refused) h.refused = 0;
-      if (h.stuck > BUSES.carWait) h.heedless = h.metres + 2 * this.size.length;
+      if (h.stuck > BUSES.carWait && h.id === kept) h.heedless = h.metres + 2 * this.size.length;
     }
     const off: number[] = [];
     const rings = this.rings(kept);
     for (const { h } of order) {
-      if (h.waited < BUSES.knotWait) continue;
-      if (h.waited > BUSES.mostWait && h.id !== kept) {
+      if (h.id !== kept && (h.stuck > BUSES.carWait || h.idle > BUSES.mostWait)) {
         off.push(h.id);
         continue;
       }
+      if (h.waited < BUSES.knotWait) continue;
       // Of each ring one goes, the one with the lowest id.
       if (rings.get(h) === h.id) off.push(h.id);
     }

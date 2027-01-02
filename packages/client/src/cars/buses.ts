@@ -35,7 +35,7 @@
 import { BACKWARD, FORWARD, TRAFFIC_BALANCE, bridgeDeckLevel, freeFlowTime, hopIndices, hopRiders, isStop, linePathOf, lineRoundTrip, roadTypeOf, trafficSpill, trafficTime, type LinePathRow, type RoadNetwork, type Terrain } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { BUSES, BUS_COUNTS, BUS_STOPS, CARS, type Preset } from "../render/config";
-import { carPath, distanceAt, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
+import { carPath, distanceAt, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type OffRoad, type PathPiece } from "../render/car-path";
 import { junctionAt, liveRoadSegment, roadHeightAlong, type Junction, type RoadNet } from "../render/road-geometry";
 import { busOffset } from "../render/road-strips";
 import { zoomBand } from "../camera/zoom-band";
@@ -44,6 +44,7 @@ import { rayBoxDistance } from "../render/building-pick";
 import { BusSpacing, type HeldJunction, type SpacedBus } from "./bus-spacing";
 import { roadAhead, type BusRoadHost } from "./bus-road";
 import type { BusOnWay } from "./give-way";
+import { assignBays, callId, type BayCall, type BayWay, type StationSite } from "./station-bays";
 import { drawnSpeed, periodSeconds, type RoadObstacle } from "./traffic-cars";
 
 type SimState = Parameters<typeof trafficTime>[0];
@@ -55,6 +56,8 @@ export interface BusesHost {
   stopAt(id: number): { seg: number; t: number } | null;
   /** The cars, lights and people the buses look out for (#1136). None if left out. */
   road?: BusRoadHost;
+  /** The bus station stop `id` belongs to, where its buses stand in bays, or null for a stop at the kerb (M6-24). None if left out. */
+  stationAt?(id: number): StationSite | null;
 }
 
 export interface BusesView {
@@ -135,6 +138,9 @@ export interface HopRun {
   /** The place in the line's list of the stop it reaches. */
   to: number;
   pieces: PathPiece[];
+  /** Out of a bus station's bay at its start, and into one at its end (M6-24). */
+  leave: OffRoad | null;
+  enter: OffRoad | null;
   /** Its pieces' speeds as a key: a path laid out at others is laid out again. */
   speeds: string;
   /** Set once a road on it changed after its path was laid out: the path is driven as it is, up to `drawn`, and not laid out again. */
@@ -207,6 +213,15 @@ function driveSeconds(pieces: readonly PathPiece[]): number {
   return seconds + first / (2 * BUSES.accel) + last / (2 * BUSES.brake);
 }
 
+/** Seconds about to drive a way between a road and a bay, the road's lanes and sidewalk as `YARD_ROAD` metres of it. */
+function yardSeconds(way: OffRoad | null): number {
+  if (!way) return 0;
+  let metres = YARD_ROAD + way.round;
+  for (let i = 1; i < way.way.length; i++) metres += Math.hypot((way.way[i]?.x ?? 0) - (way.way[i - 1]?.x ?? 0), (way.way[i]?.z ?? 0) - (way.way[i - 1]?.z ?? 0));
+  return metres / way.speed;
+}
+const YARD_ROAD = 7;
+
 /** Metres along a segment `length` long a bus's middle stands with the stop drawn at `t`, driving toward node B or A. */
 export function standsAt(t: number, forward: boolean, length: number, busLength: number): number {
   const nose = BUS_STOPS.shelter.long / 2 + BUS_STOPS.sign.ahead + BUSES.pastSign;
@@ -219,7 +234,9 @@ export function standsAt(t: number, forward: boolean, length: number, busLength:
  * A line's round from its landed row (M6-14). `speed` is the real metres a
  * second a bus makes on an edge of its path, `2 * seg + dir`; `changed` tells
  * a segment changed since the row was routed; `stop` where along its segment
- * the stop at a place in the list is drawn.
+ * the stop at a place in the list is drawn. `bay` is the bay hop `h` ends in, which the next sets out from, or null
+ * where it ends at a kerb: a bus turns off its road into it and out of it again either way, so it never turns round
+ * on the road there.
  */
 export function lineRound(
   net: Pick<RoadNet, "segLength">,
@@ -229,16 +246,40 @@ export function lineRound(
   speed: (edge: number) => number,
   changed: (seg: number) => boolean,
   stop: (place: number) => number,
+  bay: (h: number) => BayWay | null = () => null,
 ): { hops: HopRun[]; round: number } {
   const places = hopIndices(row.stops.length, row.served, row.loop);
   const dwell = TRAFFIC_BALANCE.modes.bus.dwellSeconds.value;
   const hops: HopRun[] = [];
+  const n = row.hops.length;
+  const onSeg = (seg: number, s: number): number => Math.max(0, Math.min(net.segLength[seg] ?? 0, s));
+  /**
+   * Metres along its segment a bus stands at the kerb where hop `h` ends, and so where the next hop sets out. Past the
+   * stop, or short of it, where a station stands so close on the same road that the way out of its yard meets the road
+   * beyond the stop, or the way in leaves it before: a bus drives on and never back.
+   */
+  const kerb = (h: number): number => {
+    const path = row.hops[h]?.path ?? [];
+    const edge = path[path.length - 1] ?? 0;
+    const [seg, forward] = [edge >> 1, (edge & 1) === 0];
+    const dir = forward ? 1 : -1;
+    let s = standsAt(stop(places[h]?.[1] ?? 0), forward, net.segLength[seg] ?? 0, busLength);
+    const leave = path.length === 1 ? bay((h + n - 1) % n)?.leave(forward) : undefined;
+    if (leave) s = dir * Math.max(dir * s, dir * onSeg(seg, leave.at + dir * leave.round) + CARS.leastPiece);
+    const next = row.hops[(h + 1) % n]?.path ?? [];
+    const enter = next.length === 1 && next[0] === edge ? bay((h + 1) % n)?.enter(forward) : undefined;
+    if (enter) s = dir * Math.min(dir * s, dir * onSeg(seg, enter.at - dir * enter.round) - CARS.leastPiece);
+    return onSeg(seg, s);
+  };
   let start = 0;
   let gone = false;
   row.hops.forEach((hop, h) => {
     const [a, b] = places[h] ?? [0, 0];
     const pieces: PathPiece[] = [];
     const last = hop.path.length - 1;
+    const [out, into] = [bay((h + row.hops.length - 1) % row.hops.length), bay(h)];
+    let leave: OffRoad | null = null;
+    let enter: OffRoad | null = null;
     const before = row.hops[(h + row.hops.length - 1) % row.hops.length]?.path ?? [];
     for (let i = 0; i <= last && !gone; i++) {
       const edge = hop.path[i] ?? 0;
@@ -251,23 +292,40 @@ export function lineRound(
       const length = net.segLength[seg] ?? 0;
       const v = speed(edge);
       let from = forward ? 0 : length;
-      if (i === 0) {
-        from = standsAt(stop(a), forward, length, busLength);
+      const dir = forward ? 1 : -1;
+      const onRoad = (s: number): number => Math.max(0, Math.min(length, s));
+      if (i === 0 && out) {
+        leave = out.leave(forward);
+        from = onRoad(leave.at + dir * leave.round);
+      } else if (i === 0) {
+        // On from where the last hop stood.
+        from = before[before.length - 1] === edge ? kerb((h + n - 1) % n) : standsAt(stop(a), forward, length, busLength);
         // Where the last hop came in the other way the line turns back: on a little, and round.
         if (before[before.length - 1] === (edge ^ 1)) {
-          const stood = standsAt(stop(a), !forward, length, busLength);
+          const stood = kerb((h + n - 1) % n);
           from = Math.max(0, Math.min(length, stood + (forward ? -1 : 1) * BUSES.turnAhead));
           pieces.push({ seg, from: stood, to: from, speed: v });
         }
       }
-      pieces.push({ seg, from, to: i === last ? standsAt(stop(b), forward, length, busLength) : forward ? length : 0, speed: v });
+      let to = forward ? length : 0;
+      if (i === last && into) {
+        enter = into.enter(forward);
+        to = onRoad(enter.at - dir * enter.round);
+      } else if (i === last) to = kerb(h);
+      // Into a yard close by: straight from another's, or after a turn round, which is then made further on.
+      if (enter && i === last && (to - from) * dir < CARS.leastPiece) {
+        from = onRoad(to - dir * CARS.leastPiece);
+        const turn = i === 0 ? pieces[0] : undefined;
+        if (turn) turn.to = from;
+      }
+      pieces.push({ seg, from, to, speed: v });
     }
     const whole = !gone;
-    const drive = driveSeconds(pieces);
+    const drive = pieces.length > 0 ? driveSeconds(pieces) + yardSeconds(leave) + yardSeconds(enter) : 0;
     // Past a changed road the round keeps the time the landing gave the hop, so the buses before it stay spaced.
     const landed = (hop.time[period] ?? dwell) / CARS.carTimeScale;
     const total = whole ? drive + dwell / CARS.carTimeScale : Math.max(landed, drive);
-    hops.push({ start, drive, total, drawn: whole ? total : pieces.length > 0 ? drive : 0, to: b, pieces, speeds: pieces.map((p) => p.speed.toFixed(3)).join() });
+    hops.push({ start, drive, total, drawn: whole ? total : pieces.length > 0 ? drive : 0, to: b, pieces, leave, enter, speeds: pieces.map((p) => p.speed.toFixed(3)).join() });
     start += total;
   });
   return { hops, round: start };
@@ -378,6 +436,8 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
   let seen: readonly unknown[] = [];
   let seenSpeeds: readonly unknown[] = [];
   let roads = 0;
+  /** The bays the calls at the stations were given last (`assignBays`). */
+  const bayOf = new Map<string, number>();
   const junctions = new Map<number, Junction | null>();
   /** By stop and way: the seconds between its buses on average, and the clock when one last left. */
   let every = new Map<string, number>();
@@ -413,6 +473,22 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       return v;
     };
     const next = new Map<number, Run>();
+    const sites = new Map<number, StationSite | null>();
+    const siteOf = (id: number): StationSite | null => {
+      if (!sites.has(id)) sites.set(id, host.stationAt?.(id) ?? null);
+      return sites.get(id) ?? null;
+    };
+    // Each line's calls at the stations, so every line has a bay of its own.
+    const calls: BayCall[] = [];
+    for (let line = 0; line < state.lines.flags.length; line++) {
+      const row = (state.lines.buses[line] ?? 0) > 0 ? linePathOf(s, line) : null;
+      if (!row) continue;
+      hopIndices(row.stops.length, row.served, row.loop).forEach(([, b], hop) => {
+        const stop = row.stops[b] ?? -1;
+        if (hop < row.hops.length && siteOf(stop)?.seg === row.placeSeg[b]) calls.push({ line, made: row.made, hop, stop });
+      });
+    }
+    const bays = assignBays(calls, (stop) => siteOf(stop)?.bays.length ?? 0, bayOf);
     for (let line = 0; line < state.lines.flags.length; line++) {
       const buses = state.lines.buses[line] ?? 0;
       const row = buses > 0 ? linePathOf(s, line) : null;
@@ -428,7 +504,13 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       const was = runs.get(line);
       const same = was && was.made === row.made ? was : null;
       const cut = firstChanged(row, changed);
-      const stands = row.stops.map((_, place) => stop(place).toFixed(2)).join();
+      const places = hopIndices(row.stops.length, row.served, row.loop);
+      const bay = (h: number): BayWay | null => {
+        const k = bays.get(callId(line, h));
+        return k === undefined ? null : (siteOf(row.stops[places[h]?.[1] ?? -1] ?? -1)?.bays[k] ?? null);
+      };
+      const inBays = row.hops.map((_, h) => (bay(h) ? `${bays.get(callId(line, h))}@${siteOf(row.stops[places[h]?.[1] ?? -1] ?? -1)?.key}` : "")).join(";");
+      const stands = row.stops.map((_, place) => stop(place).toFixed(2)).join() + inBays;
       // Past a changed road the round takes the landing's times, so a line with one is worked out again at each.
       if (same && !allSpeeds && cut < 0 && same.cut < 0 && same.buses === buses && same.stands === stands && sameHops(same.row, row)) {
         same.colour = state.lines.colour[line] ?? 0;
@@ -443,7 +525,7 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
         next.set(line, same);
         continue;
       }
-      const { hops, round } = lineRound(net, row, period, busLength, speed, changed, stop);
+      const { hops, round } = lineRound(net, row, period, busLength, speed, changed, stop, bay);
       if (!(round > 0)) continue;
       const boxes = new Float64Array(hops.length * 4);
       const laid = hops.map((hop, h): Laid => {
@@ -463,7 +545,8 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       });
       const stops = hops.map((hop, h) => {
         const edge = row.hops[h]?.path.at(-1) ?? 0;
-        return `${row.stops[hop.to] ?? -1}:${edge}`;
+        // Each bay of a station is a place of its own.
+        return `${row.stops[hop.to] ?? -1}:${bays.get(callId(line, h)) ?? ""}:${edge}`;
       });
       next.set(line, { line, made: row.made, colour: state.lines.colour[line] ?? 0, buses, offset: 0, slip: new Float64Array(buses), stayed: new Float64Array(buses), round, hops, own: hops, stops, laid, boxes, row, cut, stands });
     }
@@ -527,7 +610,9 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       } else {
         // Never laid out, so only the part before the road will be. A turn round at its start is one piece more.
         hop.pieces = hop.pieces.slice(0, at === 0 ? 0 : at + hop.pieces.length - edges.length);
-        hop.drive = driveSeconds(hop.pieces);
+        if (at === 0) hop.leave = null;
+        hop.enter = null;
+        hop.drive = hop.pieces.length > 0 ? driveSeconds(hop.pieces) + yardSeconds(hop.leave) : 0;
         hop.drawn = hop.pieces.length > 0 ? Math.min(hop.drawn, hop.drive) : 0;
         laid.segs = hop.pieces.map((p) => p.seg).join();
       }
@@ -537,12 +622,13 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
   /** What hop `hop`'s path has to have been laid out for. A road built or taken away anywhere can move a junction it turns at. */
   const wanted = (hop: HopRun): string => {
     const [first, last] = [hop.pieces[0], hop.pieces[hop.pieces.length - 1]];
-    return `${roads}|${first?.from.toFixed(2)}|${last?.to.toFixed(2)}|${hop.speeds}`;
+    const end = (way: OffRoad | null): string => way?.way.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}`).join(" ") ?? "";
+    return `${roads}|${first?.from.toFixed(2)}|${last?.to.toFixed(2)}|${hop.speeds}|${end(hop.leave)}|${end(hop.enter)}`;
   };
 
   function layOut(net: RoadNet, terrain: Terrain, hop: HopRun): CarPath {
     const deck = bridgeDeckLevel(terrain.waterLevel);
-    return carPath(net, hop.pieces, (f) => roadHeightAlong(net, terrain, f, deck, undefined, (node) => junctionOf(net, node)), 0, { junction: (node) => junctionOf(net, node), accel: BUSES.accel, brake: BUSES.brake, offsetOf: busOffset });
+    return carPath(net, hop.pieces, (f) => roadHeightAlong(net, terrain, f, deck, undefined, (node) => junctionOf(net, node)), 0, { junction: (node) => junctionOf(net, node), accel: BUSES.accel, brake: BUSES.brake, offsetOf: busOffset, leave: hop.leave, enter: hop.enter });
   }
 
   const [front, back]: [CarPlace, CarPlace] = [
@@ -839,6 +925,7 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       spacing.clear();
       off.clear();
       shown.clear();
+      bayOf.clear();
       list = [];
       near = [];
       ways = [];

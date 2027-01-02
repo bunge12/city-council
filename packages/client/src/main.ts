@@ -1,5 +1,6 @@
 import {
   AssignedRoutes,
+  trafficZoneAt,
   LINE_IN_USE,
   isLine,
   linePathOf,
@@ -46,7 +47,12 @@ import {
   ZONING_BALANCE,
   trafficLoad,
   type Block,
+  BUS_STATIONS,
+  isStation,
+  isStationStop,
   isStop,
+  stationStopOf,
+  type BuildingState,
   type StopState,
   type BuildingGround,
   type BuildingInfo,
@@ -60,6 +66,7 @@ import {
 } from "@city-council/sim";
 import { Vector3 } from "three/webgpu";
 import { SimMirror, type MirrorUpdate } from "./protocol/mirror";
+import { bikeLanesOf } from "./protocol/bike-trips";
 import { headingDirection } from "./protocol/traffic-load";
 import { LOCAL_PLAYER_ID } from "./protocol/player";
 import { ClockClient } from "./protocol/clock";
@@ -78,7 +85,7 @@ import { loadSound, saveSound, type SoundSettings } from "./sound/settings";
 import { SaveClient, fetchCityFile, requestPersistence, takeLoadAddress, type PersistenceResult } from "./save/page";
 import { SAVES_CHANNEL, type LoadFileMessage, type SaveStatus } from "./save/channel";
 import { createCameraControls, type CameraControls } from "./camera/controls";
-import type { GroundHit } from "./camera/pick";
+import type { GroundHit, Ray } from "./camera/pick";
 import { createCameraRig, type CameraRig } from "./camera/rig";
 import { startPose } from "./camera/start-pose";
 import { createView, viewOptions, wantsWebGL, type View } from "./render/view";
@@ -125,9 +132,11 @@ import { TransitUse } from "./tools/transit-use";
 import { createTransitLayer, type TransitDrawing } from "./render/transit-layer";
 import { openLine } from "./ui/Transit";
 import { createStopAreaLayer, type StopPoint } from "./render/stop-areas";
+import { createStationGhostLayer, type StationGhost } from "./render/station-ghost";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
 import { allForward } from "./render/road-strips";
+import { StationToolController, type StationPreview } from "./tools/station-tool";
 import { LandmarkToolController, type LandmarkHover, type LandmarkPreview } from "./tools/landmark-tool";
 import { PlanDrafter } from "./tools/plan-mode";
 import { mountUi } from "./ui/App";
@@ -137,6 +146,7 @@ import type { Occupants, Stage } from "./ui/BuildingReadout";
 import {
   setBlockLabels,
   setBudgetHover,
+  setCyclingHover,
   setBuildingHover,
   useBuildingHover,
   setBulldozeHover,
@@ -147,7 +157,9 @@ import {
   setJunctionCard,
   setJunctionHover,
   setLandmarkHover,
+  setStationHover,
   setStopHover,
+  type StationOf,
   setStopToolHover,
   setTransitHover,
   setTransitStop,
@@ -179,13 +191,15 @@ import {
   type LineMark,
   type BusCard,
   type CarCard,
+  type CyclingHover,
   type StopRoad,
 } from "./ui/store";
-import { colouringOf, overlayAfterTool, showsCells } from "./ui/overlays";
+import { colouringOf, coloursRoads, overlayAfterTool, showsCells } from "./ui/overlays";
 import { busiestPairs, squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
 import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
+import { zoneModesText } from "./ui/mode-share";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { NORTH_AMERICAN } from "./theme/north-american";
@@ -193,6 +207,7 @@ import { createBuses, pickBus, ridersAboard, type Bus, type BusesReport } from "
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
 import { WALKER_IDS, WALK_ALL, WALK_TO_STOP, createWalkers, type Walker, type WalkersReport } from "./cars/walkers";
 import { WALKING_SPEED } from "./cars/walk-path";
+import { stationSite } from "./cars/station-bays";
 import { createStopSpots } from "./cars/stop-spots";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
@@ -546,13 +561,15 @@ const trafficCars = createTrafficCars({
 let drawnWalkers: () => number = () => 0;
 /** Where a stop is drawn, once the view is up. */
 let stopDrawnAt: View["stopPlace"] = () => null;
+/** The bus station stop `id` belongs to, or null (M6-24). */
+const stationAt = (id: number) => stationSite({ state: () => mirror.state, terrain: () => shownTerrain, building: (b) => mirror.building(b) }, id, (typeId) => NORTH_AMERICAN.stationYard(typeId));
 // The people on the sidewalks (M6-15): from the walks the sim gives for the zones in view, in the same period. They send nothing either.
 const walkers = createWalkers({
   state: () => mirror.state,
   terrain: () => shownTerrain,
   building: (id) => mirror.building(id),
   zoneWalks: (zones, period, count) => mirror.zoneWalks(zones, period, count),
-  ...createStopSpots(() => mirror.state, (id) => stopDrawnAt(id)),
+  ...createStopSpots(() => mirror.state, (id) => stopDrawnAt(id), (id) => stationAt(id)),
   cars: () => trafficCars.cars(),
   buses: () => buses.ways(),
   light: (node, seg, ahead) => trafficCars.light(node, seg, ahead),
@@ -566,6 +583,7 @@ const buses = createBuses({
   state: () => mirror.state,
   terrain: () => shownTerrain,
   stopAt: (id) => stopDrawnAt(id),
+  stationAt: (id) => stationAt(id),
   road: { cars: () => trafficCars.cars(), light: (node, seg, ahead) => trafficCars.light(node, seg, ahead), control: (node) => trafficCars.control(node), crossings: () => walkers.crossings() },
 }, NORTH_AMERICAN.bus.length, NORTH_AMERICAN.bus.width);
 buses.setPeriod(useUi.getState().trafficPeriod);
@@ -853,6 +871,15 @@ const landmarkTool = new LandmarkToolController({
   plan: (payload) => mirror.planLandmark(payload),
   send: (payload) => sendCommand("PlaceLandmark", payload),
 });
+const stationTool = new StationToolController({
+  get: () => useUi.getState(),
+  set: (patch) => useUi.setState(patch),
+  city: () => mirror.state,
+  // Its lot follows from the lots and its stop from the roads and the other stops.
+  version: () => cityVersion,
+  plan: (payload) => mirror.planBusStation(payload),
+  send: (payload) => sendCommand("PlaceBusStation", payload),
+});
 const stopTool = new StopToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -1015,6 +1042,7 @@ const services: AppServices = {
   zoneTool,
   landmarkTool,
   stopTool,
+  stationTool,
   lineTool,
   lineRoutes,
   transitUse,
@@ -1384,6 +1412,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     values: (shapes) => mirror.landValuesOfShapes(shapes),
     // Each cell's block's or open ground's net income a year, from the figures last worked out (issue M4-18).
     budget: (chunk, shapes) => mirror.budgetBytesOfShapes(chunk, shapes),
+    // Each cell's traffic zone's bike trips a day, as the last landing left them (M6-16).
+    cycling: (shapes) => mirror.cyclingBytesOfShapes(shapes),
   });
   // Buildings come from the mirror alone too: a snapshot draws them all,
   // nearest the camera first, and a delta the chunks it changed.
@@ -1453,6 +1483,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   let centreKey = "";
   /** The assignment land value's congestion and noise were last drawn from, its start tick, to see when one lands (M5-17). */
   let trafficFrom = -1;
+  /** The bike trips the cycling overlay's cells were last drawn from, to see when a landing replaces them (M6-16). */
+  let bikesDrawn: unknown = null;
   /**
    * The game day the budget overlay's figures were last worked out on, or
    * -1 for not since it was turned on (issue M4-18). They move as people
@@ -1479,7 +1511,10 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     // A landing that left the morning peak alone moves neither: land value reads the morning peak alone.
     const from = mirror.state?.traffic.from ?? -1;
     const morning = from !== trafficFrom && from >= 0 && mirror.state?.traffic.periodFrom[MORNING_PEAK] === from;
-    const moved = centre !== centreKey || morning;
+    const bikes = mirror.state?.bikeTrips ?? null;
+    const rode = bikes !== bikesDrawn && useUi.getState().overlay === "cycling";
+    bikesDrawn = bikes;
+    const moved = centre !== centreKey || morning || rode;
     centreKey = centre;
     trafficFrom = from;
     if (update.kind === "snapshot") {
@@ -1519,7 +1554,12 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     budgetDay = -1;
     refreshBudgets(true);
     view.setCellColouring(colouringOf(now.overlay));
-    view.setTrafficOverlay(now.overlay === "traffic");
+    // The two overlays that colour roads share the roads' texels, so the one coming on writes its own.
+    if (now.overlay === "cycling" || before.overlay === "cycling") {
+      trafficSeen = null;
+      showRoadColours();
+    }
+    view.setTrafficOverlay(coloursRoads(now.overlay));
     setCellsVisible(showsCells(now.overlay));
   });
   // The traffic colour on the roads (issue #482): each segment's step of the
@@ -1545,8 +1585,20 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     // And what the overlay's average took to take in the landing (M5.7-02), before the colours were written.
     document.body.dataset["trafficAverageMs"] = mirror.trafficAverageMs.toFixed(1);
   };
+  // The cycling overlay's colours on the roads that have bike lanes (M6-16), in the same texels.
+  const showBikeLanes = () => {
+    const written = mirror.bikeLaneColours(trafficScratch);
+    if (!written) return;
+    trafficScratch = written.colours;
+    view.setTraffic(written.colours, written.segments);
+  };
+  /** Writes the roads' colours for the overlay on: the bike lanes for cycling, and the traffic for any other, so it is there when its overlay comes on. */
+  const showRoadColours = () => {
+    if (useUi.getState().overlay === "cycling") showBikeLanes();
+    else showTraffic();
+  };
   useUi.subscribe((now, before) => {
-    if (now.trafficPeriod !== before.trafficPeriod) showTraffic();
+    if (now.trafficPeriod !== before.trafficPeriod) showRoadColours();
   });
   // Buildings under construction draw at the tick on screen (issue 136): the
   // mirror's, run on between deltas at the city's speed. `?noconstruction`
@@ -1566,7 +1618,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     const shown = showMap();
     showRoads(update);
     showStops();
-    showTraffic();
+    // The bike lanes change only with the roads.
+    if (useUi.getState().overlay !== "cycling" || update.kind === "snapshot" || update.roadSegs.length > 0) showRoadColours();
     showCells(update);
     showBuildings(update);
     if (shown) markReady(shown);
@@ -1595,7 +1648,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       const snapshot: MirrorUpdate = { kind: "snapshot" };
       showRoads(snapshot);
       showStops();
-      showTraffic();
+      showRoadColours();
       showCells(snapshot);
       showBuildings(snapshot);
       whole = true;
@@ -1621,7 +1674,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     drawFirst();
   }
   setCellsVisible(showsCells(useUi.getState().overlay));
-  view.setTrafficOverlay(useUi.getState().overlay === "traffic");
+  view.setTrafficOverlay(coloursRoads(useUi.getState().overlay));
   return view;
 });
 viewReady.catch((error: unknown) => {
@@ -1745,25 +1798,39 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const ground = rig.pickGround(p.x, p.y);
     return view.pickStop(rig.ray(p.x, p.y), ground ? ground.distance + 1 : Infinity);
   }
+  /** Building `id` if it is a bus station, or -1 (M6-24). */
+  const stationOf = (id: number): number => (id >= 0 && mirror.state && isStation(mirror.state.buildings as BuildingState, id) ? id : -1);
+  /** The bus station drawn under screen point `p` or whose lot `ground` is on, as its stop, or -1 (M6-24). */
+  function stationStopAt(p: { x: number; y: number }, ground: { x: number; z: number } | null): number {
+    if (useUi.getState().underground || !mirror.state) return -1;
+    const drawn = buildingAtPointer(p);
+    const id = stationOf(drawn >= 0 ? drawn : ground ? (mirror.buildingAt(ground.x, ground.z)?.id ?? -1) : -1);
+    return id < 0 ? -1 : stationStopOf(mirror.state.stops as StopState, id);
+  }
+  /** Whether a building stands along `ray` nearer than `limit`. A bus station does not: its lanes and its people are in the open under its canopies. */
+  const behindBuilding = (ray: Ray, limit: number): boolean => view.pickBuilding(ray, limit, (id) => stationOf(id) >= 0) >= 0;
   /** What the stop tool is over with the pointer at screen point `p` and `ground` under it. */
   const stopHoverAt = (ground: { x: number; z: number } | null, p: { x: number; y: number } | null): StopHover => ({ ground, segment: p ? segmentAt(p) : -1, deck: p ? segmentAt(p, -1, true) : -1 });
   /**
-   * What the line tool is over: the stop whose sign or shelter is under the pointer, or else the one nearest it on the
+   * What the line tool is over: the stop whose sign or shelter is under the pointer, the stop of the bus station there (M6-24), or else the one nearest it on the
    * ground within a few pixels, since from high up a sign is too small to point at. Not with the pointer on a raised deck,
    * where the ground behind it is another place.
    */
   const lineHoverAt = (ground: { x: number; y: number; z: number; distance: number } | null, p: { x: number; y: number } | null): LineHover => {
     const over = stopHoverAt(ground, p);
-    const drawn = p ? stopAtPointer(p) : -1;
+    const kerb = p ? stopAtPointer(p) : -1;
+    const drawn = kerb < 0 && p && (over.deck ?? -1) < 0 ? stationStopAt(p, ground) : kerb;
     const stops = mirror.state?.stops;
     if (drawn >= 0 || !ground || !stops || (over.deck ?? -1) >= 0) return { ...over, stop: drawn };
     return { ...over, stop: nearestStop(stops, ground.x, ground.z, Math.max(LINE_LOOK.catchMetres, LINE_LOOK.catchPx * metresPerPixel(ground))) };
   };
+  const notStation = (id: number): number => (stationOf(id) >= 0 ? -1 : id);
   /** How the bulldozer finds each kind at screen point `p`: a building and a bus stop by their boxes under the ray, a road in screen pixels. */
   const pickerAt =
     (p: { x: number; y: number }) =>
     (kind: BulldozeKind, prefer: number, decks: boolean): number =>
-      kind === "building" ? buildingAtPointer(p) : kind === "stop" ? stopAtPointer(p) : segmentAt(p, prefer, decks);
+      // A station is a kind of its own, and no building of the bulldozer's.
+      kind === "station" ? stationOf(buildingAtPointer(p)) : kind === "building" ? notStation(buildingAtPointer(p)) : kind === "stop" ? stopAtPointer(p) : segmentAt(p, prefer, decks);
   controls.onPick((hit) => {
     hooks.lastPick = hit;
     setViewReadout({ pick: metres(hit) });
@@ -1802,6 +1869,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (landmarkTool.active()) {
       const pointer = controls.pointer();
       landmarkTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 }, mirror.state?.budget.treasury ?? 0);
+      return;
+    }
+    if (stationTool.active()) {
+      const pointer = controls.pointer();
+      stationTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 }, mirror.state?.budget.treasury ?? 0);
       return;
     }
     if (stopTool.active()) {
@@ -2056,18 +2128,23 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const zoneLayer = createZonePreviewLayer(view.scene, () => hooks.terrain);
   // The landmark tool's lot, green or red, and a lot sent and not yet built (M4-17).
   const landmarkLayer = createZonePreviewLayer(view.scene, () => hooks.terrain, { name: "landmark", opacity: LANDMARK_PREVIEW.opacity, pendingOpacity: LANDMARK_PREVIEW.pendingOpacity });
-  const landmarkMarks = (p: LandmarkPreview, look: "live" | "pending"): ZoneMark[] => {
+  const landmarkMarks = (p: LandmarkPreview | StationPreview, look: "live" | "pending"): ZoneMark[] => {
     const colour = look === "pending" || (p.ok && p.refusal === null) ? LANDMARK_PREVIEW.ok : LANDMARK_PREVIEW.refused;
     return p.cells.map((c) => ({ corners: c.corners, colour }));
   };
+  // The bus station tool's building on its lot, and those sent and not yet built (M6-24).
+  const stationGhosts = createStationGhostLayer(view.scene, NORTH_AMERICAN, (x, z) => heightAt(hooks.terrain, x, z));
+  const stationGhost = (p: StationPreview, look: "live" | "pending"): StationGhost[] =>
+    p.corners === null ? [] : [{ station: p.station, corners: p.corners, look: look === "pending" ? "pending" : p.ok && p.refusal === null ? "ok" : "refused" }];
   // The bus stop tool's ghost, green or red, and the stops sent and not yet placed (M6-05).
   const stopGhosts = createStopGhostLayer(view.scene, (x, z) => heightAt(hooks.terrain, x, z));
   // The ground the stops serve, under them.
   const stopAreaLayer = createStopAreaLayer(view.scene, (x, z) => Math.max(heightAt(hooks.terrain, x, z), hooks.terrain.waterLevel));
   hooks.stopAreas = () => stopAreaLayer.counts();
+  const areaPoint = (s: StopState, id: number): StopPoint => ({ x: s.x[id] ?? 0, z: s.z[id] ?? 0, station: isStationStop(s, id) });
   const allStops = (): StopPoint[] => {
-    const s = mirror.state?.stops;
-    return s ? Array.from(s.flags.keys()).filter((id) => isStop(s as StopState, id)).map((id) => ({ x: s.x[id] ?? 0, z: s.z[id] ?? 0 })) : [];
+    const s = mirror.state?.stops as StopState | undefined;
+    return s ? Array.from(s.flags.keys()).filter((id) => isStop(s, id)).map((id) => areaPoint(s, id)) : [];
   };
   /** The ghost of a stop at `along` on segment `seg`, worked out again only when the place or the city does. */
   let ghostKey = "";
@@ -2091,6 +2168,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       sentStops.set(p, place);
     }
     return place;
+  };
+  /** The bus station stop `id` belongs to, for its readout, or null (M6-24). */
+  const stationReadout = (id: number): StationOf | null => {
+    const state = mirror.state;
+    if (!state || !isStationStop(state.stops as StopState, id)) return null;
+    const building = state.stops.building[id] ?? -1;
+    const kind = BUS_STATIONS[state.buildings.type[building] ?? -1];
+    return kind ? { kind: kind.id, name: kind.name, width: state.buildings.width[building] ?? 0, depth: state.buildings.depth[building] ?? 0, most: kind.lines } : null;
   };
   /** The road a stop stands on, for its readouts, or null. */
   const stopRoad = (seg: number): StopRoad | null => {
@@ -2253,7 +2338,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const key = ui.tool === null && pointer ? `${pointer.x},${pointer.y},${c.x},${c.y},${c.z},${rig.pose.yaw},${rig.pose.pitch},${worldVersion},${view.buildingFormVersion()},${view.stopShelters()},${ui.underground}` : "";
     if (key !== stopHoverKey) {
       stopHoverKey = key;
-      stopHovered = key === "" || !pointer ? -1 : stopAtPointer(pointer);
+      const kerb = key === "" || !pointer ? -1 : stopAtPointer(pointer);
+      // A bus station's building is its stop (M6-24).
+      stopHovered = key === "" || !pointer || kerb >= 0 ? kerb : stationStopAt(pointer, rig.pickGround(pointer.x, pointer.y));
     }
     return stopHovered;
   };
@@ -2496,14 +2583,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     return budgetHere;
   };
   let budgetFiguresSeen: unknown = null;
-  // The road under the pointer while the traffic overlay is on and no tool is (issue #482), picked again when the pointer or the camera moves or the roads change.
+  // The road under the pointer while an overlay that colours roads is on and no tool is (issue #482, M6-16), picked again when the pointer or the camera moves or the roads change.
   let trafficKey = "";
   let trafficSegUnder = -1;
-  const trafficUnder = (): number => {
+  const overlayRoadUnder = (): number => {
     const ui = useUi.getState();
     const pointer = controls.pointer();
     const p = view.camera.position;
-    const key = ui.overlay === "traffic" && ui.tool === null && pointer ? `${pointer.x},${pointer.y},${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${worldVersion},${ui.underground}` : "";
+    const key = coloursRoads(ui.overlay) && ui.tool === null && pointer ? `${pointer.x},${pointer.y},${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${worldVersion},${ui.underground}` : "";
     if (key !== trafficKey) {
       trafficKey = key;
       const seg = key === "" || !pointer ? -1 : segmentAt(pointer);
@@ -2511,6 +2598,27 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       trafficSegUnder = seg >= 0 && mirror.state && isRoadSegment(mirror.state.roads, seg) ? seg : -1;
     }
     return trafficSegUnder;
+  };
+  const trafficUnder = (): number => (useUi.getState().overlay === "traffic" ? overlayRoadUnder() : -1);
+  // The traffic zone and the road under the pointer while the cycling overlay is on (M6-16), or null over a zone nobody
+  // rides from or to with no road there, where the building under the pointer speaks as usual.
+  let cyclingRoad: CyclingHover["road"] = null;
+  let cyclingRoadKey = "";
+  const cyclingUnder = (cursor: { x: number; z: number } | null): Omit<CyclingHover, "x" | "y"> | null => {
+    const ui = useUi.getState();
+    const state = mirror.state;
+    const trips = ui.overlay === "cycling" && ui.tool === null && cursor && state ? mirror.zoneBikeTrips() : null;
+    if (!trips || !cursor || !state) return null;
+    const seg = overlayRoadUnder();
+    const key = `${seg},${worldVersion}`;
+    if (key !== cyclingRoadKey) {
+      cyclingRoadKey = key;
+      cyclingRoad = seg >= 0 ? { segment: seg, type: state.roads.segType[seg] ?? 0, lanes: bikeLanesOf(state, seg) } : null;
+    }
+    const zone = trafficZoneAt(cursor.x, cursor.z);
+    const from = trips.from[zone] ?? 0;
+    const to = trips.to[zone] ?? 0;
+    return from > 0 || to > 0 || cyclingRoad ? { from, to, road: cyclingRoad } : null;
   };
   // The traffic panel's question (issue #482): which pairs of zones cross its
   // segment in the period shown, asked of the sim worker, which has the pops.
@@ -3019,7 +3127,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (!car) return null;
     const c = view.camera.position;
     const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
-    return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
+    return behindBuilding(rig.ray(p.x, p.y), distance) ? null : car;
   }
   /** The bus drawn under screen point `p`, or null: not one behind a building or the ground, but for a bar, which is drawn over both. */
   function busAtPointer(p: { x: number; y: number }): Bus | null {
@@ -3028,7 +3136,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const ray = rig.ray(p.x, p.y);
       const ground = rig.pickGround(p.x, p.y);
       const hit = pickBus(ray, buses.buses(), NORTH_AMERICAN.bus, ground ? ground.distance + 1 : Infinity);
-      return hit && view.pickBuilding(ray, hit.distance) < 0 ? hit.bus : null;
+      return hit && !behindBuilding(ray, hit.distance) ? hit.bus : null;
     }
     if (bars === 0) return null;
     let best: Bus | null = null;
@@ -3079,7 +3187,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const w = walkers.pickAt(p.x, p.y, projectAhead);
     if (!w) return null;
     const c = view.camera.position;
-    return view.pickBuilding(rig.ray(p.x, p.y), Math.hypot(w.at.x - c.x, w.at.y - c.y, w.at.z - c.z)) >= 0 ? null : w;
+    return behindBuilding(rig.ray(p.x, p.y), Math.hypot(w.at.x - c.x, w.at.y - c.y, w.at.z - c.z)) ? null : w;
   }
   /** The walkers' frame (M6-15): moved on, asked for and drawn. */
   const walkersFrame = (seconds: number, moved: number): void => {
@@ -3295,15 +3403,20 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       `${zoneShown ? zonePreviewId : "-"}|${zonePendingNow.map((p) => p.id).join(",")}`,
     );
     document.body.dataset["zonePreview"] = zoneNow ? (zoneNow.ok ? String(zoneNow.cells.length) : "0") : "";
-    // The landmark tool: a lot sent, then the one under the pointer.
-    const landmarkHover: LandmarkHover = { ground: cursor, segment: landmarkTool.active() && pointerNow ? segmentAt(pointerNow) : -1 };
+    // The landmark tool: a lot sent, then the one under the pointer. The bus station tool's the same way (M6-24), with its building on it.
+    const landmarkHover: LandmarkHover = { ground: cursor, segment: (landmarkTool.active() || stationTool.active()) && pointerNow ? segmentAt(pointerNow) : -1 };
+    const stationNow = stationTool.active() ? stationTool.preview(landmarkHover, mirror.state?.budget.treasury ?? 0) : null;
+    const stationSent = useUi.getState().stationPending;
     const landmarkNow = landmarkTool.active() ? landmarkTool.preview(landmarkHover, mirror.state?.budget.treasury ?? 0) : null;
     const landmarkSent = useUi.getState().landmarkPending;
     landmarkLayer.show(
-      () => (landmarkNow ? landmarkMarks(landmarkNow, "live") : []),
-      () => landmarkSent.flatMap((p) => landmarkMarks(p.preview, "pending")),
-      `${previewId(landmarkNow)}|${landmarkSent.map((p) => p.id).join(",")}`,
+      () => [landmarkNow, stationNow].flatMap((p) => (p ? landmarkMarks(p, "live") : [])),
+      () => [...landmarkSent, ...stationSent].flatMap((p) => landmarkMarks(p.preview, "pending")),
+      `${previewId(landmarkNow)},${previewId(stationNow)}|${landmarkSent.map((p) => p.id).join(",")}|${stationSent.map((p) => p.id).join(",")}`,
     );
+    stationGhosts.show([...stationSent.flatMap((p) => stationGhost(p.preview, "pending")), ...(stationNow ? stationGhost(stationNow, "live") : [])], `${previewId(stationNow)}|${stationSent.map((p) => p.id).join(",")}`);
+    document.body.dataset["stationPreview"] = stationNow ? (stationNow.ok && stationNow.refusal === null ? "ok" : "refused") : "";
+    setStationHover(stationNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: stationNow } : null);
     document.body.dataset["landmarkPreview"] = landmarkNow ? (landmarkNow.ok && landmarkNow.refusal === null ? "ok" : "refused") : "";
     setLandmarkHover(landmarkNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: landmarkNow } : null);
     // The bus stop tool: the stops sent, then the one a click would place.
@@ -3430,7 +3543,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         ? { x: pointerNow.x, y: pointerNow.y, line: ribbonNow.line, name: lineNames.names[ribbonNow.line] ?? "", colour: lineNames.colour[ribbonNow.line] ?? 0, hop: ribbonNow.hop, perHour: ribbonNow.perHour, period: useUi.getState().trafficPeriod }
         : null,
     );
-    const under = land || budgetNow || trafficSeg >= 0 || transitNow ? null : buildingUnder(cursor);
+    // And while the cycling overlay is on, the zone and the road under it (M6-16).
+    const cyclingNow = cyclingUnder(cursor);
+    setCyclingHover(cyclingNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, ...cyclingNow } : null);
+    const under = land || budgetNow || trafficSeg >= 0 || transitNow || cyclingNow ? null : buildingUnder(cursor);
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;
     const plansNow = mirror.state?.plans;
@@ -3448,13 +3564,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
             : toolNow === "bulldoze"
               ? razeNow !== null
               : toolNow !== null;
-    const planItem = toolSpeaks || land || budgetNow || trafficSeg >= 0 || transitNow || !pointerNow ? null : planItemReadoutUnder(cursor);
+    const planItem = toolSpeaks || land || budgetNow || trafficSeg >= 0 || transitNow || cyclingNow || !pointerNow ? null : planItemReadoutUnder(cursor);
     const removesUnder = planItem?.kind === "removeBuilding" && under !== null && plansNow?.itemRef[planItem.item * ITEM_REF] === under.id;
     const planShown = planItem && (under === null || removesUnder) ? planItem : null;
     setPlanItemHover(planShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, readout: planShown } : null);
     document.body.dataset["planItemHover"] = planShown ? String(planShown.item) : "";
     // A bus stop's readout wins over all of them where its sign or shelter is under the pointer (M6-05).
-    const stopOver = discNow >= 0 ? discNow : land || budgetNow || trafficSeg >= 0 || planShown || ribbonNow ? -1 : stopUnder(pointerNow);
+    const stopOver = discNow >= 0 ? discNow : land || budgetNow || trafficSeg >= 0 || planShown || ribbonNow || cyclingNow ? -1 : stopUnder(pointerNow);
     const stopSeg = stopOver >= 0 ? (mirror.state?.stops.seg[stopOver] ?? -1) : -1;
     const stopOverRoad = stopRoad(stopSeg);
     const stopUse = stopOverRoad && mirror.state ? transitUse.stop(mirror.state, stopOver) : null;
@@ -3466,6 +3582,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
             stop: stopOver,
             segment: stopSeg,
             road: stopOverRoad,
+            station: stationReadout(stopOver),
             lines: mirror.state ? linesAt(mirror.state.lines, [stopOver]) : [],
             day: stopUse ? { on: sumOf(stopUse.on), off: sumOf(stopUse.off), change: sumOf(stopUse.change) } : null,
           }
@@ -3473,8 +3590,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     );
     document.body.dataset["stopHover"] = stopOverRoad ? String(stopOver) : "";
     const stops = mirror.state?.stops;
-    const servedFrom = stopOverRoad && stops ? { x: stops.x[stopOver] ?? 0, z: stops.z[stopOver] ?? 0 } : stopNow && stopLook === "ok" ? stopNow.spot : null;
-    stopAreaLayer.show(allStops, stopTool.active() ? `${stopsVersion}` : "", servedFrom);
+    const stationSpot = stationNow?.stop && stationNow.refusal === null ? { ...stationNow.stop, station: true } : null;
+    const servedFrom = stopOverRoad && stops ? areaPoint(stops as StopState, stopOver) : stopNow && stopLook === "ok" ? stopNow.spot : stationSpot;
+    stopAreaLayer.show(allStops, stopTool.active() || stationTool.active() ? `${stopsVersion}` : "", servedFrom);
     const underShown = planShown || stopOverRoad ? null : under;
     setBuildingHover(underShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: underShown, occupants: occupantsOf(underShown), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
     document.body.dataset["buildingHover"] = underShown ? String(underShown.id) : "";
@@ -3483,10 +3601,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       () => ({
         clear: lotsOf([...(liveClears?.clears?.ids ?? []), ...(gridClearsNow?.clears?.ids ?? []), ...(upgradeClearsNow?.clears?.ids ?? []), ...takes.ids]),
         pending: [...sent.flatMap(lotsWhenSent), ...stopPads(razePending.filter((p) => !p.plan).flatMap((p) => p.preview.stops))],
-        hover: stopOverRoad ? null : (under?.corners ?? null),
+        // A bus station under the pointer is marked as the building it is.
+        hover: stopOverRoad && !(under?.station ?? false) ? null : (under?.corners ?? null),
         bulldoze: [...lotsOf(razeShown?.buildings ?? []), ...stopPads(razeShown?.stops ?? [])],
       }),
-      `${previewId(liveClears)},${previewId(gridClearsNow)},${previewId(upgradeClearsNow)}|${sent.map(previewId).join(",")}|${stopOverRoad ? "-" : (under?.id ?? "-")}|${previewId(razeShown)}|${worldVersion}|${takes.ids.join(",")}`,
+      `${previewId(liveClears)},${previewId(gridClearsNow)},${previewId(upgradeClearsNow)}|${sent.map(previewId).join(",")}|${stopOverRoad && !(under?.station ?? false) ? "-" : (under?.id ?? "-")}|${previewId(razeShown)}|${worldVersion}|${takes.ids.join(",")}`,
     );
     // The debug route tool's route, under nothing else the tools draw.
     const route = useUi.getState().routeResult;
@@ -3541,6 +3660,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       camHeight: `${rig.heightAboveGround().toFixed(0)} m`,
       zoomBand: band,
       cursor: cursor ? metres(cursor) : "-",
+      zoneModes: ui.debugOpen && cursor && mirror.state ? zoneModesText(mirror.state.traffic.modeTrips, cursor.x, cursor.z) : "-",
     });
   });
   return hooks;
