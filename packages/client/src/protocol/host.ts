@@ -33,6 +33,7 @@ import {
   homeCommute,
   zoneWalking,
   zoneWalks,
+  pairRides,
   tripPops,
   tripPopsMany,
   type DroppedCommand,
@@ -579,6 +580,10 @@ export class SimHost {
       case "askZoneWalks":
         // Only the trips in and out of the zones in view, on the sim's own state, which it only reads (M6-15).
         this.send({ v: PROTOCOL_VERSION, type: "zoneWalks", id: message.id, tick: this.state.tick, result: zoneWalks(this.state, message.zones, message.period, message.count) });
+        return;
+      case "askPairRides":
+        // Only the riders on the pairs listed, on the sim's own state, which it only reads (M6-16).
+        this.send({ v: PROTOCOL_VERSION, type: "pairRides", id: message.id, tick: this.state.tick, result: pairRides(this.state, message.pairs, message.period, message.count) });
         return;
       case "deltaAck":
         // Only a delta that is out: one already counted, or never sent,
