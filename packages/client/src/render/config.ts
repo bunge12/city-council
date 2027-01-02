@@ -1603,8 +1603,8 @@ export const CYCLISTS = {
   /** The head's height, metres: what a click is measured to. */
   height: 1.75,
   pickPixels: 10,
-  /** Where a bike's way and another vehicle's cross in a junction: metres kept clear of the crossing point past their widths, the real seconds one must be past it before the other comes, and how far ahead of the junction they look. */
-  crossing: { clear: 0.5, seconds: 0.4, ahead: 20 },
+  /** Where a bike's way and another vehicle's cross in a junction: metres kept clear of the crossing point past their widths, the real seconds one must be past it before the other comes, and how far ahead of the junction they look. One that has waited `GIVE_WAY.mostWait` goes, but waits up to `standing` for one that stands on the point. */
+  crossing: { clear: 0.5, seconds: 0.4, ahead: 20, standing: 20 },
 } as const;
 
 /** A bike's model number, beside the cars' and trucks' `VEHICLE_MODELS`: it has no mesh in the car layer. */

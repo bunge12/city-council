@@ -3154,6 +3154,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       // The cars are decoration: a fault in them must not stop the frame. Every car goes, and the view is asked about again.
       console.error("cars:", error);
       trafficCars.reset();
+      // The cars' rules read the people on bikes, so the fault may be one of theirs.
+      cyclists.reset();
+      view.setCyclists([]);
       view.setCars([]);
       // After the reset, so the route and pins of a car now gone go with it.
       drawTrip();

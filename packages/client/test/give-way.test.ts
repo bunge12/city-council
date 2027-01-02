@@ -371,6 +371,28 @@ describe("bikes among the cars", () => {
     expect(waited).toBeGreaterThan(1);
   });
 
+  it("are waited for while they stand in the junction, past the longest a car gives way", () => {
+    const j = junctionOf("avenueBike");
+    const bikePath = j.ride(0, 2);
+    for (const to of [1, 3]) {
+      const carPathTo = j.drive(0, to, 10, 0.99);
+      const point = waysCross(bikePath, 0, 1e9, carPathTo, 0, 1e9);
+      if (!point) continue;
+      const bike = carOn(1, bikePath, point.p, BIKE_MODEL);
+      const car = carOn(2, carPathTo, (carPathTo.crossings[0]?.line ?? 0) - 15);
+      const dt = 1 / 30;
+      for (let n = 0; n < 30 * 15; n++) {
+        frame([car], [], [], null, n * dt, dt, [bike]);
+        // Held where it is, as by people on the far zebra.
+        bike.seconds = secondsAt(bikePath, point.p);
+        placeAt(bikePath, bike.seconds, bike.at);
+        expect(apart(bike, sizeOf(bike), car, sizeOf(car)), `after ${n * dt} s`).toBeGreaterThan(-0.05);
+      }
+      return;
+    }
+    throw new Error("no turn crosses the bike's way");
+  });
+
   it("are passed by a car on a street with no bike lane, and followed by a truck", () => {
     const j = junctionOf("street", 3);
     const bike = carOn(1, j.ride(0, 2), 30, BIKE_MODEL);

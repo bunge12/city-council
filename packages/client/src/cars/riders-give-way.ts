@@ -151,11 +151,11 @@ export function riderRules(cars: readonly Car[], riders: readonly Car[], stops: 
     if (n) group?.push(n);
   });
   const held = new Set<Car>();
-  const wait = (n: Near, c: Coming, forBus = false): void => {
+  const wait = (n: Near, c: Coming, other: Coming, forBus = false): void => {
     held.add(n.car);
     // A bus always moves on, so the wait for one is not cut short.
     if (forBus) n.car.yielded = 0;
-    else if ((n.car.yielded ?? 0) >= GIVE_WAY.mostWait) return;
+    else if ((n.car.yielded ?? 0) >= (other.to <= 0 ? CYCLISTS.crossing.standing : GIVE_WAY.mostWait)) return;
     const atLine = n.d + n.half <= n.x.line && n.stopping <= n.x.line - n.d - n.half;
     stops[n.k] = Math.min(stops[n.k] ?? Infinity, atLine ? n.x.line : c.stop);
   };
@@ -173,8 +173,8 @@ export function riderRules(cars: readonly Car[], riders: readonly Car[], stops: 
       const [bikeStops, otherStops] = [canStop(b, bike), canStop(o, other)];
       if ((clear && bikeStops && otherStops) || (!bikeStops && !otherStops)) continue;
       const turns = turnOf(b.car.path, b.x) - turnOf(o.car.path, o.x);
-      if (!otherStops || (bikeStops && turns > ALIKE)) wait(b, bike);
-      else wait(o, other);
+      if (!otherStops || (bikeStops && turns > ALIKE)) wait(b, bike, other);
+      else wait(o, other, bike);
     }
     for (const bus of buses) {
       const d = distanceAt(bus.path, bus.seconds);
@@ -188,7 +188,7 @@ export function riderRules(cars: readonly Car[], riders: readonly Car[], stops: 
       const after = (metres: number): number => (secondsAt(bus.path, d + metres) - bus.seconds) / bus.pace;
       const v = Math.max(SETS_OFF, b.v);
       if (c.past <= 0 || bike.past / v + GIVE_WAY.busRoom < after(c.to) || after(c.past) < bike.to / v) continue;
-      wait(b, bike, true);
+      wait(b, bike, c, true);
     }
   }
   for (const list of [cars, riders]) {

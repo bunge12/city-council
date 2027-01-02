@@ -1,12 +1,15 @@
 // The people on bikes (M6-16, #1070): which trips by bike they stand for,
 // how many are drawn, and where on the road they ride.
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ROAD_TYPES, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRIP_HOME, buildBikeGraph, buildingInfo, buildingTrafficZone, generateTerrain, pairRides, roadTypeIndex, type RoadNetwork, type RoadType, type SimState, type Terrain } from "@city-council/sim";
+import { ROAD_TYPES, TRAFFIC_ZONES, TRAFFIC_ZONES_PER_SIDE, TRIP_HOME, buildBikeGraph, buildingInfo, buildingTrafficZone, generateTerrain, pairRides, roadTypeIndex, segmentTrips, tripPopsMany, type RoadNetwork, type RoadType, type SimState, type Terrain } from "@city-council/sim";
 import { CYCLIST_IDS, createCyclists, pairsNear, rideMinutes, type Cyclists, type CyclistsHost } from "../src/cars/cyclists";
 import type { CrowdView } from "../src/cars/crowd";
 import { CYCLING_SPEED, RideFinder, bikeOffset } from "../src/cars/ride-path";
+import { createTrafficCars, halfLength } from "../src/cars/traffic-cars";
+import { halfWidth } from "../src/cars/vehicle";
+import { distanceAt } from "../src/render/car-path";
 import { WALKER_IDS } from "../src/cars/walkers";
-import { CYCLISTS, CYCLIST_COUNTS } from "../src/render/config";
+import { CAR_COUNTS, CYCLISTS, CYCLIST_COUNTS } from "../src/render/config";
 import { cyclistGeometry } from "../src/render/cyclist-meshes";
 import { segPath, type RoadNet } from "../src/render/road-geometry";
 import { sideLanes, stripsOf } from "../src/render/road-strips";
@@ -50,10 +53,11 @@ async function fill(c: Cyclists, view: CrowdView): Promise<void> {
 beforeEach(() => {
   const config = CYCLISTS as { spawnBudgetMs: number };
   const counts = CYCLIST_COUNTS.high as { share: number };
-  const was = [config.spawnBudgetMs, counts.share] as const;
+  const cars = CAR_COUNTS.high as { share: number };
+  const was = [config.spawnBudgetMs, counts.share, cars.share] as const;
   config.spawnBudgetMs = Infinity;
   counts.share = 1000;
-  return () => void ([config.spawnBudgetMs, counts.share] = was);
+  return () => void ([config.spawnBudgetMs, counts.share, cars.share] = was);
 });
 
 describe("the pairs of zones asked about", () => {
@@ -124,6 +128,76 @@ describe("the cyclists drawn", () => {
     expect((counts[1] ?? 0) / (counts[0] ?? 1)).toBeGreaterThan(1.3);
     expect((counts[1] ?? 0) / (counts[0] ?? 1)).toBeLessThan(3);
   });
+
+  it("fill a street up to the count though some find no room, as no more come in while the game is paused", async () => {
+    const h = host();
+    const ask = h.pairRides.bind(h);
+    h.pairRides = async (pairs, period, count) => {
+      const { tick, result } = await ask(pairs, period, count);
+      return { tick, result: result.ok ? { ...result, people: result.people * 20, each: result.each * 20, pop: result.pop.map((_, k) => k) } : result };
+    };
+    const c = createCyclists(h, 400);
+    await fill(c, { ...TOWN, running: false });
+    expect(c.report().target).toBeGreaterThan(40);
+    expect(c.riders().length).toBe(c.report().target);
+    for (const [i, r] of c.riders().entries()) for (const o of c.riders().slice(i + 1)) expect(Math.hypot(r.at.x - o.at.x, r.at.z - o.at.z)).toBeGreaterThan(0.5);
+  });
+
+  it("leave a road that changed under their way, and only they", async () => {
+    const c = createCyclists(host(), 400);
+    await fill(c, TOWN);
+    const before = c.riders().slice();
+    c.roadsChanged();
+    expect(c.riders()).toEqual(before);
+    const net = town.roads;
+    const seg = before[0]?.at.seg ?? -1;
+    const on = new Set(before.filter((r) => r.path.seg.some((s, i) => s === seg && (r.path.dist[i] ?? 0) >= distanceAt(r.path, r.seconds))).map((r) => r.id));
+    expect(on.size).toBeGreaterThan(0);
+    const type = net.segType[seg] ?? 0;
+    try {
+      net.segType[seg] = roadTypeIndex("avenue");
+      c.roadsChanged();
+      expect(c.riders().map((r) => r.id)).toEqual(before.filter((r) => !on.has(r.id)).map((r) => r.id));
+    } finally {
+      net.segType[seg] = type;
+    }
+  });
+
+  it("share the streets with the cars: nobody rides through one, and the cars keep coming", async () => {
+    // The town's traffic is light, so each car is drawn many times over.
+    (CAR_COUNTS.high as { share: number }).share = 30;
+    const c = createCyclists(host(), 400);
+    const cars = createTrafficCars({
+      state: () => town as never,
+      terrain: () => terrain,
+      building: (id) => buildingInfo(town, id),
+      segmentTrips: (segment, period) => Promise.resolve({ tick: town.tick, result: segmentTrips(town, segment, period) }),
+      tripPopsMany: (pairs, period, count) => Promise.resolve({ tick: town.tick, result: tripPopsMany(town, pairs, period, count) }),
+    });
+    const dt = 1 / 15;
+    let [frames, touching, slowed] = [0, 0, 0];
+    const seen = new Set<number>();
+    for (let n = 0; n < 15 * 90; n++) {
+      cars.update(dt, { ...TOWN, clock: dt, riders: c.riders() });
+      c.update(dt, { ...TOWN, clock: dt });
+      if (n % 5 === 0) await new Promise((done) => setTimeout(done, 0));
+      for (const car of cars.cars()) seen.add(car.id);
+      for (const r of c.riders()) {
+        frames++;
+        if (r.rate < 0.9) slowed++;
+        // A bike's middle inside a car's body.
+        for (const car of cars.cars()) {
+          const [dx, dz] = [r.at.x - car.at.x, r.at.z - car.at.z];
+          const [hx, hz] = [Math.cos(car.at.heading), Math.sin(car.at.heading)];
+          if (Math.abs(dx * hx + dz * hz) < halfLength(car.model) && Math.abs(dz * hx - dx * hz) < halfWidth(car.model)) touching++;
+        }
+      }
+    }
+    expect(frames).toBeGreaterThan(1000);
+    expect(seen.size).toBeGreaterThan(5);
+    expect(slowed).toBeGreaterThan(0);
+    expect(touching / frames).toBeLessThan(0.002);
+  }, 60_000);
 
   it("are none at Low or above the street band, and stand while the game is paused", async () => {
     for (const view of [{ ...TOWN, preset: "low" as const }, { ...TOWN, height: 900 }]) {

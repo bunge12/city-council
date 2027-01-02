@@ -342,10 +342,11 @@ export function createCrowd<S extends CrowdSource, R, M extends Member>(kind: Cr
     const metres = share * path.length;
     placeAt(path, secondsAt(path, metres), spot);
     if (Math.hypot(spot.x - view.x, spot.z - view.z) > config.viewRadius) return;
+    const shownAlready = !placing || (before && Math.hypot(spot.x - before.x, spot.z - before.z) <= config.viewRadius) || shownOf(s.pop) >= config.mostPerPop;
+    // One with no room where they would be is not counted, so the next one drawn takes the place on screen.
+    if (!shownAlready && !add(net, s, path, metres)) return;
     found++;
     foundOf.set(s.pop, n + 1);
-    if (!placing || (before && Math.hypot(spot.x - before.x, spot.z - before.z) <= config.viewRadius) || shownOf(s.pop) >= config.mostPerPop) return;
-    add(net, s, path, metres);
   }
 
   /** Brings one more in: from their own door when that is in view, or where their way comes into it. False when the trip tried gives none. */
