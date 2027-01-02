@@ -24,6 +24,7 @@ import type { UndoDelta } from "./undo";
 import type { TrafficDelta } from "./traffic/traffic";
 import type { SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal, ZoneWalking } from "./traffic/routes";
 import { TRIP_POPS_PAIRS_LIMIT } from "./traffic/routes";
+import { RIDE_PAIRS_LIMIT, type PairRides } from "./traffic/rides";
 import { WALK_ZONES_LIMIT, type ZoneWalks } from "./traffic/walks";
 import type { CellDelta } from "./zoning/delta";
 import type { StopState } from "./transit/stops";
@@ -31,9 +32,10 @@ import type { LineRow } from "./transit/lines";
 import type { LinePathState } from "./transit/line-paths";
 import type { BusTripState } from "./transit/bus-trips";
 import type { LineCrowdState } from "./transit/crowding";
+import type { BikeTripState } from "./traffic/cycling";
 
 /** Version of the message shapes below. Every message carries it as `v`. */
-export const PROTOCOL_VERSION = 65;
+export const PROTOCOL_VERSION = 67;
 
 // ---- Client to sim ----
 
@@ -158,7 +160,22 @@ export interface AskZoneWalksMessage {
   count: number;
 }
 
-export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage | AskHomeCommuteMessage | AskZoneWalkingMessage | AskZoneWalksMessage;
+/**
+ * Asks for up to `count` picks of the people riding a bike in period
+ * `period` on `pairs`, each an origin and a destination traffic zone, the
+ * sim's `pairRides` (M6-16, protocol version 67). `id` is the client's own,
+ * echoed in the answer.
+ */
+export interface AskPairRidesMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "askPairRides";
+  id: number;
+  pairs: [number, number][];
+  period: number;
+  count: number;
+}
+
+export type ToSimMessage = CommandMessage | RequestSnapshotMessage | DeltaAckMessage | RehearsePlanMessage | AskSegmentTripsMessage | AskTripPopsMessage | AskTripPopsManyMessage | AskHomeCommuteMessage | AskZoneWalkingMessage | AskZoneWalksMessage | AskPairRidesMessage;
 
 // ---- Sim to client ----
 
@@ -377,6 +394,12 @@ export interface DeltaMessage {
    */
   lineCrowds?: LineCrowdState;
   /**
+   * The trips by bike between zones (M6-11, protocol version 66), whole,
+   * when an assignment landed them since the last delta. Left out
+   * otherwise. The landing replaces them, so the host tells by reference.
+   */
+  bikeTrips?: BikeTripState;
+  /**
    * The commands still queued, the ones waiting for the cells to settle,
    * when the queue changed since the last delta. Left out otherwise: a
    * stroke can wait through many deltas.
@@ -515,7 +538,19 @@ export interface ZoneWalksMessage {
   result: ZoneWalks | TripQueryRefusal;
 }
 
-export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage | HomeCommuteMessage | ZoneWalkingMessage | ZoneWalksMessage;
+/**
+ * The answer to an `AskPairRidesMessage`: `pairRides` on the sim's state at
+ * `tick`, between two steps, or why it could not be asked.
+ */
+export interface PairRidesMessage {
+  v: typeof PROTOCOL_VERSION;
+  type: "pairRides";
+  id: number;
+  tick: number;
+  result: PairRides | TripQueryRefusal;
+}
+
+export type FromSimMessage = SnapshotMessage | DeltaMessage | CommandResultMessage | PlanRehearsalMessage | SegmentTripsMessage | TripPopsMessage | TripPopsManyMessage | HomeCommuteMessage | ZoneWalkingMessage | ZoneWalksMessage | PairRidesMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -614,6 +649,21 @@ export function parseToSimMessage(raw: unknown): ToSimMessage | string {
       // A list too long for the sim is passed on unread, for the sim to refuse in its answer.
       if (zones.length <= WALK_ZONES_LIMIT) for (let i = 0; i < zones.length; i++) if (typeof zones[i] !== "number") return "askZoneWalks must carry a list of traffic zones";
       return { v: PROTOCOL_VERSION, type: "askZoneWalks", id: raw.id as number, zones: zones as number[], period: raw.period, count: raw.count };
+    }
+    case "askPairRides": {
+      if (!Number.isSafeInteger(raw.id) || (raw.id as number) < 0) return "askPairRides must carry its id";
+      if (typeof raw.period !== "number" || typeof raw.count !== "number") return "askPairRides must carry a period and a count";
+      const bad = "askPairRides must carry a list of [origin, destination] pairs";
+      const pairs = raw.pairs;
+      if (!Array.isArray(pairs)) return bad;
+      // A list too long for the sim is passed on unread, for the sim to refuse in its answer.
+      if (pairs.length <= RIDE_PAIRS_LIMIT) {
+        for (let i = 0; i < pairs.length; i++) {
+          const p: unknown = pairs[i];
+          if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== "number" || typeof p[1] !== "number") return bad;
+        }
+      }
+      return { v: PROTOCOL_VERSION, type: "askPairRides", id: raw.id as number, pairs: pairs as [number, number][], period: raw.period, count: raw.count };
     }
     case "command": {
       const command = raw.command;

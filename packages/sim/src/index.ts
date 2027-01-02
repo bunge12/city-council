@@ -79,6 +79,8 @@ export { PERIODS, TRAFFIC_BALANCE } from "./traffic/balance";
 export { AssignedRoutes, LOAD_GOODS, LOAD_MATERIALS, NO_PLACE, TRIP_HOME, TRIP_POPS_LIMIT, TRIP_POPS_PAIRS_LIMIT, TRIP_SHOPPING, TRIP_TO_WORK, assignedRoute, checkZonePair, segmentTrips, tripPops, tripPopsMany, zoneWalking } from "./traffic/routes";
 export { SHOPPER_ORIGINS, WALKS_LIMIT, WALK_ZONES_LIMIT, zoneWalks } from "./traffic/walks";
 export type { ZoneWalks } from "./traffic/walks";
+export { RIDE_PAIRS_LIMIT, pairRides } from "./traffic/rides";
+export type { PairRides } from "./traffic/rides";
 export type { AssignedRoute, SegmentTrips, TripPops, TripPopsMany, TripQueryRefusal, ZoneWalking } from "./traffic/routes";
 export { MODES, MODE_SERIES, modeSample } from "./traffic/modes";
 export type { Mode, ModeSample, ModeSeries } from "./traffic/modes";
@@ -136,7 +138,9 @@ export type {
   AskZoneWalkingMessage,
   ZoneWalkingMessage,
   AskZoneWalksMessage,
+  AskPairRidesMessage,
   ZoneWalksMessage,
+  PairRidesMessage,
   PlanRehearsalMessage,
   RehearsePlanMessage,
   SegmentTripsMessage,
@@ -530,6 +534,7 @@ export {
   type LinePathState,
 } from "./transit/line-paths";
 export { checkBusTrips, createBusTrips, hopRiders, type BusTripState } from "./transit/bus-trips";
+export { bikeTrips, checkBikeTrips, createBikeTrips, type BikeTripState } from "./traffic/cycling";
 export { checkLineCrowds, createLineCrowds, lineCrowding, lineExtraWait, lineLoad, type LineCrowdState, type LineLoad } from "./transit/crowding";
 export { NO_COMPENSATION, applyExpropriationDelta, checkExpropriations, compensationFor, expropriationDelta, expropriationTicks } from "./economy/compensation";
 export type { Compensation, CountIn, Expropriation, ExpropriationDelta } from "./economy/compensation";

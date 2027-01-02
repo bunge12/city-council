@@ -172,20 +172,7 @@ export function zoneWalks(state: SimState, zones: readonly number[], period: num
     nextCommuter[p] = firstCommuter[at] ?? -1;
     firstCommuter[at] = p;
   }
-  const shopWorkers = new Float64Array(TRAFFIC_ZONES);
-  const firstShop = new Int32Array(TRAFFIC_ZONES).fill(-1);
-  const { flags: buildingFlags } = state.buildings;
-  const nextShop = new Int32Array(buildingFlags.length);
-  for (let id = buildingFlags.length - 1; id >= 0; id--) {
-    if ((working[id] ?? 0) <= 0 || SHOP[buildingType[id] ?? 0] !== 1 || ((buildingFlags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
-    const z = zoneOf[id] ?? NO_ZONE;
-    if (z === NO_ZONE) continue;
-    shopWorkers[z] = (shopWorkers[z] ?? 0) + (working[id] ?? 0);
-    nextShop[id] = firstShop[z] ?? -1;
-    firstShop[z] = id;
-  }
-  const shopZoneList: number[] = [];
-  for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopWorkers[z] ?? 0) > 0) shopZoneList.push(z);
+  const { shopWorkers, firstShop, nextShop, shopZoneList } = shopsByZone(state, working, zoneOf);
   const shopZones = shopZonesOf(shopZoneList, travelOf);
   const near = nearest(B.sparse.longestDriveSeconds.values.shopping, B.sparse.destinationsPerOrigin.value);
   const rate = [B.trips.shoppingPerHousehold.values.low, B.trips.shoppingPerHousehold.values.medium, B.trips.shoppingPerHousehold.values.high];
@@ -253,20 +240,8 @@ export function zoneWalks(state: SimState, zones: readonly number[], period: num
     if (shoppersFrom[z] === 1) shoppingFrom(z);
   }
 
-  // The picks, at even steps of people from a start drawn from the tick.
   const each = total / count;
-  const picks: number[] = [];
-  if (total > 0) {
-    let next = draw(period, zones.length, state.tick, SALT_STEP) * each;
-    let sum = 0;
-    for (let i = 0; i < people.length; i++) {
-      sum += people[i] ?? 0;
-      while (next <= sum && picks.length < count) {
-        picks.push(i);
-        next += each;
-      }
-    }
-  }
+  const picks = evenPicks(people, total, count, draw(period, zones.length, state.tick, SALT_STEP));
 
   const homeZone = (p: number): number => zoneOf[home[p] ?? 0] ?? NO_ZONE;
   const n = picks.length;
@@ -325,8 +300,44 @@ function nearestHomes(asked: readonly number[], atHome: Float64Array): number[] 
   return found.map((f) => f.z);
 }
 
+/** The shops with people working by zone: the people working in each zone's, a chain of them in ascending order, and the zones with any. */
+export function shopsByZone(state: SimState, working: Float64Array, zoneOf: Int32Array): { shopWorkers: Float64Array; firstShop: Int32Array; nextShop: Int32Array; shopZoneList: number[] } {
+  const shopWorkers = new Float64Array(TRAFFIC_ZONES);
+  const firstShop = new Int32Array(TRAFFIC_ZONES).fill(-1);
+  const { flags, type } = state.buildings;
+  const nextShop = new Int32Array(flags.length);
+  for (let id = flags.length - 1; id >= 0; id--) {
+    if ((working[id] ?? 0) <= 0 || SHOP[type[id] ?? 0] !== 1 || ((flags[id] ?? 0) & (BUILDING_ALIVE | BUILDING_LANDMARK)) !== BUILDING_ALIVE) continue;
+    const z = zoneOf[id] ?? NO_ZONE;
+    if (z === NO_ZONE) continue;
+    shopWorkers[z] = (shopWorkers[z] ?? 0) + (working[id] ?? 0);
+    nextShop[id] = firstShop[z] ?? -1;
+    firstShop[z] = id;
+  }
+  const shopZoneList: number[] = [];
+  for (let z = 0; z < TRAFFIC_ZONES; z++) if ((shopWorkers[z] ?? 0) > 0) shopZoneList.push(z);
+  return { shopWorkers, firstShop, nextShop, shopZoneList };
+}
+
+/** Up to `count` of the trips with `people` on them, `total` in all, by index, at even steps of people from a start `u` in (0, 1] of a step in. A trip of many may come more than once. */
+export function evenPicks(people: readonly number[], total: number, count: number, u: number): number[] {
+  const picks: number[] = [];
+  if (!(total > 0)) return picks;
+  const each = total / count;
+  let next = u * each;
+  let sum = 0;
+  for (let i = 0; i < people.length; i++) {
+    sum += people[i] ?? 0;
+    while (next <= sum && picks.length < count) {
+      picks.push(i);
+      next += each;
+    }
+  }
+  return picks;
+}
+
 /** One of the chain from `first` on through `next`, in proportion to `weight`, by `u` in (0, 1]; `NO_PLACE` for an empty chain. */
-function pickBy(first: number, next: Int32Array, weight: (id: number) => number, u: number): number {
+export function pickBy(first: number, next: Int32Array, weight: (id: number) => number, u: number): number {
   let sum = 0;
   for (let id = first; id >= 0; id = next[id] ?? -1) sum += weight(id);
   let left = u * sum;

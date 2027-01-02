@@ -20,7 +20,16 @@
 //   the rides at their weights, plus the fare turned into seconds by the
 //   band's value of time. Offered where a bus reaches.
 //
-// The bike joins in issue 11, as mode 2.
+// - The bike (M6-11): the ride's seconds between the zones, penalties in
+//   (cycling.ts), plus `endsSeconds`, at the cycling weight. Read from the
+//   travel table's bike rows (travel-times.ts) as the drive is read from
+//   its car rows, short rides included (`splitBikeSeconds`). Offered where
+//   the table's ride reaches, its weight falling in a straight line to
+//   nothing over the last `rideFadeMetres` of the longest ride, as the ride
+//   counts metres: its seconds at the bike's speed. Inside one traffic zone
+//   it rides `sameZoneWalkMetres`, as the walk does, so the share by bike
+//   has no step where a pair crosses into the next zone; `endsSeconds`
+//   keeps such a ride dearer than the walk.
 //
 // The drive's seconds come from the travel table, the morning peak's (M3,
 // congested since #479). A long drive reads it between the zones' travel
@@ -55,6 +64,7 @@ import { NONE } from "../roads/network";
 import { NO_ROUTE_SECONDS, TRAVEL_ZONES } from "../travel-times";
 import { TRAFFIC_BALANCE } from "./balance";
 import { STREET_SECONDS_PER_METRE, TRAFFIC_ZONES, type TrafficZones } from "./zones";
+import { streetRidePerMetre } from "./cycling";
 
 import { MODES, MODE_BUS, MODE_CYCLING, MODE_DRIVING, MODE_WALKING } from "./mode-list";
 
@@ -154,6 +164,8 @@ export interface ModeSplitter {
   travelSources: Int32Array;
   /** By travel zone: the seconds a metre of a short drive from it (`localPerMetreOf`). */
   localPerMetre: Float64Array;
+  /** By travel zone: the seconds a metre of a short ride from it (`bikePerMetreOf`), Infinity where no bike rides from it. */
+  bikePerMetre: Float64Array;
   /** By traffic zone: the parking search's seconds and price there. */
   parkSeconds: Float64Array;
   parkPrice: Float64Array;
@@ -180,7 +192,7 @@ export function modeSplitterOf(
     parkSeconds[z] = seconds;
     parkPrice[z] = price;
   }
-  return { zones, travelOf, travelTable: travel.travelTable, travelSources: travel.travelSources, localPerMetre: localPerMetreOf(travel, travel.nodeX, travel.nodeZ), parkSeconds, parkPrice, fare };
+  return { zones, travelOf, travelTable: travel.travelTable, travelSources: travel.travelSources, localPerMetre: localPerMetreOf(travel, travel.nodeX, travel.nodeZ), bikePerMetre: bikePerMetreOf(travel, travel.nodeX, travel.nodeZ), parkSeconds, parkPrice, fare };
 }
 
 /** The straight metres between the centres of zones `o` and `d`, `sameZoneWalkMetres` inside one zone. */
@@ -250,6 +262,70 @@ export function localPerMetreOf(travel: { travelTable: Uint16Array; travelSource
   return out;
 }
 
+/**
+ * The seconds the split reads for the ride from zone `o` to zone `d`,
+ * `metres` along the streets (M6-11), or `NOT_OFFERED`: from a travel zone
+ * no bike rides from, or past the table's longest ride. A ride as short as a trip walking is offered to goes its metres at
+ * its origin's seconds a metre (`bikePerMetre`), for the reason a short
+ * drive does; a longer one reads the travel table's bike row between the
+ * zones' travel zones.
+ */
+export function splitBikeSeconds(s: ModeSplitter, o: number, d: number, metres: number): number {
+  const a = s.travelOf[o] ?? 0;
+  const perMetre = s.bikePerMetre[a] ?? NOT_OFFERED;
+  if (!(perMetre < NOT_OFFERED)) return NOT_OFFERED;
+  const b = s.travelOf[d] ?? 0;
+  if (a === b || metres < M.longestWalkMetres.value) return metres * perMetre;
+  const t = s.travelTable[(TRAVEL_ZONE_COUNT + a) * TRAVEL_ZONE_COUNT + b] ?? NO_ROUTE;
+  return t === NO_ROUTE ? NOT_OFFERED : t;
+}
+
+/**
+ * By travel zone: the seconds a metre of a short ride from it (M6-11), the
+ * travel table's rides to the eight travel zones around it over the metres
+ * along the streets between their bike sources, so bike lanes and hills
+ * there count. Never quicker than the bike's speed on the flat, and a
+ * street's with no lane where the table has no ride to a neighbour.
+ * Infinity where the zone has no bike source, and everywhere for a table
+ * with no bike rows.
+ */
+export function bikePerMetreOf(travel: { travelTable: Uint16Array; travelSources: Int32Array }, nodeX: Float64Array, nodeZ: Float64Array): Float64Array {
+  const { travelTable, travelSources } = travel;
+  const Z = TRAVEL_ZONE_COUNT;
+  const out = new Float64Array(Z).fill(NOT_OFFERED);
+  if (travelSources.length < 2 * Z) return out;
+  const side = CHUNKS_PER_SIDE;
+  const detour = M.detourFactor.value;
+  const fastest = 1 / M.cycling.speed.value;
+  const street = streetRidePerMetre();
+  for (let a = 0; a < Z; a++) {
+    const from = travelSources[Z + a] ?? NO_NODE;
+    if (from === NO_NODE) continue;
+    const ax = a % side;
+    const az = Math.floor(a / side);
+    let seconds = 0;
+    let metres = 0;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bx = ax + dx;
+        const bz = az + dz;
+        if ((dx === 0 && dz === 0) || bx < 0 || bz < 0 || bx >= side || bz >= side) continue;
+        const b = bz * side + bx;
+        const to = travelSources[Z + b] ?? NO_NODE;
+        const t = to === NO_NODE ? NO_ROUTE : (travelTable[(Z + a) * Z + b] ?? NO_ROUTE);
+        if (t === NO_ROUTE) continue;
+        const ex = (nodeX[to] ?? 0) - (nodeX[from] ?? 0);
+        const ez = (nodeZ[to] ?? 0) - (nodeZ[from] ?? 0);
+        seconds += t;
+        metres += Math.sqrt(ex * ex + ez * ez) * detour;
+      }
+    }
+    const pace = metres > 0 ? seconds / metres : street;
+    out[a] = pace > fastest ? pace : fastest;
+  }
+  return out;
+}
+
 /** Scratch for `splitPair`'s costs and weights. */
 const COST = new Float64Array(MODE_COUNT);
 const SCALE = new Float64Array(MODE_COUNT);
@@ -261,8 +337,9 @@ const SCALE = new Float64Array(MODE_COUNT);
  * offered by distance alone: the caller asks only for pairs the travel table
  * joins (a commute's `joined`, shopping's nearest destinations). The bus is
  * offered where `busSeconds`, the bus search's perceived seconds for the
- * pair (M6-09), is given: the same shares `splitPairBandsWithBus` gives
- * the band.
+ * pair (M6-09), is given, and the bike where the travel table's ride
+ * reaches (`splitBikeSeconds`, M6-11): the same shares `splitPairModes`
+ * gives the band.
  */
 export function splitPair(s: ModeSplitter, o: number, d: number, band: number, out: Uint16Array, busSeconds = NOT_OFFERED): void {
   const W = M.perceivedWeight.values;
@@ -282,7 +359,30 @@ export function splitPair(s: ModeSplitter, o: number, d: number, band: number, o
     if (fade > 0 && metres > longest - fade) SCALE[MODE_WALKING] = (longest - metres) / fade;
   }
   if (busSeconds < NOT_OFFERED) COST[MODE_BUS] = busSeconds + s.fare * perDollar;
+  const bikeSeconds = splitBikeSeconds(s, o, d, metres);
+  const bike = bikeScale(bikeSeconds);
+  if (bike > 0) {
+    COST[MODE_CYCLING] = bikeCost(bikeSeconds);
+    SCALE[MODE_CYCLING] = bike;
+  }
   splitShares(COST, out, SCALE);
+}
+
+/** The perceived seconds of a ride of `seconds` (M6-11, `splitBikeSeconds`): the ride and its ends at the cycling weight. */
+export function bikeCost(seconds: number): number {
+  const C = M.cycling;
+  return C.perceivedWeight.value * (seconds + C.endsSeconds.value);
+}
+
+/** Cycling's weight in the split for a ride of `seconds` (M6-11): 1, falling to 0 over the last `rideFadeMetres` of the longest ride, 0 past it or where not offered. */
+export function bikeScale(seconds: number): number {
+  if (!(seconds < NOT_OFFERED)) return 0;
+  const C = M.cycling;
+  const metres = seconds * C.speed.value;
+  const longest = C.longestRideMetres.value;
+  if (metres >= longest) return 0;
+  const fade = C.rideFadeMetres.value;
+  return fade > 0 && metres > longest - fade ? (longest - metres) / fade : 1;
 }
 
 /**
@@ -385,8 +485,56 @@ export function splitPairBandsWithBus(s: ModeSplitter, o: number, d: number, bus
   }
 }
 
-/** Scratch for `splitPairBandsWithBus`. */
+/**
+ * `splitPair` for every wealth band at once with the bus and the bike
+ * offered too (M6-11): into `out`, by band, `MODES.length * band + mode`,
+ * in thousandths. `busSeconds` is the bus search's perceived seconds before
+ * the fare, `NOT_OFFERED` where it does not reach; the ride is the travel
+ * table's (`splitBikeSeconds`). With the bike not offered,
+ * `splitPairBandsWithBus`'s shares and none by bike.
+ */
+export function splitPairModes(s: ModeSplitter, o: number, d: number, busSeconds: number, out: Uint16Array): void {
+  const metres = straightMetres(s.zones, o, d) * M.detourFactor.value;
+  const bikeSeconds = splitBikeSeconds(s, o, d, metres);
+  const bike = bikeScale(bikeSeconds);
+  if (!(bike > 0)) {
+    splitPairBandsWithBus(s, o, d, busSeconds, BUS_BANDS);
+    for (let band = 0; band < WEALTH_BANDS; band++) {
+      const at = MODE_COUNT * band;
+      out[at + MODE_DRIVING] = BUS_BANDS[3 * band] ?? 0;
+      out[at + MODE_WALKING] = BUS_BANDS[3 * band + 1] ?? 0;
+      out[at + MODE_BUS] = BUS_BANDS[3 * band + 2] ?? 0;
+      out[at + MODE_CYCLING] = 0;
+    }
+    return;
+  }
+  const W = M.perceivedWeight.values;
+  const drive = splitDriveSeconds(s, o, d, metres);
+  const money = (metres * M.drivingCostPerKm.value) / 1000 + (s.parkPrice[d] ?? 0);
+  const timeCost = W.drivingCongested * drive + W.parking * (s.parkSeconds[d] ?? 0);
+  const longest = M.longestWalkMetres.value;
+  const fade = M.walkFadeMetres.value;
+  const fare = s.fare;
+  const v = M.valueOfTime.values;
+  const ride = bikeCost(bikeSeconds);
+  SCALE.fill(1);
+  if (metres < longest && fade > 0 && metres > longest - fade) SCALE[MODE_WALKING] = (longest - metres) / fade;
+  SCALE[MODE_CYCLING] = bike;
+  for (let band = 0; band < WEALTH_BANDS; band++) {
+    const perDollar = 3600 / (band === 2 ? v.high : band === 1 ? v.medium : v.low);
+    COST.fill(NOT_OFFERED);
+    COST[MODE_DRIVING] = timeCost + money * perDollar;
+    if (metres < longest) COST[MODE_WALKING] = (W.walking / M.walkingSpeed.value) * metres;
+    if (busSeconds < NOT_OFFERED) COST[MODE_BUS] = busSeconds + fare * perDollar;
+    COST[MODE_CYCLING] = ride;
+    splitShares(COST, SHARES, SCALE);
+    for (let m = 0; m < MODE_COUNT; m++) out[MODE_COUNT * band + m] = SHARES[m] ?? 0;
+  }
+}
+
+/** Scratch for `splitPairBandsWithBus` and `splitPairModes`. */
 const PAIR_BANDS = new Uint16Array(2 * 3);
+const BUS_BANDS = new Uint16Array(3 * 3);
 const SHARES = new Uint16Array(MODE_COUNT);
 
 /** The bands a pop's wealth can be in (pops.wealth). */
