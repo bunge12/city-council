@@ -59,7 +59,7 @@ import { FORWARD, ROUTED_PASSES, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PE
 import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair, type ModeSplitter } from "./modes";
 import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, householdsOf, modeSplitterFor, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, type TrafficZones } from "./zones";
-import { BusSearch, busNetworkOf } from "../transit/bus-trips";
+import { BusSearch, busNetworkOf, busRidesOn, type BusNetwork, type BusRidesBetween } from "../transit/bus-trips";
 import { lineExtraWaits } from "../transit/crowding";
 
 const P = TRAFFIC_PERIODS;
@@ -580,8 +580,24 @@ function checkCount(count: unknown): string | null {
  * Null where no line runs.
  */
 export function landedBusSearch(state: SimState, zones: TrafficZones): BusSearch | null {
-  const net = busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses, lineExtraWait: lineExtraWaits(state.lines, state.lineCrowds) }, state.linePaths, zones);
+  const net = landedBusNetwork(state, zones);
   return net ? new BusSearch(net) : null;
+}
+
+/**
+ * The buses a rider takes between two stops (M6-18), on the lines as they
+ * are now: what the client follows a rider by, asked of its own copy of the
+ * state. Null where no line runs. The network is built once here, so keep
+ * the answer until the lines, their paths, their crowds or the stops change.
+ */
+export function busRidesBetween(state: SimState): BusRidesBetween | null {
+  // From stop to stop no zone matters, so none is given any buildings.
+  const net = landedBusNetwork(state, { buildings: [], centreX: [], centreZ: [] });
+  return net ? busRidesOn(net) : null;
+}
+
+function landedBusNetwork(state: SimState, zones: Parameters<typeof busNetworkOf>[2]): BusNetwork | null {
+  return busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses, lineExtraWait: lineExtraWaits(state.lines, state.lineCrowds) }, state.linePaths, zones);
 }
 
 function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitter: ModeSplitter, bus: BusSearch | null, origins: readonly number[], destinations: readonly number[], period: number, count: number): TripPops[] {

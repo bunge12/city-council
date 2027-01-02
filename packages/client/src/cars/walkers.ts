@@ -18,20 +18,29 @@
 // comes in for each that arrives or leaves the view, from its own door, or
 // where its way comes into view.
 //
+// Someone on a trip by bus (M6-18) waits at the stop, facing the road, until
+// a drawn bus of their line stands there going their way, and is hidden once
+// aboard. The one the player follows, or whose card is open, rides on: they
+// are where their bus is until it stands at the stop they leave at, and then
+// walk to another line's stop or to where they are going. Anyone else is
+// taken off as they board. Which buses they ride is bus-rides.ts's to say.
+//
 // A way is found once for each walk (walk-path.ts), a few milliseconds of a
 // frame at most, and forgotten when the roads change.
 
 import { NO_PLACE, TRAFFIC_BALANCE, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, TRIP_HOME, WALK_ZONES_LIMIT, type BuildingInfo, type StopState, type Terrain, type TrafficState, type TripQueryRefusal, type ZoneWalks } from "@city-council/sim";
 import { zoomBand } from "../camera/zoom-band";
 import { distanceAt, placeAt, secondsAt, type CarPath, type CarPlace, type Crossing } from "../render/car-path";
-import { CARS, GIVE_WAY, WALKERS, WALKER_COUNTS, type Preset } from "../render/config";
+import { BUS_STOPS, CARS, GIVE_WAY, WALKERS, WALKER_COUNTS, type Preset } from "../render/config";
 import { junctionAt, liveRoadSegment, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import type { WalkerDraw } from "../render/walker-meshes";
 import type { ReadonlyDeep } from "../protocol/mirror";
+import { legsOf, walksToChange, type BusRides, type RideOn } from "./bus-rides";
+import type { Bus } from "./buses";
 import { walkOn, type BusOnWay, type FootCrossing } from "./give-way";
 import { generator } from "./pick";
 import { frontageOf, periodSeconds, segShape, type Car } from "./traffic-cars";
-import { WALKING_SPEED, WalkFinder, roughlyAt, walkPath, walkable, type Narrow, type WalkEnd, type WalkRoute } from "./walk-path";
+import { WALKING_SPEED, WalkFinder, roughlyAt, walkPath, walkable, type Narrow, type Side, type WalkEnd, type WalkRoute } from "./walk-path";
 
 /** Where a stop is drawn: along its segment, and whether it has a sign on each side of the road. */
 export interface StopSpot {
@@ -61,8 +70,20 @@ export interface WalkersHost {
   cars?(): readonly Car[];
   /** The ways of the buses on screen, which wait for nobody. */
   buses?(): readonly BusOnWay[];
+  /** The lines and their buses, for those who ride them (M6-18). Left out, a rider's walk ends at the stop. */
+  transit?: Transit;
   /** The light a road has at a junction `ahead` seconds from now, or null where there are none. */
   light?(node: number, seg: number, ahead: number): "green" | "amber" | "red" | null;
+}
+
+/** What a rider needs of the lines and the buses on screen (bus-rides.ts, buses.ts). */
+export interface Transit {
+  rides: BusRides;
+  /** The buses drawn, and bus `id` of them. */
+  buses(): readonly Bus[];
+  bus(id: number): Bus | null;
+  runs(id: number): boolean;
+  next(line: number, hop: number): number | null;
 }
 
 export interface WalkersView {
@@ -97,7 +118,13 @@ export interface Walk {
   part: number;
   /** The stop at the end of it that is not a building, or -1. */
   stop: number;
+  /** For a trip by bus, the stop it boards at first and the one it leaves at last, or -1. */
+  board: number;
+  leave: number;
 }
+
+/** What a rider is doing (M6-18). Someone on foot all the way is always on `walk`. */
+export type Stage = "walk" | "wait" | "ride";
 
 /** A person on screen. */
 export interface Walker extends Walk {
@@ -112,8 +139,19 @@ export interface Walker extends Walk {
   at: CarPlace;
   /** Their place among those waiting at the kerb, 0 the nearest it, or -1 while they walk. */
   waiting: number;
-  /** Whether they stand, at the kerb or part way over. */
+  /** Whether they stand, at the kerb, part way over or at a stop. */
   stands: boolean;
+  /** Walking, at a stop or aboard a bus, where `at` is the bus. */
+  stage: Stage;
+  /** The buses still to ride, the one waited for or ridden first. */
+  rides: readonly RideOn[];
+  /** Which leg of the trip they are on, from 1, and how many it has: waiting is part of the ride. */
+  leg: number;
+  legs: number;
+  /** The bus they are aboard, or -1. */
+  bus: number;
+  /** Counts the times they boarded or left a bus. */
+  moves: number;
 }
 
 /** Walkers' ids start here, so they never meet a car's. */
@@ -146,6 +184,8 @@ export interface Walkers {
   followed(): number | null;
   /** Keeps `id` walking wherever the camera goes, or none. */
   keep(id: number | null): void;
+  /** The bus the followed or kept one rides or waits for, to draw whatever the preset's cap, or null. */
+  busWanted(): number | null;
   /** The followed or kept one that arrived since the last call, or null. */
   takeArrived(): Walker | null;
   setPeriod(period: number): void;
@@ -181,9 +221,9 @@ export function walksOf(answer: ZoneWalks): Walk[] {
     const of = { pop: answer.pop[k] ?? 0, size: answer.size[k] ?? 0, trip: answer.trip[k] ?? 0, home: answer.home[k] ?? NO_PLACE, place: answer.place[k] ?? NO_PLACE };
     if (of.home === NO_PLACE || of.place === NO_PLACE) continue;
     const [board, leave] = [answer.board[k] ?? -1, answer.leave[k] ?? -1];
-    if (board < 0 && leave < 0) out.push({ ...of, part: WALK_ALL, stop: -1 });
-    if (board >= 0) out.push({ ...of, part: WALK_TO_STOP, stop: board });
-    if (leave >= 0) out.push({ ...of, part: WALK_FROM_STOP, stop: leave });
+    if (board < 0 && leave < 0) out.push({ ...of, part: WALK_ALL, stop: -1, board, leave });
+    if (board >= 0) out.push({ ...of, part: WALK_TO_STOP, stop: board, board, leave });
+    if (leave >= 0) out.push({ ...of, part: WALK_FROM_STOP, stop: leave, board, leave });
   }
   return out;
 }
@@ -200,8 +240,17 @@ interface Source extends Walk {
   to: WalkEnd;
   /** People it shows at once: those it has out by the straight line between its ends, `share` times over, and no more than are on it. */
   shows: number;
+  /** The buses the whole trip rides, once looked for. */
+  rides?: readonly RideOn[];
   /** Undefined until looked for, null where no sidewalks join its ends. */
   route?: WalkRoute | null;
+}
+
+/** Someone's place at a side of a stop: the stop and side as a key, their place from the front door, and the heading that faces the road there. */
+interface QueuePlace {
+  key: number;
+  place: number;
+  facing: number;
 }
 
 export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
@@ -216,6 +265,10 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
   const junctions = new Map<number, Junction | null>();
   /** By walker, the shapes of the roads its path was laid out on. */
   const shapes = new WeakMap<Walker, Map<number, string>>();
+  /** By walker, for one on the way to a stop or waiting at it: the stop and side, as a key, their place from the front door, and the way to face there. */
+  const places = new WeakMap<Walker, QueuePlace>();
+  /** By rider, the lines as their buses were last worked out on (`BusRides.version`). */
+  const plannedOn = new WeakMap<Walker, number>();
 
   let sources: Source[] = [];
   /** The running sum of `shows` over `sources`. */
@@ -282,6 +335,24 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     }
     const c = f.frame(along);
     return { seg: b.firstSeg, side: (door.x - c.x) * c.nx + (door.z - c.z) * c.nz >= 0 ? 1 : -1, along, door };
+  }
+
+  /** Metres along the road that place `place` at a stop drawn at `along` is, on the side the buses call at: 0 at the sign, where the front door is. */
+  function queueAt(net: RoadNet, seg: number, along: number, side: Side, place: number): number {
+    const front = BUS_STOPS.shelter.long / 2 + BUS_STOPS.sign.ahead;
+    const length = net.segLength[seg] ?? 0;
+    return Math.max(Math.min(1, length / 2), Math.min(Math.max(length - 1, length / 2), along + side * (front - place * WALKERS.queue.spacing)));
+  }
+  const queueKey = (stop: number, side: Side | 0): number => stop * 3 + side + 1;
+  /** The first place at the stop no one has, whether they wait or are on their way; past the last, one of those at random. */
+  function freePlace(key: number): number {
+    const taken = new Set<number>();
+    for (const w of list) {
+      const p = places.get(w);
+      if (p?.key === key && w.stage !== "ride") taken.add(p.place);
+    }
+    for (let k = 0; k < WALKERS.queue.most; k++) if (!taken.has(k)) return k;
+    return Math.floor(random() * WALKERS.queue.most);
   }
 
   /** The sources of `walks`: those whose ends stand and that may pass within the view at (x, z). */
@@ -372,12 +443,24 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
   }
 
   function routeOf(net: RoadNet, s: Source): WalkRoute | null {
-    if (s.route === undefined) s.route = finder.find(net, s.from, s.to);
+    if (s.route !== undefined) return s.route;
+    s.rides = s.board >= 0 ? (host.transit?.rides.between(s.board, s.leave) ?? []) : [];
+    const [first, last] = [s.rides[0], s.rides[s.rides.length - 1]];
+    // To the side the bus calls at, or from it. Where the sidewalks do not lead there, from whichever side they do.
+    if (first && last) {
+      if (s.part === WALK_TO_STOP) s.to.side = first.boardSide;
+      else Object.assign(s.from, { side: last.leaveSide, along: queueAt(net, s.from.seg, s.from.along, last.leaveSide, 0) });
+    }
+    s.route = finder.find(net, s.from, s.to);
+    if (!s.route && first) {
+      (s.part === WALK_TO_STOP ? s.to : s.from).side = 0;
+      s.route = finder.find(net, s.from, s.to);
+    }
     return s.route;
   }
 
-  function pathOf(net: RoadNet, terrain: Terrain, s: Source, route: WalkRoute): CarPath {
-    return walkPath(net, terrain, route, s.from, s.to, {
+  function layOut(net: RoadNet, terrain: Terrain, route: WalkRoute, from: WalkEnd, to: WalkEnd): CarPath {
+    return walkPath(net, terrain, route, from, to, {
       junction: (node) => junctionOf(net, node),
       across: random(),
       speed: WALKING_SPEED * WALKERS.timeScale,
@@ -385,17 +468,163 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     });
   }
 
-  function add(net: RoadNet, s: Source, path: CarPath, metres: number): void {
-    const { pop, size, trip, home, place, part, stop } = s;
+  /** `route` to where someone at the stop `to` stands waits: at a place of their own there. */
+  function toQueue(net: RoadNet, route: WalkRoute, to: WalkEnd, stop: number): { route: WalkRoute; at: QueuePlace } {
+    const last = route.steps[route.steps.length - 1];
+    const side = last?.side ?? 1;
+    const key = queueKey(stop, side);
+    const place = freePlace(key);
+    const along = queueAt(net, to.seg, to.along, side, place);
+    const steps = last?.kind === "along" ? [...route.steps.slice(0, -1), { ...last, to: along }] : route.steps;
+    const c = segPath(net, to.seg).frame(along);
+    return { route: { ...route, steps }, at: { key, place, facing: Math.atan2(-c.nz * side, -c.nx * side) } };
+  }
+
+  /** The path of a walk, and the place at the stop it ends at if it ends at one. */
+  function pathOf(net: RoadNet, terrain: Terrain, s: Source, route: WalkRoute): { path: CarPath; at: QueuePlace | null } {
+    if (s.part !== WALK_TO_STOP || !s.rides?.length) return { path: layOut(net, terrain, route, s.from, s.to), at: null };
+    const queued = toQueue(net, route, s.to, s.stop);
+    return { path: layOut(net, terrain, queued.route, s.from, s.to), at: queued.at };
+  }
+
+  /** Keeps the shapes of the roads `w`'s path is laid out on. */
+  function shapeOf(net: RoadNet, w: Walker): void {
+    const shaped = new Map<number, string>();
+    for (const seg of w.path.seg) if (!shaped.has(seg)) shaped.set(seg, segShape(net, seg) ?? "");
+    shapes.set(w, shaped);
+  }
+
+  function add(net: RoadNet, s: Source, { path, at }: ReturnType<typeof pathOf>, metres: number): void {
+    const { pop, size, trip, home, place, part, stop, board, leave } = s;
+    const all = s.rides ?? [];
+    const legs = all.length > 0 ? legsOf(all) : part === WALK_ALL ? 1 : 0;
     // No one comes in on the road itself, where a car may be: they start short of the kerb, not all on one spot.
     const on = path.crossings.find((c) => metres > c.entry - GIVE_WAY.kerb && metres < c.exit);
     if (on) metres = Math.max(0, on.entry - GIVE_WAY.kerb - random() * GIVE_WAY.spacing * GIVE_WAY.deep);
-    const w: Walker = { pop, size, trip, home, place, part, stop, id: nextId++, path, seconds: secondsAt(path, metres), pace: 1 + (random() * 2 - 1) * WALKERS.paceSpread, look: Math.floor(random() * 0x7fffffff), at: { x: 0, y: 0, z: 0, heading: 0, seg: -1 }, waiting: -1, stands: false };
+    const w: Walker = {
+      pop, size, trip, home, place, part, stop, board, leave,
+      id: nextId++,
+      path,
+      seconds: secondsAt(path, metres),
+      pace: 1 + (random() * 2 - 1) * WALKERS.paceSpread,
+      look: Math.floor(random() * 0x7fffffff),
+      at: { x: 0, y: 0, z: 0, heading: 0, seg: -1 },
+      waiting: -1,
+      stands: false,
+      stage: "walk",
+      rides: part === WALK_TO_STOP ? all : [],
+      leg: part === WALK_FROM_STOP ? legs : 1,
+      legs,
+      bus: -1,
+      moves: 0,
+    };
     placeAt(path, w.seconds, w.at);
-    const shaped = new Map<number, string>();
-    for (const seg of path.seg) if (!shaped.has(seg)) shaped.set(seg, segShape(net, seg) ?? "");
-    shapes.set(w, shaped);
+    shapeOf(net, w);
+    if (at) places.set(w, at);
+    if (host.transit) plannedOn.set(w, host.transit.rides.version());
     list.push(w);
+  }
+
+  /** Works out again the buses `w` has still to ride, where the lines have changed since. False when there is none any more. */
+  function planAgain(w: Walker, transit: Transit): boolean {
+    const now = transit.rides.version();
+    if (w.rides.length === 0 || plannedOn.get(w) === now) return true;
+    plannedOn.set(w, now);
+    const ride = w.rides[0] as RideOn;
+    if (w.stage === "ride") {
+      const last = transit.rides.hopTo(ride.line, transit.bus(w.bus)?.hop ?? ride.last, ride.leave);
+      if (last < 0) return false;
+      const on = ride.leave === w.leave ? [] : transit.rides.between(ride.leave, w.leave);
+      if (on.length === 0 && ride.leave !== w.leave) return false;
+      w.rides = [{ ...ride, last }, ...on];
+    } else {
+      w.rides = transit.rides.between(ride.board, w.leave);
+      if (w.rides.length === 0) return false;
+    }
+    w.legs = w.leg - 1 + legsOf(w.rides) - (w.stage === "walk" ? 0 : 1);
+    return true;
+  }
+
+  /** What became of someone this frame: still on their way, there, or taken off short of it. */
+  type Fate = "on" | "arrived" | "gone";
+
+  /** Takes a rider through the stop and the bus (M6-18), and tells who has come to the end of their way. */
+  function rideOn(net: RoadNet, terrain: Terrain, w: Walker): Fate {
+    const transit = host.transit;
+    const goes = transit ? planAgain(w, transit) : true;
+    if (w.stage === "walk") {
+      // One whose bus is no more still walks to the stop, and that is as far as they get.
+      if (w.seconds < w.path.duration) return "on";
+      const at = places.get(w);
+      if (!transit || w.rides.length === 0 || !at) return "arrived";
+      if (!held(w.id) && list.filter((o) => o.stage === "wait" && places.get(o)?.key === at.key).length >= WALKERS.queue.most) return "arrived";
+      w.stage = "wait";
+      w.stands = true;
+      w.leg++;
+      // Boards from the next frame on, even if their bus stands there.
+      return "on";
+    }
+    if (!transit || !goes) return "gone";
+    const ride = w.rides[0];
+    if (!ride) return "gone";
+    if (w.stage === "wait") {
+      w.stands = true;
+      const bus = transit.buses().find((b) => b.line === ride.line && b.standing && b.hop === ride.before);
+      if (!bus) return "on";
+      // No one else's ride is drawn, so they go with the bus.
+      if (!held(w.id)) return "gone";
+      w.stage = "ride";
+      w.bus = bus.id;
+      w.moves++;
+      return "on";
+    }
+    const bus = transit.bus(w.bus);
+    // Past a road changed since the landing a bus is not drawn, and its rider waits out of sight with it.
+    if (!bus) return transit.runs(w.bus) ? "on" : "gone";
+    return bus.standing && bus.hop === ride.last ? getOff(net, terrain, w, ride) : "on";
+  }
+
+  /** Puts `w` on the sidewalk by the front door of the bus that brought them, on the way to the next one or to where they are going. */
+  function getOff(net: RoadNet, terrain: Terrain, w: Walker, ride: RideOn): Fate {
+    const next = w.rides[1];
+    const here = host.stop(ride.leave);
+    const there = next ? host.stop(next.board) : null;
+    const building = walkEnds({ ...w, part: WALK_FROM_STOP }).to;
+    const to: WalkEnd | null = next ? there && { seg: there.seg, side: next.boardSide, along: there.along } : doorOf(net, building);
+    if (!here || !to) return "gone";
+    const from: WalkEnd = { seg: here.seg, side: ride.leaveSide, along: queueAt(net, here.seg, here.along, ride.leaveSide, 0) };
+    let route = finder.find(net, from, to) ?? finder.find(net, from, { ...to, side: 0 });
+    if (!route) return "gone";
+    places.delete(w);
+    if (next) {
+      const queued = toQueue(net, route, to, next.board);
+      route = queued.route;
+      places.set(w, queued.at);
+    }
+    w.path = layOut(net, terrain, route, from, to);
+    w.seconds = 0;
+    w.stage = "walk";
+    w.stands = false;
+    w.bus = -1;
+    w.moves++;
+    w.rides = w.rides.slice(1);
+    w.part = next ? WALK_TO_STOP : WALK_FROM_STOP;
+    w.stop = next ? next.board : ride.leave;
+    // A change at the same side of the same stop is no walk of its own.
+    if (!next || walksToChange(ride, next)) w.leg++;
+    shapeOf(net, w);
+    return "on";
+  }
+
+  /** Where `w` is now: along their path, at the stop facing the road, or where their bus is. */
+  function putInPlace(net: RoadNet, w: Walker): void {
+    if (w.stage === "ride") {
+      const bus = host.transit?.bus(w.bus);
+      if (bus) Object.assign(w.at, { x: bus.x, y: bus.y, z: bus.z, heading: bus.heading, seg: bus.seg });
+      return;
+    }
+    placeAt(w.path, w.seconds, w.at);
+    if (w.stage === "wait") w.at.heading = places.get(w)?.facing ?? w.at.heading;
   }
 
   const shownOf = (pop: number): number => {
@@ -422,14 +651,15 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     const share = random();
     const about = roughlyAt(net, route, share);
     if (Math.hypot(about.x - view.x, about.z - view.z) > WALKERS.viewRadius + WALKERS.leaveMargin) return;
-    const path = pathOf(net, terrain, s, route);
+    const way = pathOf(net, terrain, s, route);
+    const { path } = way;
     const metres = share * path.length;
     placeAt(path, secondsAt(path, metres), spot);
     if (Math.hypot(spot.x - view.x, spot.z - view.z) > WALKERS.viewRadius) return;
     found++;
     foundOf.set(s.pop, n + 1);
     if (!placing || (before && Math.hypot(spot.x - before.x, spot.z - before.z) <= WALKERS.viewRadius) || shownOf(s.pop) >= WALKERS.mostPerPop) return;
-    add(net, s, path, metres);
+    add(net, s, way, metres);
   }
   const crossingKey = (c: Crossing): number => c.from * 2 + (host.state()?.roads.segB[c.from] === c.node ? 1 : 0);
   const spot: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
@@ -440,19 +670,20 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     const s = sources[i];
     if (!s || shownOf(s.pop) >= WALKERS.mostPerPop) return false;
     const route = stands(s) ? routeOf(net, s) : null;
-    const path = route ? pathOf(net, terrain, s, route) : null;
+    const way = route ? pathOf(net, terrain, s, route) : null;
+    const path = way?.path;
     let enters = -1;
     for (let k = 0; path && k + 1 < path.x.length && enters < 0; k++) {
       if (Math.hypot((path.x[k] ?? 0) - view.x, (path.z[k] ?? 0) - view.z) <= WALKERS.viewRadius) enters = path.dist[k] ?? 0;
     }
-    if (!path || enters < 0) {
+    if (!way || enters < 0) {
       // Not in this view: not tried again until the next answer.
       sources.splice(i, 1);
       let sum = 0;
       sums = Float64Array.from(sources, (q) => (sum += q.shows));
       return false;
     }
-    add(net, s, path, enters);
+    add(net, s, way, enters);
     return true;
   }
 
@@ -474,6 +705,12 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
   function leave(w: Walker): void {
     if (!held(w.id)) return;
     arrived = w;
+    if (w.id === followedId) followedId = null;
+    if (w.id === keptId) keptId = null;
+  }
+
+  /** Taken off short of where they were going: followed no more, and not as one who arrived. */
+  function letGo(w: Walker): void {
     if (w.id === followedId) followedId = null;
     if (w.id === keptId) keptId = null;
   }
@@ -505,13 +742,18 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       // Until the new view is asked about, the last one's people are kept, in case the camera goes back to it.
       const near = (w: Walker, at: { x: number; z: number } | null): boolean => at !== null && Math.hypot(w.at.x - at.x, w.at.z - at.z) <= out;
       const shown = most > 0 && zoomBand(view.height) === "street";
-      if (view.running && moved > 0) crossings = walkOn(list, moved, { cars: host.cars?.() ?? [], buses: host.buses?.() ?? [], light: host.light, keyOf: crossingKey });
+      if (view.running && moved > 0) crossings = walkOn(list.filter((w) => w.stage === "walk"), moved, { cars: host.cars?.() ?? [], buses: host.buses?.() ?? [], light: host.light, keyOf: crossingKey });
+      const moves = view.running && moved > 0;
       list = list.filter((w) => {
-        placeAt(w.path, w.seconds, w.at);
-        if (w.seconds >= w.path.duration) {
-          leave(w);
+        const fate = moves ? rideOn(net, terrain, w) : "on";
+        putInPlace(net, w);
+        if (fate !== "on") {
+          if (fate === "arrived") leave(w);
+          else letGo(w);
           return false;
         }
+        // The ride of one let go part way is no one's to see.
+        if (w.stage === "ride" && !held(w.id)) return false;
         return held(w.id) || (shown && (near(w, view) || near(w, covered)));
       });
       if (!shown) {
@@ -548,7 +790,9 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
           target = Math.min(most, found);
         }
       } else if (!(view.frozen && moved <= 0) && view.running) {
-        while (list.length < target && sources.length > 0 && time()) if (comeIn(net, terrain, view)) break;
+        // Those waiting for a bus stand there besides the people who walk.
+        const walking = list.reduce((n, w) => n + (w.stage === "walk" ? 1 : 0), 0);
+        while (walking < target && list.length < most && sources.length > 0 && time()) if (comeIn(net, terrain, view)) break;
       }
       if (list.length > most) list = list.filter((w, i) => i < most || held(w.id));
     },
@@ -556,13 +800,14 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     crossings: () => (list.length > 0 ? [...crossings.values()] : []),
     walker: (id) => list.find((w) => w.id === id) ?? null,
     draws() {
-      drawList = list.map((w) => ({ x: w.at.x, y: w.at.y, z: w.at.z, heading: w.at.heading, pose: w.stands ? 1 : Math.floor(distanceAt(w.path, w.seconds) / (WALKERS.step / 2)) % 2, look: w.look }));
+      drawList = list.filter((w) => w.stage !== "ride").map((w) => ({ x: w.at.x, y: w.at.y, z: w.at.z, heading: w.at.heading, pose: w.stands ? 1 : Math.floor(distanceAt(w.path, w.seconds) / (WALKERS.step / 2)) % 2, look: w.look }));
       return drawList;
     },
     pickAt(sx, sy, project) {
       let best: Walker | null = null;
       let bestD: number = WALKERS.pickPixels;
       for (const w of list) {
+        if (w.stage === "ride") continue;
         const a = project(w.at.x, w.at.y, w.at.z);
         const b = project(w.at.x, w.at.y + WALKERS.height, w.at.z);
         if (!a || !b) continue;
@@ -586,6 +831,12 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     followed: () => followedId,
     keep(id) {
       keptId = id;
+    },
+    busWanted() {
+      const w = list.find((o) => o.id === followedId) ?? list.find((o) => o.id === keptId);
+      const ride = w?.rides[0];
+      if (!w || !ride || w.stage === "walk") return null;
+      return w.stage === "ride" ? w.bus : (host.transit?.next(ride.line, ride.before) ?? null);
     },
     takeArrived() {
       const a = arrived;
@@ -617,7 +868,8 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       askedLanding = -2;
       sinceAsked = Math.max(sinceAsked, WALKERS.askAgainSeconds - 2);
       list = list.filter((w) => {
-        if (onRoadsAsBuilt(net, w)) return true;
+        // Who waits or rides goes by what becomes of their line.
+        if (w.stage !== "walk" || onRoadsAsBuilt(net, w)) return true;
         leave(w);
         return false;
       });

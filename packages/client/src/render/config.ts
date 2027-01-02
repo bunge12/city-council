@@ -1557,6 +1557,10 @@ export const WALKERS = {
   heightSpread: 0.07,
   /** Screen pixels round a figure a click still picks it within. */
   pickPixels: 9,
+  /** Those waiting for a bus (M6-18) stand this many metres apart, from the front door back. Past `most` at one side of a stop, the next to come is taken off there unless the player follows them. */
+  queue: { spacing: 0.9, most: 12 },
+  /** Seconds the camera takes to go from a followed rider to the bus they board, and back to them as they leave it. */
+  boardSeconds: 0.7,
 } as const;
 
 /** How the people and the cars on screen give way to each other at a crossing (#1119, cars/give-way.ts). Metres and real seconds. */

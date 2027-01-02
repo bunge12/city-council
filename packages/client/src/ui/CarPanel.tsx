@@ -1,7 +1,8 @@
 import { LOAD_MATERIALS, TRIP_HOME, TRIP_SHOPPING } from "@city-council/sim";
 import type { MouseEvent } from "react";
 import { useServices } from "./hooks";
-import { showCar, useCarPanel, type CarCard, type CarProgress, type FreightEnd, type WalkPart } from "./store";
+import { lineCss } from "./line-rows";
+import { showCar, useCarPanel, type CarCard, type CarProgress, type FreightEnd, type RiderCard, type WalkPart } from "./store";
 
 // The car panel (M5-19, PRD "What the player sees" under M5): who is in a
 // clicked car (M5-28: a house's household, or one of a denser home's block
@@ -26,8 +27,9 @@ import { showCar, useCarPanel, type CarCard, type CarProgress, type FreightEnd, 
 // row and no home. Follow works as for a car.
 //
 // Someone on foot (M6-15) gets it too, titled Pedestrian, with a row for how
-// long the walk takes. Its progress is the walk's, which for a trip by bus
-// ends at the stop, or starts there.
+// long the walk takes. For a trip by bus (M6-18) it says which leg they are
+// on and the line they walk to, wait for or ride, and its progress is the
+// leg's. Follow stays with them onto the bus and off it.
 
 /** A click from the mouse leaves no focus on its button, so Space goes to the game (#619). A key press keeps focus there. */
 export function releaseFocus(e: MouseEvent<HTMLElement>): void {
@@ -52,6 +54,14 @@ export function walkGoingLabel(trip: number, part: WalkPart): string {
   if (part === "toStop") return `Walking to the bus stop, on the way ${where}`;
   if (part === "fromStop") return `Walking from the bus stop, on the way ${where}`;
   return `Walking ${where}`;
+}
+
+/** What a bus rider is doing (M6-18), by the line's name, or as `walkGoingLabel` on the walk from the last stop. */
+export function riderGoingLabel(trip: number, rider: RiderCard): string {
+  if (!rider.line) return walkGoingLabel(trip, "fromStop");
+  const where = trip === TRIP_HOME ? "home from work" : trip === TRIP_SHOPPING ? "to the shops" : "to work";
+  const doing = rider.stage === "wait" ? "Waiting for" : rider.stage === "ride" ? "Riding" : "Walking to the stop for";
+  return `${doing} ${rider.line.name}, on the way ${where}`;
 }
 
 /** How long a walk takes: "About 7 minutes", or under one. */
@@ -115,8 +125,10 @@ export function progressLabel(p: CarProgress | null, arrived: boolean): string {
   if (arrived) return "Arrived";
   if (!p) return "Gone";
   const left = Math.max(0, p.length - p.done);
+  if (p.rider === "wait") return "Waiting at the stop";
+  if (p.rider === "ride") return left <= 1 ? "Gets off at the next stop" : `Gets off in ${Math.ceil(left)} stops`;
   const to = left >= 1000 ? `${(left / 1000).toFixed(1)} km` : `${Math.round(left / 10) * 10} m`;
-  return `${progressPercent(p)}% of the way, ${to} to go`;
+  return `${progressPercent(p)}% of the way${p.rider === "toStop" ? " to the stop" : ""}, ${to} to go`;
 }
 
 /**
@@ -190,7 +202,22 @@ function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress 
       )}
       <dt>Going</dt>
       <dd id="car-going">{car.going}</dd>
-      {car.walk ? (
+      {car.rider ? (
+        <>
+          <dt>Leg</dt>
+          <dd id="car-leg" data-stage={car.rider.stage}>{`${car.rider.leg} of ${car.rider.legs}`}</dd>
+          {car.rider.line ? (
+            <>
+              <dt>Line</dt>
+              <dd id="car-line">
+                <span className="line-swatch" style={{ background: lineCss(car.rider.line.colour) }} aria-hidden="true" />
+                {car.rider.line.name}
+              </dd>
+            </>
+          ) : null}
+        </>
+      ) : null}
+      {car.walk && (!car.rider || car.rider.stage === "walk") ? (
         <>
           <dt>Walk</dt>
           <dd id="car-walk">{walkTimeLabel(car.walk.minutes)}</dd>

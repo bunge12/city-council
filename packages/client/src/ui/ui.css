@@ -3356,7 +3356,8 @@ kbd {
 }
 
 /* The bus card (M6-14): its line's colour beside the line's name. */
-#bus-line {
+#bus-line,
+#car-line {
   display: flex;
   align-items: center;
   gap: 6px;
