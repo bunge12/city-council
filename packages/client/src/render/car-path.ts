@@ -6,7 +6,7 @@
 
 import { ROAD_WIDTH_CLASSES, type RoadType } from "@city-council/sim";
 import { CARS, LONGEST_CAR_HALF } from "./config";
-import { drivingOffsets } from "./road-strips";
+import { allForward, drivingOffsets } from "./road-strips";
 import { crossingsOf, roadTypeOf, segPath, taperOf, trimAt, type Junction, type RoadNet, type SegPath, type Taper } from "./road-geometry";
 
 /**
@@ -37,6 +37,13 @@ export interface Crossing {
   exit: number;
 }
 
+/** Where a car moves over to the lane of its exit: metres along its path, and the side it moves to, 1 for its right. */
+export interface LaneMove {
+  from: number;
+  to: number;
+  side: 1 | -1;
+}
+
 /** A car's path: its points, in order, with the distance and the real seconds from the start to each. */
 export interface CarPath {
   x: Float64Array;
@@ -54,6 +61,8 @@ export interface CarPath {
   duration: number;
   /** The junctions it crosses, in the order driven. */
   crossings: Crossing[];
+  /** Where it moves over to leave a highway (#1122), in the order driven. */
+  moves: LaneMove[];
 }
 
 /**
@@ -126,10 +135,34 @@ interface Leg {
   /** Metres from node A where the car starts and ends this piece, cut back at the junctions it turns at. */
   start: number;
   end: number;
-  offset: number;
+  /** Metres right of the centre line, the way it drives, of its own lane on this road. */
+  own: number;
+  /** Its way over to the lane it leaves the highway from, if it takes an exit ahead. */
+  exit: ExitLane | null;
   /** Real metres a second, Infinity where the traffic gives the road no time. */
   speed: number;
   height: (s: number) => number;
+}
+
+/** How a car on a highway gets into the lane its exit leaves from (#1122), on one leg of its way there. */
+interface ExitLane {
+  /** Metres right of the centre line of that lane on this leg. */
+  offset: number;
+  /** Metres from the leg's far node to where the car leaves the highway. */
+  beyond: number;
+  /** Metres before that point at which it starts to move over, and by which it is in the lane. */
+  starts: number;
+  settled: number;
+}
+
+/** Metres right of the centre line, the way it drives, a car on leg `l` is at `s`. */
+function offsetAt(l: Leg, s: number): number {
+  return l.exit ? l.own + (l.exit.offset - l.own) * ease(movedOver(l, l.exit, s)) : l.own;
+}
+
+/** How far through its way over to its exit's lane a car on leg `l` is at `s`: 0 or less before it starts, 1 or more once there. */
+function movedOver(l: Leg, e: ExitLane, s: number): number {
+  return (e.starts - e.beyond - (l.forward ? l.f.length - s : s)) / (e.starts - e.settled);
 }
 
 /** Whether `s` is at node A (`atA`) or node B of a road `length` long. */
@@ -149,12 +182,101 @@ function ease(u: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Whether a road of `type` is a highway or a ramp, which a car leaves by an exit. A roundabout's ring is neither. */
+function isHighway(type: RoadType): boolean {
+  return type.kind === "highway" || type.kind === "highwayRamp";
+}
+
+/**
+ * Whether a highway runs on along `on` rather than `off`, as far as their types say: 1 if it does, -1 if it runs on
+ * along `off`, 0 where they do not say. A highway is the way on past a ramp, and the one with more lanes past another.
+ */
+function runsOn(on: RoadType, off: RoadType): number {
+  if (!isHighway(on) || !isHighway(off)) return 0;
+  if (on.kind !== off.kind) return on.kind === "highway" ? 1 : -1;
+  return Math.sign(drivingOffsets(on, true).length - drivingOffsets(off, true).length);
+}
+
+/**
+ * Which side a car going from leg `a` to leg `b` leaves the highway on: 1 for the right, -1 for the left, or 0 where it
+ * takes no exit. It is an exit where `a` is a highway or a ramp that runs on along another road: by their types
+ * (`runsOn`), since a highway may bend where a ramp leaves straight on, and where those do not say, the straighter.
+ */
+function exitSide(net: RoadNet, a: Leg, b: Leg, junction: Junction | null): number {
+  if (!isHighway(a.f.type) || !junction || junction.segs.length < 3) return 0;
+  const node = (a.forward ? net.segB[a.seg] : net.segA[a.seg]) ?? -1;
+  if (((b.forward ? net.segA[b.seg] : net.segB[b.seg]) ?? -1) !== node) return 0;
+  const came = legDirection(a, a.forward ? a.f.length : 0);
+  const out = legDirection(b, b.forward ? 0 : b.f.length);
+  const off = came.x * out.x + came.z * out.z;
+  let straightest: number = CARS.exitLane.onwardCos;
+  let side = 0;
+  for (const seg of junction.segs) {
+    if (seg === a.seg || seg === b.seg) continue;
+    const f = segPath(net, seg);
+    const atA = net.segA[seg] === node;
+    // A one-way road that comes in here is no way on.
+    if (!atA && allForward(f.type)) continue;
+    const fr = f.frame(atA ? 0 : f.length);
+    const on = atA ? { x: fr.dx, z: fr.dz } : { x: -fr.dx, z: -fr.dz };
+    const cos = came.x * on.x + came.z * on.z;
+    const more = runsOn(f.type, b.f.type);
+    if (cos <= straightest || more < 0 || (more === 0 && cos <= off)) continue;
+    straightest = cos;
+    // With y up, (-z, x) is to the right of (x, z).
+    side = on.x * out.z - on.z * out.x >= 0 ? 1 : -1;
+  }
+  return side;
+}
+
+/**
+ * Plans the lanes of a car's legs before each exit it takes (#1122): it leaves a highway only from the lane beside the
+ * exit, the rightmost for an exit on the right, and moves over to it before it gets there, a lane at a time's worth of
+ * road. Where it came onto the highway too near the exit for that, it drives in that lane from the start.
+ */
+function planExits(net: RoadNet, legs: readonly Leg[], share: number, junction: (node: number) => Junction | null): void {
+  const { settled: near, spread, changeMetres } = CARS.exitLane;
+  for (let e = 0; e < legs.length - 1; e++) {
+    const last = legs[e] as Leg;
+    if (!isHighway(last.f.type)) continue;
+    const j = junction((last.forward ? net.segB[last.seg] : net.segA[last.seg]) ?? -1);
+    const side = exitSide(net, last, legs[e + 1] as Leg, j);
+    if (side === 0) continue;
+    const lanes = lanesOneWay(net, last.seg);
+    const lane = Math.floor(share * lanes);
+    // Where in its lane's share the car falls spreads out the places the cars move over.
+    const settled = near + spread * (share * lanes - lane);
+    const starts = settled + changeMetres * Math.max(1, side > 0 ? lanes - 1 - lane : lane);
+    // Back from where the exit's junction begins, over the highway it comes along, to where it came onto it.
+    let beyond = -trimAt(j, last.seg);
+    let first = e + 1;
+    for (let i = e; i >= 0; i--) {
+      const l = legs[i] as Leg;
+      if (!isHighway(l.f.type) || l.exit || beyond >= starts) break;
+      const on = lanesOneWay(net, l.seg);
+      l.exit = { offset: laneOffset(l.f.type, l.forward, side > 0 ? on - 1 : 0), beyond, starts, settled };
+      first = i;
+      beyond += Math.abs((l.forward ? l.f.length : 0) - l.start);
+      const before = legs[i - 1];
+      if (!before) break;
+      // A turn at a junction is where it came on, from a ramp or another highway; a bend between two pieces is not.
+      const d0 = legDirection(before, before.end);
+      const d1 = legDirection(l, l.start);
+      const turned = d0.x * d1.x + d0.z * d1.z <= CARS.straightCos;
+      if (turned && (junction((l.forward ? net.segA[l.seg] : net.segB[l.seg]) ?? -1)?.segs.length ?? 0) >= 3) break;
+    }
+    if (beyond >= starts) continue;
+    for (const l of legs.slice(first, e + 1)) l.own = l.exit?.offset ?? l.own;
+  }
+}
+
 /**
  * The path through `pieces`, on the surface `heightOf` gives for each
  * segment at a distance from its node A. `lane` is a share in [0, 1) of each
  * road's lanes the way it is driven: the car keeps to lane
  * floor(lane × lanes) of every road, and changes lane gently on a straight
- * run where the count changes. Where the car turns at a node the path stops
+ * run where the count changes. Before an exit from a highway it moves over
+ * to the lane beside it (`planExits`). Where the car turns at a node the path stops
  * where its road meets the junction and joins the next road's lane on a
  * curve, taken no faster than `CARS.turnGrip` allows. Speed changes at
  * `accel` and `brake` at most, from rest at the start and to rest at the
@@ -179,11 +301,14 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
       forward,
       start: Math.max(0, Math.min(f.length, piece.from)),
       end: Math.max(0, Math.min(f.length, piece.to)),
-      offset: options.offsetOf ? options.offsetOf(type, forward) : laneOffset(type, forward, Math.floor(share * lanes)),
+      own: options.offsetOf ? options.offsetOf(type, forward) : laneOffset(type, forward, Math.floor(share * lanes)),
       speed: piece.speed > 0 ? piece.speed : Infinity,
       height: heightOf(f),
+      exit: null,
     };
   });
+  // A vehicle with a place of its own across the road, a bus, keeps it: that is the lane by the kerb already.
+  if (options.junction && !options.offsetOf) planExits(net, legs, share, options.junction);
 
   /**
    * The taper a car crosses from leg `a` to leg `b`, or null where there is none whose lines carry its lane on: its
@@ -192,7 +317,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
    */
   const taperAcross = (a: Leg, b: Leg): { taper: Taper; toNode: boolean; round: number } | null => {
     const node = (a.forward ? net.segB[a.seg] : net.segA[a.seg]) ?? -1;
-    if (Math.abs(a.offset - b.offset) >= ROAD_WIDTH_CLASSES.slotWidth) return null;
+    if (Math.abs(offsetAt(a, a.end) - offsetAt(b, b.start)) >= ROAD_WIDTH_CLASSES.slotWidth) return null;
     if (!atNode(a.end, a.f.length, !a.forward) || !atNode(b.start, b.f.length, b.forward)) return null;
     const j = options.junction?.(node);
     const taper = j ? taperOf(net, j) : null;
@@ -266,6 +391,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
 
   // Where the path crosses a junction, as indices of its points until the distances are known.
   const marks: { node: number; from: number; to: number; back: number; entry: number; exit: number }[] = [];
+  const moves: { from: number; to: number; side: 1 | -1 }[] = [];
   let prev: Leg | null = null;
   // Of the pieces left out since `prev`: the junction they lie in, and the roads there the car comes in and leaves on.
   let through = null as { node: number; from: number; to: number } | null;
@@ -282,11 +408,11 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     }
     const across = tapers[i] ?? null;
     // On a straight run the car eases from its last road's lane to this one's; at a turn the curve joins them.
-    let from = l.offset;
+    let from = offsetAt(l, l.start);
     if (prev) {
       const d0 = legDirection(prev, prev.end);
       const d1 = legDirection(l, l.start);
-      if (d0.x * d1.x + d0.z * d1.z > CARS.straightCos && !across && !crossesOver(prev, l)) from = prev.offset;
+      if (d0.x * d1.x + d0.z * d1.z > CARS.straightCos && !across && !crossesOver(prev, l)) from = offsetAt(prev, prev.end);
     }
     const lo = Math.min(l.start, l.end);
     const hi = Math.max(l.start, l.end);
@@ -297,7 +423,8 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     for (const s of at) {
       const fr = l.f.frame(s);
       const u = span > 0 ? Math.abs(s - l.start) / span : 1;
-      const offset = from + (l.offset - from) * ease(u);
+      const to = offsetAt(l, s);
+      const offset = from + (to - from) * ease(u);
       // The frame's normal (-dz, dx) is to the right of A to B with y up (as the junction signals
       // take it in road-geometry.ts); a car keeps to the right of the way it drives.
       const side = l.forward ? offset : -offset;
@@ -316,6 +443,14 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
         continue;
       }
       push(x, y, z, l.seg, l.speed);
+      const over = l.exit && Math.abs(l.exit.offset - l.own) > 0.1 ? movedOver(l, l.exit, s) : 1;
+      if (l.exit && over > 0 && over < 1) {
+        const side = l.exit.offset > l.own ? 1 : -1;
+        const last = moves.at(-1);
+        // One move runs on over the pieces of the highway.
+        if (last && last.side === side && xs.length - 1 - last.to <= 2) last.to = xs.length - 1;
+        else moves.push({ from: Math.max(0, xs.length - 2), to: xs.length - 1, side });
+      }
     }
     prev = l;
     through = null;
@@ -343,7 +478,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
   function crossesOver(a: Leg, b: Leg): boolean {
     const lanes = drivingOffsets(b.f.type, b.forward);
     // On a lane's very edge, as from a two-lane ramp in line with a highway, half the car is on the median.
-    if (lanes.some((o) => Math.abs(o - a.offset) < ROAD_WIDTH_CLASSES.slotWidth / 2 - 1e-6)) return false;
+    if (lanes.some((o) => Math.abs(o - offsetAt(a, a.end)) < ROAD_WIDTH_CLASSES.slotWidth / 2 - 1e-6)) return false;
     const p = a.f.frame(a.end);
     const q = b.f.frame(b.start);
     return Math.hypot(q.x - p.x, q.z - p.z) >= CARS.laneChangeMetres / 2;
@@ -355,11 +490,12 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
    */
   function crossTaper({ taper, toNode, round }: { taper: Taper; toNode: boolean; round: number }, a: Leg, b: Leg, x: number, y: number, z: number): void {
     const l = toNode ? a : b;
-    const wide = toNode ? b : a;
+    const narrow = toNode ? offsetAt(a, a.end) : offsetAt(b, b.start);
+    const wideOffset = toNode ? offsetAt(b, b.start) : offsetAt(a, a.end);
     const along = (s: number) => (taper.fromA ? s : taper.path.length - s);
     /** Its place `s` metres from the node: right of the centre line the way it drives, which is the taper's left driving away from the node. */
     const place = (s: number) => {
-      const offset = l.offset + (wide.offset - l.offset) * taper.widened(s);
+      const offset = narrow + (wideOffset - narrow) * taper.widened(s);
       const p = taper.point(s, toNode ? -offset : offset);
       return { x: p.x, y: l.height(along(s)) + CARS.lift, z: p.z };
     };
@@ -419,7 +555,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
   /** The points of way `w` off leg `l` at (`x`, `y`, `z`), the path's first or last point on its road, going away from it: `dir` 1 for the way driven on from there, -1 for the one driven before it. */
   function offRoad(w: OffRoad, l: Leg, x: number, y: number, z: number, dir: 1 | -1): { x: number; y: number; z: number; speed: number }[] {
     const fr = l.f.frame(w.at);
-    const side = l.forward ? l.offset : -l.offset;
+    const side = (l.forward ? 1 : -1) * offsetAt(l, w.at);
     const lane = { x: fr.x + fr.nx * side, y: l.height(w.at) + CARS.lift, z: fr.z + fr.nz * side };
     const on = legDirection(l, w.at);
     const corners: OffRoadPoint[] = [{ x, y, z }];
@@ -474,6 +610,10 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
       m.entry += points.length;
       m.exit += points.length;
     }
+    for (const m of moves) {
+      m.from += points.length;
+      m.to += points.length;
+    }
   }
   if (options.enter && final && xs.length > 0) {
     const last = xs.length - 1;
@@ -515,6 +655,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     length: n > 0 ? (dist[n - 1] ?? 0) : 0,
     duration: n > 0 ? (time[n - 1] ?? 0) : 0,
     crossings: marks.map((m) => ({ node: m.node, from: m.from, to: m.to, line: lineOf(dist[m.entry] ?? 0, m.back), entry: dist[m.entry] ?? 0, exit: dist[m.exit] ?? 0 })),
+    moves: moves.map((m) => ({ from: dist[m.from] ?? 0, to: dist[m.to] ?? 0, side: m.side })),
   };
 }
 
@@ -576,6 +717,13 @@ export function distanceAt(path: CarPath, seconds: number): number {
   const d0 = path.dist[i] ?? 0;
   const d1 = path.dist[i + 1] ?? d0;
   return t1 > t0 ? d0 + ((d1 - d0) * (t - t0)) / (t1 - t0) : t >= t1 ? d1 : d0;
+}
+
+/** The side a car `seconds` into `path` is moving over to for its exit: 1 its right, -1 its left, 0 where it is not. */
+export function movingOver(path: CarPath, seconds: number): number {
+  if (path.moves.length === 0) return 0;
+  const d = distanceAt(path, seconds);
+  return path.moves.find((m) => d >= m.from && d <= m.to)?.side ?? 0;
 }
 
 /** Real seconds into `path` at which a car is `metres` along it. */

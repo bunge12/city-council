@@ -252,7 +252,7 @@ describe("cars behind a bus", () => {
   const n = 41;
   const dist = Float64Array.from({ length: n }, (_, i) => i * 5);
   const car = (id: number, metres: number): Car =>
-    ({ id, pop: id, model: 0, seconds: metres / 10, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, at: { x: metres, y: 0, z: 0, heading: 0, seg: 0 }, path: { x: dist, y: new Float64Array(n), z: new Float64Array(n), dist, time: dist.map((d) => d / 10), seg: new Int32Array(n), length: 200, duration: 20, crossings: [] } }) as unknown as Car;
+    ({ id, pop: id, model: 0, seconds: metres / 10, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, at: { x: metres, y: 0, z: 0, heading: 0, seg: 0 }, path: { x: dist, y: new Float64Array(n), z: new Float64Array(n), dist, time: dist.map((d) => d / 10), seg: new Int32Array(n), length: 200, duration: 20, crossings: [], moves: [] } }) as unknown as Car;
 
   it("stop behind one that stands, for as long as it does, and do not drive through each other", () => {
     const list = [car(1, 60), car(2, 45)];
