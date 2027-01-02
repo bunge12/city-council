@@ -145,7 +145,7 @@ export function lotStartAt(city: City, segment: number, x: number, z: number, wi
 }
 
 /** The cells of a lot on its own segment's strip, as far as the strip has them: what a refused lot is drawn as. */
-function stripLot(city: City, p: PlaceLandmarkPayload, width: number, depth: number): LotCell[] {
+export function stripLot(city: City, p: Omit<PlaceLandmarkPayload, "landmark">, width: number, depth: number): LotCell[] {
   const out: LotCell[] = [];
   const places = placesAlong(city.roads as unknown as RoadNetwork, p.segment);
   for (let k = 0; k < width; k++) {

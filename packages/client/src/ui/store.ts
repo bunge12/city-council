@@ -20,6 +20,7 @@ import { INITIAL_INTERCHANGE_TOOL, type InterchangeHover, type InterchangeToolSt
 import { INITIAL_ROUNDABOUT_TOOL, type RoundaboutHover, type RoundaboutToolState } from "../tools/roundabout-tool";
 import { INITIAL_JUNCTION_TOOL, type JunctionHover, type JunctionOffer, type JunctionToolState } from "../tools/junction-tool";
 import { INITIAL_LANDMARK_TOOL, type LandmarkPreview, type LandmarkToolState } from "../tools/landmark-tool";
+import { INITIAL_STATION_TOOL, type StationPreview, type StationToolState } from "../tools/station-tool";
 import { INITIAL_STOP_TOOL, type StopPreview, type StopToolState } from "../tools/stop-tool";
 import { INITIAL_LINE_TOOL, type LinePreview, type LineToolState } from "../tools/line-tool";
 import { INITIAL_PLAN_MODE, type PlanModeState } from "../tools/plan-mode";
@@ -34,7 +35,7 @@ import type { TrafficWay } from "../protocol/traffic-load";
 import type { Bottleneck } from "../protocol/bottlenecks";
 import { columnOrder, stacked, stackedForOverlay, stackedForTool, type PanelId, type WindowId } from "./windows";
 
-export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, StopToolState, LineToolState, InterchangeToolState, RoundaboutToolState, JunctionToolState, PlanModeState {
+export interface UiState extends RoadToolState, GridToolState, EditToolState, BulldozeToolState, RouteToolState, BlockOverlayState, ZoneToolState, LandmarkToolState, StationToolState, StopToolState, LineToolState, InterchangeToolState, RoundaboutToolState, JunctionToolState, PlanModeState {
   debugOpen: boolean;
   logOpen: boolean;
   menuOpen: boolean;
@@ -137,6 +138,7 @@ export const useUi = create<UiState>(() => ({
   ...INITIAL_BLOCK_OVERLAY,
   ...INITIAL_ZONE_TOOL,
   ...INITIAL_LANDMARK_TOOL,
+  ...INITIAL_STATION_TOOL,
   ...INITIAL_STOP_TOOL,
   ...INITIAL_LINE_TOOL,
   ...INITIAL_INTERCHANGE_TOOL,
@@ -584,6 +586,23 @@ function sameLineMark(a: LineMark, b: LineMark | undefined): boolean {
   return !!b && a.number === b.number && a.stop === b.stop && a.colour === b.colour && Math.round(a.x) === Math.round(b.x) && Math.round(a.y) === Math.round(b.y);
 }
 
+/** What the bus station tool would do with the pointer where it is (M6-24), or null. */
+export interface StationHoverReadout {
+  /** CSS pixels from the window's top left. */
+  x: number;
+  y: number;
+  preview: StationPreview;
+}
+
+export const useStationHover = create<{ hover: StationHoverReadout | null }>(() => ({ hover: null }));
+
+export function setStationHover(hover: StationHoverReadout | null): void {
+  const current = useStationHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.preview === hover.preview) return;
+  useStationHover.setState({ hover });
+}
+
 /** The bus stop under the pointer while no tool is on (M6-05): its id, the segment it stands on and that road. */
 export interface StopHoverReadout {
   x: number;
@@ -591,10 +610,21 @@ export interface StopHoverReadout {
   stop: number;
   segment: number;
   road: StopRoad;
+  /** The bus station it belongs to (M6-24): its kind's id and name, its lot in cells and the most lines it takes, or null at a kerb. */
+  station: StationOf | null;
   /** The names of the lines that call at it. */
   lines: readonly string[];
   /** The people using it a day (M6-17), or null where nobody has been counted there. */
   day: { on: number; off: number; change: number } | null;
+}
+
+/** A bus station as its readout names it. */
+export interface StationOf {
+  kind: string;
+  name: string;
+  width: number;
+  depth: number;
+  most: number;
 }
 
 export const useStopHover = create<{ hover: StopHoverReadout | null }>(() => ({ hover: null }));
@@ -602,7 +632,7 @@ export const useStopHover = create<{ hover: StopHoverReadout | null }>(() => ({ 
 export function setStopHover(hover: StopHoverReadout | null): void {
   const current = useStopHover.getState().hover;
   if (current === hover) return;
-  if (current && hover && current.x === hover.x && current.y === hover.y && current.stop === hover.stop && current.segment === hover.segment && current.road.type === hover.road.type && current.lines.join() === hover.lines.join() && current.day?.on === hover.day?.on && current.day?.off === hover.day?.off && current.day?.change === hover.day?.change) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.stop === hover.stop && current.segment === hover.segment && current.road.type === hover.road.type && current.station?.kind === hover.station?.kind && current.lines.join() === hover.lines.join() && current.day?.on === hover.day?.on && current.day?.off === hover.day?.off && current.day?.change === hover.day?.change) return;
   useStopHover.setState({ hover });
 }
 

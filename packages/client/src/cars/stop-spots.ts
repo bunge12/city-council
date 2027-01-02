@@ -5,16 +5,19 @@
 import { isStop, type StopState } from "@city-council/sim";
 import { BUS_STOPS } from "../render/config";
 import type { StopPlace } from "../render/bus-stops";
+import type { StationSite } from "./station-bays";
 import type { StopSpot, WalkersHost, WalkersState } from "./walkers";
 
 const EMPTY: readonly StopSpot[] = [];
 
-/** `placeOf` is where the renderer draws a stop. */
-export function createStopSpots(state: () => Pick<WalkersState, "stops"> | null, placeOf: (id: number) => StopPlace | null): Pick<WalkersHost, "stop" | "stopsOn"> {
+/** `placeOf` is where the renderer draws a stop, and `stationOf` the bus station a stop belongs to, whose people come and go by its hall's door (M6-24). */
+export function createStopSpots(state: () => Pick<WalkersState, "stops"> | null, placeOf: (id: number) => StopPlace | null, stationOf: (id: number) => StationSite | null = () => null): Pick<WalkersHost, "stop" | "stopsOn"> {
   let seen: unknown = null;
   const bySeg = new Map<number, number[]>();
 
   const stop = (id: number): StopSpot | null => {
+    const station = stationOf(id);
+    if (station) return { seg: station.seg, along: station.doorAlong, stands: [], side: station.side, door: station.door };
     const place = placeOf(id);
     if (!place) return null;
     const half = BUS_STOPS.shelter.long / 2 + 0.3;

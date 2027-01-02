@@ -2675,14 +2675,25 @@ The overlay and the readouts came in #1071.
 
 #### Bus stations as built
 
-Bus stations came in #1079. Placing and drawing them is M6-24.
+Bus stations came in #1079. Placing and drawing them is #1080, below.
 
-- **A station is a building.** Each kind is in `busStations` in economy.json, beside the landmarks: a small station for 6 lines on a 4 by 4 lot and a large one for 12 on a 6 by 6 lot, each with a price, a floor space and an upkeep share, all placeholders. A station is a landmark's row in the building arrays with a station flag beside the landmark's, so everything that passes over a landmark passes over it. Unlike a landmark, a city may hold any number, and no unlock opens them. Its upkeep goes on the building upkeep line, and clearing it costs a landmark's clearing.
+- **A station is a building.** Each kind is in `busStations` in economy.json, beside the landmarks: a small station for 6 lines on a 4 by 4 lot and a large one for 12 on a 7 by 5 lot (6 by 6 until M6-24, whose twelve bays did not fit it), each with a price, a floor space and an upkeep share, all placeholders. A station is a landmark's row in the building arrays with a station flag beside the landmark's, so everything that passes over a landmark passes over it. Unlike a landmark, a city may hold any number, and no unlock opens them. Its upkeep goes on the building upkeep line, and clearing it costs a landmark's clearing.
 - **Its stop.** `PlaceBusStation` puts it on a free lot beside a ground road of kind road, as a landmark is placed, with a stop of its own on that road at the middle of the lot's front. The stop is a row in the stops table, flagged as a station's and naming the building, so every line command and the job treat it as a stop. It may stand within 100 m of a kerb stop. `RemoveStop` refuses it; `BulldozeBusStation` or the bulldozer clears the station and its stop together, out of every line through it.
 - **It goes with its road, and does not come back.** Removing the road under a station removes the building with its lot, and its stop with it, as any building goes. Buildings never come back, so that change cannot be undone, which is not what the M6-23 issue asked: it asked for an undo that put the station back. Taken on 31 December 2026 to keep the rule; an undo for stations can be added later.
 - **The cap.** A kerb stop takes at most `stops.mostLines`, four, and a station its kind's lines. `CreateLine` and `SetLineStops` refuse a stop that has them all. A line keeps a stop it has, so a city saved with more lines at a stop keeps them.
 - **In the job.** A station is one stop, so changing lines inside one costs the next line's wait and no walk. People walk to a station from `modes.bus.stationAccessMetres`, 600 m, where a kerb stop draws from 400 m. A bus dwells and turns at a station's stop as at a kerb stop: the line paths already leave a terminus either way.
 - **In state.** The stops gain the building of each station's stop (snapshot version 68, protocol version 63).
+
+Placing and drawing them came in #1080, in the client alone but for the large lot's size:
+
+- **The tool.** Station 6 and Station 12 stand beside the stop tool. The lot snaps to the side of the road the pointer is on, as City Hall's does, with a ghost of the building and its price, lot, lines and upkeep beside the pointer. A plan holds no stations, so the Plan switch does not hold the tool back. Neither has a key.
+- **The yard.** Six rows of bays lie along the road under canopies, with a hall behind them. A bus comes in by a lane at one end of its row and goes out by a lane at the other, so it never backs up. The small station has one bank of rows, the large one two. The theme gives the yard as a table (`Theme.stationYard`), and the buses are driven by the same table the model is built from.
+- **Buses inside.** The sim has a line call at the station's stop on the road. The client gives every line that calls a bay of its own and draws its buses off the road into it for their dwell, whether the line ends there or passes through. When more calls are made than there are bays, a line's second call shares its own.
+- **People.** Walkers who board or leave at a station walk to and from the hall's door, at Balanced and High.
+- **The line tool.** A click anywhere on a station adds its stop. A station, or a kerb stop, that has all its lines refuses another in the readout, before the click.
+- **The bulldozer.** A station is a target of its own, priced as the building it is, and its tag names its lines. A road's tag counts the stations it takes. A road that takes any building now says it can't be undone: it never could be, and the tag did not say so.
+- **The ground it serves.** The stop tint reaches 600 m round a station, as the job's walk does.
+- **The frame.** The scale town's frame budgets are measured with two small stations in view. Its blocks have no room for the large one, which the look lab's `station` scene draws.
 
 #### Pedestrians as built
 
@@ -2746,7 +2757,7 @@ M6-12 (#1066) put the fare in state and the buses in the budget.
 - [ ] Balance runs, sources, and M5's traffic checks done again
 - [ ] Walkthrough
 - [x] Bus stations for 6 and 12 lines, and the cap on a kerb stop (M6-23, added on 30 December 2026)
-- [ ] Bus stations placed, drawn and bulldozed (M6-24)
+- [x] Bus stations placed, drawn and bulldozed (M6-24)
 - [x] A main road at a junction, which the other roads yield to (M6-25, added on 30 December 2026)
 
 ### M7 Rail transport

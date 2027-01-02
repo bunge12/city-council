@@ -228,6 +228,8 @@ export async function drawScenes(page: Page, testInfo: TestInfo, backend: string
         const file = `${scene.name}-${cam.name}-${preset}-${backend}.png`;
         await test.step(file, async () => {
           const start = Date.now();
+          // In a headed browser the screen's own pointer starts over the middle of the map, where it would light up a bus station (M6-24).
+          await page.mouse.move(1, 1);
           await page.evaluate(
             async ([p, t]) => {
               (await window.cityCouncil.camera).rig.setPose(p, t);

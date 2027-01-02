@@ -28,13 +28,13 @@ export type Side = -1 | 1;
  * Where a walk starts or ends: beside segment `seg`, `along` metres from its
  * node A, on its right side looking from A to B (1), its left (-1), or
  * whichever is nearer the way (0). `door` is a point off the sidewalk it
- * comes from or goes to, as a lot's front.
+ * comes from or goes to, as a lot's front, at height `y` where it is not on the ground.
  */
 export interface WalkEnd {
   seg: number;
   side: Side | 0;
   along: number;
-  door?: { x: number; z: number };
+  door?: { x: number; y?: number; z: number };
 }
 
 /** A stretch walked beside one road, from `from` to `to` metres from its node A. */
@@ -428,9 +428,9 @@ export function walkPath(net: RoadNet, terrain: Terrain, route: WalkRoute, from:
     prev = far;
   };
 
-  const door = (d: { x: number; z: number } | undefined, l: { seg: number; side: Side }): void => {
+  const door = (d: WalkEnd["door"], l: { seg: number; side: Side }): void => {
     if (!d) return;
-    push(d.x, heightAt(terrain, d.x, d.z) + (roadside(roadTypeOf(net, l.seg), l.side).sidewalk > 0 ? ROADS.sidewalks.kerbHeight : 0), d.z, l.seg);
+    push(d.x, d.y ?? heightAt(terrain, d.x, d.z) + (roadside(roadTypeOf(net, l.seg), l.side).sidewalk > 0 ? ROADS.sidewalks.kerbHeight : 0), d.z, l.seg);
   };
 
   // Each step as laid out: the stretches cut back from the junctions they turn at, and run on to where a road is crossed.

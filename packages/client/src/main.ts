@@ -46,7 +46,12 @@ import {
   ZONING_BALANCE,
   trafficLoad,
   type Block,
+  BUS_STATIONS,
+  isStation,
+  isStationStop,
   isStop,
+  stationStopOf,
+  type BuildingState,
   type StopState,
   type BuildingGround,
   type BuildingInfo,
@@ -78,7 +83,7 @@ import { loadSound, saveSound, type SoundSettings } from "./sound/settings";
 import { SaveClient, fetchCityFile, requestPersistence, takeLoadAddress, type PersistenceResult } from "./save/page";
 import { SAVES_CHANNEL, type LoadFileMessage, type SaveStatus } from "./save/channel";
 import { createCameraControls, type CameraControls } from "./camera/controls";
-import type { GroundHit } from "./camera/pick";
+import type { GroundHit, Ray } from "./camera/pick";
 import { createCameraRig, type CameraRig } from "./camera/rig";
 import { startPose } from "./camera/start-pose";
 import { createView, viewOptions, wantsWebGL, type View } from "./render/view";
@@ -125,9 +130,11 @@ import { TransitUse } from "./tools/transit-use";
 import { createTransitLayer, type TransitDrawing } from "./render/transit-layer";
 import { openLine } from "./ui/Transit";
 import { createStopAreaLayer, type StopPoint } from "./render/stop-areas";
+import { createStationGhostLayer, type StationGhost } from "./render/station-ghost";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
 import { allForward } from "./render/road-strips";
+import { StationToolController, type StationPreview } from "./tools/station-tool";
 import { LandmarkToolController, type LandmarkHover, type LandmarkPreview } from "./tools/landmark-tool";
 import { PlanDrafter } from "./tools/plan-mode";
 import { mountUi } from "./ui/App";
@@ -147,7 +154,9 @@ import {
   setJunctionCard,
   setJunctionHover,
   setLandmarkHover,
+  setStationHover,
   setStopHover,
+  type StationOf,
   setStopToolHover,
   setTransitHover,
   setTransitStop,
@@ -193,6 +202,7 @@ import { createBuses, pickBus, ridersAboard, type Bus, type BusesReport } from "
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
 import { WALKER_IDS, WALK_ALL, WALK_TO_STOP, createWalkers, type Walker, type WalkersReport } from "./cars/walkers";
 import { WALKING_SPEED } from "./cars/walk-path";
+import { stationSite } from "./cars/station-bays";
 import { createStopSpots } from "./cars/stop-spots";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
@@ -545,20 +555,22 @@ const trafficCars = createTrafficCars({
 let drawnWalkers: () => number = () => 0;
 /** Where a stop is drawn, once the view is up. */
 let stopDrawnAt: View["stopPlace"] = () => null;
+/** The bus station stop `id` belongs to, or null (M6-24). */
+const stationAt = (id: number) => stationSite({ state: () => mirror.state, terrain: () => shownTerrain, building: (b) => mirror.building(b) }, id, (typeId) => NORTH_AMERICAN.stationYard(typeId));
 // The people on the sidewalks (M6-15): from the walks the sim gives for the zones in view, in the same period. They send nothing either.
 const walkers = createWalkers({
   state: () => mirror.state,
   terrain: () => shownTerrain,
   building: (id) => mirror.building(id),
   zoneWalks: (zones, period, count) => mirror.zoneWalks(zones, period, count),
-  ...createStopSpots(() => mirror.state, (id) => stopDrawnAt(id)),
+  ...createStopSpots(() => mirror.state, (id) => stopDrawnAt(id), (id) => stationAt(id)),
 });
 // The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
 trafficCars.setPeriod(useUi.getState().trafficPeriod);
 /** The buses and bars the last frame drew, once the view is up. */
 let drawnBuses: () => { buses: number; bars: number } = () => ({ buses: 0, bars: 0 });
 // The buses on screen (M6-14): each line's, on the path its last landing gave it, in the same period. They send nothing either.
-const buses = createBuses({ state: () => mirror.state, terrain: () => shownTerrain, stopAt: (id) => stopDrawnAt(id) }, NORTH_AMERICAN.bus.length);
+const buses = createBuses({ state: () => mirror.state, terrain: () => shownTerrain, stopAt: (id) => stopDrawnAt(id), stationAt: (id) => stationAt(id) }, NORTH_AMERICAN.bus.length);
 buses.setPeriod(useUi.getState().trafficPeriod);
 walkers.setPeriod(useUi.getState().trafficPeriod);
 useUi.subscribe((now, before) => {
@@ -844,6 +856,15 @@ const landmarkTool = new LandmarkToolController({
   plan: (payload) => mirror.planLandmark(payload),
   send: (payload) => sendCommand("PlaceLandmark", payload),
 });
+const stationTool = new StationToolController({
+  get: () => useUi.getState(),
+  set: (patch) => useUi.setState(patch),
+  city: () => mirror.state,
+  // Its lot follows from the lots and its stop from the roads and the other stops.
+  version: () => cityVersion,
+  plan: (payload) => mirror.planBusStation(payload),
+  send: (payload) => sendCommand("PlaceBusStation", payload),
+});
 const stopTool = new StopToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -1006,6 +1027,7 @@ const services: AppServices = {
   zoneTool,
   landmarkTool,
   stopTool,
+  stationTool,
   lineTool,
   lineRoutes,
   transitUse,
@@ -1736,25 +1758,42 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const ground = rig.pickGround(p.x, p.y);
     return view.pickStop(rig.ray(p.x, p.y), ground ? ground.distance + 1 : Infinity);
   }
+  /** Building `id` if it is a bus station, or -1 (M6-24). */
+  const stationOf = (id: number): number => (id >= 0 && mirror.state && isStation(mirror.state.buildings as BuildingState, id) ? id : -1);
+  /** The bus station drawn under screen point `p` or whose lot `ground` is on, as its stop, or -1 (M6-24). */
+  function stationStopAt(p: { x: number; y: number }, ground: { x: number; z: number } | null): number {
+    if (useUi.getState().underground || !mirror.state) return -1;
+    const drawn = buildingAtPointer(p);
+    const id = stationOf(drawn >= 0 ? drawn : ground ? (mirror.buildingAt(ground.x, ground.z)?.id ?? -1) : -1);
+    return id < 0 ? -1 : stationStopOf(mirror.state.stops as StopState, id);
+  }
+  /** Whether a building stands along `ray` nearer than `limit`. A bus station does not: its lanes and its people are in the open under its canopies. */
+  const behindBuilding = (ray: Ray, limit: number): boolean => {
+    const id = view.pickBuilding(ray, limit);
+    return id >= 0 && stationOf(id) < 0;
+  };
   /** What the stop tool is over with the pointer at screen point `p` and `ground` under it. */
   const stopHoverAt = (ground: { x: number; z: number } | null, p: { x: number; y: number } | null): StopHover => ({ ground, segment: p ? segmentAt(p) : -1, deck: p ? segmentAt(p, -1, true) : -1 });
   /**
-   * What the line tool is over: the stop whose sign or shelter is under the pointer, or else the one nearest it on the
+   * What the line tool is over: the stop whose sign or shelter is under the pointer, the stop of the bus station there (M6-24), or else the one nearest it on the
    * ground within a few pixels, since from high up a sign is too small to point at. Not with the pointer on a raised deck,
    * where the ground behind it is another place.
    */
   const lineHoverAt = (ground: { x: number; y: number; z: number; distance: number } | null, p: { x: number; y: number } | null): LineHover => {
     const over = stopHoverAt(ground, p);
-    const drawn = p ? stopAtPointer(p) : -1;
+    const kerb = p ? stopAtPointer(p) : -1;
+    const drawn = kerb < 0 && p && (over.deck ?? -1) < 0 ? stationStopAt(p, ground) : kerb;
     const stops = mirror.state?.stops;
     if (drawn >= 0 || !ground || !stops || (over.deck ?? -1) >= 0) return { ...over, stop: drawn };
     return { ...over, stop: nearestStop(stops, ground.x, ground.z, Math.max(LINE_LOOK.catchMetres, LINE_LOOK.catchPx * metresPerPixel(ground))) };
   };
+  const notStation = (id: number): number => (stationOf(id) >= 0 ? -1 : id);
   /** How the bulldozer finds each kind at screen point `p`: a building and a bus stop by their boxes under the ray, a road in screen pixels. */
   const pickerAt =
     (p: { x: number; y: number }) =>
     (kind: BulldozeKind, prefer: number, decks: boolean): number =>
-      kind === "building" ? buildingAtPointer(p) : kind === "stop" ? stopAtPointer(p) : segmentAt(p, prefer, decks);
+      // A station is a kind of its own, and no building of the bulldozer's.
+      kind === "station" ? stationOf(buildingAtPointer(p)) : kind === "building" ? notStation(buildingAtPointer(p)) : kind === "stop" ? stopAtPointer(p) : segmentAt(p, prefer, decks);
   controls.onPick((hit) => {
     hooks.lastPick = hit;
     setViewReadout({ pick: metres(hit) });
@@ -1793,6 +1832,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (landmarkTool.active()) {
       const pointer = controls.pointer();
       landmarkTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 }, mirror.state?.budget.treasury ?? 0);
+      return;
+    }
+    if (stationTool.active()) {
+      const pointer = controls.pointer();
+      stationTool.click({ ground: hit, segment: pointer ? segmentAt(pointer) : -1 }, mirror.state?.budget.treasury ?? 0);
       return;
     }
     if (stopTool.active()) {
@@ -2047,18 +2091,23 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const zoneLayer = createZonePreviewLayer(view.scene, () => hooks.terrain);
   // The landmark tool's lot, green or red, and a lot sent and not yet built (M4-17).
   const landmarkLayer = createZonePreviewLayer(view.scene, () => hooks.terrain, { name: "landmark", opacity: LANDMARK_PREVIEW.opacity, pendingOpacity: LANDMARK_PREVIEW.pendingOpacity });
-  const landmarkMarks = (p: LandmarkPreview, look: "live" | "pending"): ZoneMark[] => {
+  const landmarkMarks = (p: LandmarkPreview | StationPreview, look: "live" | "pending"): ZoneMark[] => {
     const colour = look === "pending" || (p.ok && p.refusal === null) ? LANDMARK_PREVIEW.ok : LANDMARK_PREVIEW.refused;
     return p.cells.map((c) => ({ corners: c.corners, colour }));
   };
+  // The bus station tool's building on its lot, and those sent and not yet built (M6-24).
+  const stationGhosts = createStationGhostLayer(view.scene, NORTH_AMERICAN, (x, z) => heightAt(hooks.terrain, x, z));
+  const stationGhost = (p: StationPreview, look: "live" | "pending"): StationGhost[] =>
+    p.corners === null ? [] : [{ station: p.station, corners: p.corners, look: look === "pending" ? "pending" : p.ok && p.refusal === null ? "ok" : "refused" }];
   // The bus stop tool's ghost, green or red, and the stops sent and not yet placed (M6-05).
   const stopGhosts = createStopGhostLayer(view.scene, (x, z) => heightAt(hooks.terrain, x, z));
   // The ground the stops serve, under them.
   const stopAreaLayer = createStopAreaLayer(view.scene, (x, z) => Math.max(heightAt(hooks.terrain, x, z), hooks.terrain.waterLevel));
   hooks.stopAreas = () => stopAreaLayer.counts();
+  const areaPoint = (s: StopState, id: number): StopPoint => ({ x: s.x[id] ?? 0, z: s.z[id] ?? 0, station: isStationStop(s, id) });
   const allStops = (): StopPoint[] => {
-    const s = mirror.state?.stops;
-    return s ? Array.from(s.flags.keys()).filter((id) => isStop(s as StopState, id)).map((id) => ({ x: s.x[id] ?? 0, z: s.z[id] ?? 0 })) : [];
+    const s = mirror.state?.stops as StopState | undefined;
+    return s ? Array.from(s.flags.keys()).filter((id) => isStop(s, id)).map((id) => areaPoint(s, id)) : [];
   };
   /** The ghost of a stop at `along` on segment `seg`, worked out again only when the place or the city does. */
   let ghostKey = "";
@@ -2082,6 +2131,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       sentStops.set(p, place);
     }
     return place;
+  };
+  /** The bus station stop `id` belongs to, for its readout, or null (M6-24). */
+  const stationReadout = (id: number): StationOf | null => {
+    const state = mirror.state;
+    if (!state || !isStationStop(state.stops as StopState, id)) return null;
+    const building = state.stops.building[id] ?? -1;
+    const kind = BUS_STATIONS[state.buildings.type[building] ?? -1];
+    return kind ? { kind: kind.id, name: kind.name, width: state.buildings.width[building] ?? 0, depth: state.buildings.depth[building] ?? 0, most: kind.lines } : null;
   };
   /** The road a stop stands on, for its readouts, or null. */
   const stopRoad = (seg: number): StopRoad | null => {
@@ -2244,7 +2301,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const key = ui.tool === null && pointer ? `${pointer.x},${pointer.y},${c.x},${c.y},${c.z},${rig.pose.yaw},${rig.pose.pitch},${worldVersion},${view.buildingFormVersion()},${view.stopShelters()},${ui.underground}` : "";
     if (key !== stopHoverKey) {
       stopHoverKey = key;
-      stopHovered = key === "" || !pointer ? -1 : stopAtPointer(pointer);
+      const kerb = key === "" || !pointer ? -1 : stopAtPointer(pointer);
+      // A bus station's building is its stop (M6-24).
+      stopHovered = key === "" || !pointer || kerb >= 0 ? kerb : stationStopAt(pointer, rig.pickGround(pointer.x, pointer.y));
     }
     return stopHovered;
   };
@@ -3010,7 +3069,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (!car) return null;
     const c = view.camera.position;
     const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
-    return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
+    return behindBuilding(rig.ray(p.x, p.y), distance) ? null : car;
   }
   /** The bus drawn under screen point `p`, or null: not one behind a building or the ground, but for a bar, which is drawn over both. */
   function busAtPointer(p: { x: number; y: number }): Bus | null {
@@ -3019,7 +3078,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const ray = rig.ray(p.x, p.y);
       const ground = rig.pickGround(p.x, p.y);
       const hit = pickBus(ray, buses.buses(), NORTH_AMERICAN.bus, ground ? ground.distance + 1 : Infinity);
-      return hit && view.pickBuilding(ray, hit.distance) < 0 ? hit.bus : null;
+      return hit && !behindBuilding(ray, hit.distance) ? hit.bus : null;
     }
     if (bars === 0) return null;
     let best: Bus | null = null;
@@ -3070,7 +3129,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const w = walkers.pickAt(p.x, p.y, projectAhead);
     if (!w) return null;
     const c = view.camera.position;
-    return view.pickBuilding(rig.ray(p.x, p.y), Math.hypot(w.at.x - c.x, w.at.y - c.y, w.at.z - c.z)) >= 0 ? null : w;
+    return behindBuilding(rig.ray(p.x, p.y), Math.hypot(w.at.x - c.x, w.at.y - c.y, w.at.z - c.z)) ? null : w;
   }
   /** The walkers' frame (M6-15): moved on, asked for and drawn. */
   const walkersFrame = (seconds: number, moved: number): void => {
@@ -3286,15 +3345,20 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       `${zoneShown ? zonePreviewId : "-"}|${zonePendingNow.map((p) => p.id).join(",")}`,
     );
     document.body.dataset["zonePreview"] = zoneNow ? (zoneNow.ok ? String(zoneNow.cells.length) : "0") : "";
-    // The landmark tool: a lot sent, then the one under the pointer.
-    const landmarkHover: LandmarkHover = { ground: cursor, segment: landmarkTool.active() && pointerNow ? segmentAt(pointerNow) : -1 };
+    // The landmark tool: a lot sent, then the one under the pointer. The bus station tool's the same way (M6-24), with its building on it.
+    const landmarkHover: LandmarkHover = { ground: cursor, segment: (landmarkTool.active() || stationTool.active()) && pointerNow ? segmentAt(pointerNow) : -1 };
+    const stationNow = stationTool.active() ? stationTool.preview(landmarkHover, mirror.state?.budget.treasury ?? 0) : null;
+    const stationSent = useUi.getState().stationPending;
     const landmarkNow = landmarkTool.active() ? landmarkTool.preview(landmarkHover, mirror.state?.budget.treasury ?? 0) : null;
     const landmarkSent = useUi.getState().landmarkPending;
     landmarkLayer.show(
-      () => (landmarkNow ? landmarkMarks(landmarkNow, "live") : []),
-      () => landmarkSent.flatMap((p) => landmarkMarks(p.preview, "pending")),
-      `${previewId(landmarkNow)}|${landmarkSent.map((p) => p.id).join(",")}`,
+      () => [landmarkNow, stationNow].flatMap((p) => (p ? landmarkMarks(p, "live") : [])),
+      () => [...landmarkSent, ...stationSent].flatMap((p) => landmarkMarks(p.preview, "pending")),
+      `${previewId(landmarkNow)},${previewId(stationNow)}|${landmarkSent.map((p) => p.id).join(",")}|${stationSent.map((p) => p.id).join(",")}`,
     );
+    stationGhosts.show([...stationSent.flatMap((p) => stationGhost(p.preview, "pending")), ...(stationNow ? stationGhost(stationNow, "live") : [])], `${previewId(stationNow)}|${stationSent.map((p) => p.id).join(",")}`);
+    document.body.dataset["stationPreview"] = stationNow ? (stationNow.ok && stationNow.refusal === null ? "ok" : "refused") : "";
+    setStationHover(stationNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: stationNow } : null);
     document.body.dataset["landmarkPreview"] = landmarkNow ? (landmarkNow.ok && landmarkNow.refusal === null ? "ok" : "refused") : "";
     setLandmarkHover(landmarkNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: landmarkNow } : null);
     // The bus stop tool: the stops sent, then the one a click would place.
@@ -3457,6 +3521,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
             stop: stopOver,
             segment: stopSeg,
             road: stopOverRoad,
+            station: stationReadout(stopOver),
             lines: mirror.state ? linesAt(mirror.state.lines, [stopOver]) : [],
             day: stopUse ? { on: sumOf(stopUse.on), off: sumOf(stopUse.off), change: sumOf(stopUse.change) } : null,
           }
@@ -3464,8 +3529,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     );
     document.body.dataset["stopHover"] = stopOverRoad ? String(stopOver) : "";
     const stops = mirror.state?.stops;
-    const servedFrom = stopOverRoad && stops ? { x: stops.x[stopOver] ?? 0, z: stops.z[stopOver] ?? 0 } : stopNow && stopLook === "ok" ? stopNow.spot : null;
-    stopAreaLayer.show(allStops, stopTool.active() ? `${stopsVersion}` : "", servedFrom);
+    const stationSpot = stationNow?.stop && stationNow.refusal === null ? { ...stationNow.stop, station: true } : null;
+    const servedFrom = stopOverRoad && stops ? areaPoint(stops as StopState, stopOver) : stopNow && stopLook === "ok" ? stopNow.spot : stationSpot;
+    stopAreaLayer.show(allStops, stopTool.active() || stationTool.active() ? `${stopsVersion}` : "", servedFrom);
     const underShown = planShown || stopOverRoad ? null : under;
     setBuildingHover(underShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, building: underShown, occupants: occupantsOf(underShown), ground: hoverGround, stage: hoverStage, plan: planTake } : null);
     document.body.dataset["buildingHover"] = underShown ? String(underShown.id) : "";
@@ -3474,10 +3540,11 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       () => ({
         clear: lotsOf([...(liveClears?.clears?.ids ?? []), ...(gridClearsNow?.clears?.ids ?? []), ...(upgradeClearsNow?.clears?.ids ?? []), ...takes.ids]),
         pending: [...sent.flatMap(lotsWhenSent), ...stopPads(razePending.filter((p) => !p.plan).flatMap((p) => p.preview.stops))],
-        hover: stopOverRoad ? null : (under?.corners ?? null),
+        // A bus station under the pointer is marked as the building it is.
+        hover: stopOverRoad && !(under?.station ?? false) ? null : (under?.corners ?? null),
         bulldoze: [...lotsOf(razeShown?.buildings ?? []), ...stopPads(razeShown?.stops ?? [])],
       }),
-      `${previewId(liveClears)},${previewId(gridClearsNow)},${previewId(upgradeClearsNow)}|${sent.map(previewId).join(",")}|${stopOverRoad ? "-" : (under?.id ?? "-")}|${previewId(razeShown)}|${worldVersion}|${takes.ids.join(",")}`,
+      `${previewId(liveClears)},${previewId(gridClearsNow)},${previewId(upgradeClearsNow)}|${sent.map(previewId).join(",")}|${stopOverRoad && !(under?.station ?? false) ? "-" : (under?.id ?? "-")}|${previewId(razeShown)}|${worldVersion}|${takes.ids.join(",")}`,
     );
     // The debug route tool's route, under nothing else the tools draw.
     const route = useUi.getState().routeResult;

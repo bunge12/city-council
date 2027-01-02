@@ -116,9 +116,12 @@ import {
   type DemandBar,
   type ReachableRoom,
   landmarkIds,
+  planPlaceBusStation,
   planPlaceLandmark,
   planPlaceStop,
   type LandmarkPlanResult,
+  type BusStationPlanResult,
+  type PlaceBusStationPayload,
   type PlaceLandmarkPayload,
   type PlanItemInput,
   type RehearsePlanMessage,
@@ -474,6 +477,17 @@ export class SimMirror {
     const state = this.current;
     if (!state) return { ok: false, reason: "the city has not loaded yet" };
     return planPlaceLandmark(state, payload);
+  }
+
+  /**
+   * What placing a bus station with `payload` would do, by the sim's own
+   * `planPlaceBusStation` on the copy: its footprint, its stop, its price and
+   * the reason the treasury cannot pay, or why it is refused (M6-24). Changes nothing.
+   */
+  planBusStation(payload: PlaceBusStationPayload): BusStationPlanResult {
+    const state = this.current;
+    if (!state) return { ok: false, reason: "the city has not loaded yet" };
+    return planPlaceBusStation(state, payload);
   }
 
   /**

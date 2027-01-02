@@ -3,7 +3,7 @@
 // Zoning is an overlay too, but it is not in the list: the zone tool turns
 // it on and off with itself, and so do the road and grid tools, so the
 // player sees the cells a road would bring beside the ones already there,
-// and the landmark tool, so the cells a lot would take show (M4-17).
+// and the landmark and bus station tools, so the cells a lot would take show (M4-17, M6-24).
 // Only one overlay shows at a time. The traffic overlay (issue #482) colours
 // the roads, not the cells, so the cell meshes hide while it shows, and the
 // transit overlay (M6-17) draws the bus lines over them.
@@ -71,7 +71,7 @@ export function showsCells(overlay: OverlayId | null): boolean {
 }
 
 /** The tools that bring the zoning overlay with them. */
-const ZONING_TOOLS: readonly (string | null)[] = ["zone", "road", "grid", "landmark"];
+const ZONING_TOOLS: readonly (string | null)[] = ["zone", "road", "grid", "landmark", "station"];
 
 /** Whether tool `tool` brings the zoning overlay with it. */
 export function bringsZoning(tool: string | null): boolean {
