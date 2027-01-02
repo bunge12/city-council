@@ -25,12 +25,14 @@ import {
   type SimState,
 } from "../src/index";
 import landValueJson from "../balance/landvalue.json" with { type: "json" };
+import { createStops, copyStops, writeStop } from "../src/transit/stops";
+import { linePathsFrom } from "../src/transit/line-paths";
 import { bestCandidate, candidateSets, isCandidateSetAside, setAside, setAsideCount } from "../src/buildings/candidates";
 import { seeBuilding } from "../src/buildings/bulldoze";
 import { tryFindsLot } from "../src/buildings/grower";
 import { buildingInfo, landGrids, lotCentres, segmentBuildings } from "../src/buildings/where";
 import { drawProfile, homeWeight } from "../src/pops/arrivals";
-import { wealthMixAt } from "../src/landvalue/balance";
+import { falloff, wealthMixAt } from "../src/landvalue/balance";
 import { nextFloat, seedRng } from "../src/rng";
 import { segmentIdLimit } from "../src/roads/network";
 import { MORNING_PEAK, TRAFFIC_FIGURES, directionLanes, trafficIndex } from "../src/traffic/traffic";
@@ -279,6 +281,42 @@ function expectBest(state: SimState, when: string): void {
 }
 
 /**
+ * The middle of a free cell worth less than the best free cell, that a
+ * served stop on it makes worth more than any of them, whatever a stop
+ * there gives those (M6-13).
+ */
+function runnerUp(state: SimState): { x: number; z: number } {
+  const { kept } = candidateSets(state, syncCells(state), () => segmentBuildings(state));
+  const cells = [...kept].map((k) => {
+    const ref = refOf(Math.floor(k));
+    return { ...cellRefCentre(state, ref), v: landValueAt(state, ref)?.value ?? -1 };
+  });
+  const best = Math.max(...cells.map((c) => c.v));
+  const stop = LAND_VALUE_BALANCE.busStop;
+  const tops = cells.filter((c) => c.v === best);
+  // Give or take a square's reach either way: what the best cells could gain from a stop at c.
+  const gain = (d: number) => falloff(stop, Math.max(0, d - 48));
+  const found = cells.find((c) => c.v < best && c.v + stop.points > best + Math.max(...tops.map((t) => gain(Math.hypot(t.x - c.x, t.z - c.z)))));
+  if (!found) throw new Error("no free cell a stop makes the best");
+  return found;
+}
+
+/**
+ * Puts stops at `places` in state, ids from 0, and lines' paths as a landing
+ * writes them that serve all of them, as if a line ran through them (M6-13).
+ * The next real landing, finding no such line, takes the paths away.
+ */
+function serveStops(state: SimState, places: readonly { x: number; z: number }[]): void {
+  const stops = copyStops(createStops(), places.length);
+  places.forEach((p, id) => writeStop(stops, { id, seg: 0, along: 0, x: p.x, z: p.z, placed: 0 }));
+  state.stops = stops;
+  const ids = places.map((_, id) => id);
+  const served = ids.length >= 2 ? ids.length : 0;
+  const hops = served === 0 ? [] : new Array(2 * (served - 1)).fill(0).map(() => ({ time: [0, 0, 0, 0], path: [], riders: [0, 0, 0, 0] }));
+  state.linePaths = linePathsFrom([{ id: 0, from: state.tick, made: 1, stops: ids, placeSeg: ids.map(() => 0), placeAlong: ids.map(() => 0), served, loop: false, hops, riders: 0 }]);
+}
+
+/**
  * Lands made-up traffic as an assignment would (M5-17): each road segment
  * gets a morning peak volume drawn from `seed`, from none to twice its
  * capacity, so some are quiet, some noisy and some jammed.
@@ -323,6 +361,29 @@ describe("the grower's order", () => {
     expect(setAsideCount(state)).toBe(60);
   });
 
+  it("counts a served bus stop's points, from the landing that serves it to the one that stops (M6-13)", () => {
+    const l = layout();
+    const state = l.state;
+    zoneFactories(l);
+    zoneWaterStrip(l);
+    zoneFactoryStrip(l);
+    zoneR3Gaps(l);
+    expectOrder(state, "zoned");
+    const best = () => bestCandidate(state, syncCells(state), () => segmentBuildings(state), () => landGrids(state), 0);
+    const before = best();
+    // This little town's free cells by the water are worth far more than the rest: a stop worth more than the gap makes one of the rest the best.
+    withValue(LAND_VALUE_BALANCE.busStop, "points", 20, () => {
+      const spot = runnerUp(state);
+      serveStops(state, [spot, spot]);
+      expectOrder(state, "a stop served");
+      expect(best()).not.toEqual(before);
+      // The line's paths no longer serve it.
+      serveStops(state, [spot]);
+      expectOrder(state, "the stop no longer served");
+      expect(best()).toEqual(before);
+    });
+  });
+
   it("is the free cell of highest value, the lower of two the same, through growth, industry, the centre moving, zoning, a bulldozer, a change of roads and traffic", () => {
     const l = layout();
     const state = l.state;
@@ -352,6 +413,7 @@ describe("the grower's order", () => {
             const grids = landGrids(state);
             expect(grids.congestion.some((c) => c > 0) && grids.noise.some((n) => n > 0), `day ${day}: traffic reaches land value`).toBe(true);
           }
+          // Served bus stops by both strips, then one of them gone (M6-13): the order counts their points.
           if (day === 14) ok(state, "BuildRoad", { from: { x: l.xs - CELL * 20, z: l.zs - CELL * 8 }, to: { x: l.xs + CELL * 20, z: l.zs - CELL * 8 }, type: "street" });
           // Candidates already filed, rezoned and back: filed again where they were worked out before (#496).
           if (day === 18) zoneRect(state, "commercial", 1, { x: l.x0 + CELL * 70 + 2, z: l.z0 + 5 + 24 }, { x: l.x0 + CELL * 94 - 2, z: l.z0 + 5 + 24 }, 44);

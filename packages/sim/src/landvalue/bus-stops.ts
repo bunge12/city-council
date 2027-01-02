@@ -133,7 +133,7 @@ export function catchUpStopValue(value: StopValue, state: Pick<SimState, "stops"
   if (note) for (let b = 0; b < boxes.length; b += 2) note((boxes[b] ?? 0) - far - q, (boxes[b + 1] ?? 0) - far - q, (boxes[b] ?? 0) + far + q, (boxes[b + 1] ?? 0) + far + q);
 }
 
-/** The squares whose centres lie in the box from (x0, z0) to (x1, z1), clamped to the map: i0, j0, i1, j1. */
+/** The squares that hold a point of the box from (x0, z0) to (x1, z1), clamped to the map: i0, j0, i1, j1. */
 function squaresIn(x0: number, z0: number, x1: number, z1: number): [number, number, number, number] {
   const q = LAND_VALUE_BALANCE.squareSize;
   const side = pollutionSide();
@@ -145,12 +145,13 @@ function restamp(value: StopValue, x0: number, z0: number, x1: number, z1: numbe
   const side = pollutionSide();
   const [i0, j0, i1, j1] = squaresIn(x0, z0, x1, z1);
   for (let j = j0; j <= j1; j++) value.grid.fill(0, j * side + i0, j * side + i1 + 1);
-  const far = LAND_VALUE_BALANCE.busStop.far;
+  // Every stop that reaches a square cleared, whose centre may lie outside the box by up to a square.
+  const reach = LAND_VALUE_BALANCE.busStop.far + LAND_VALUE_BALANCE.squareSize;
   for (let id = 0; id < value.served.length; id++) {
     if (value.served[id] !== 1) continue;
     const sx = value.x[id] ?? 0;
     const sz = value.z[id] ?? 0;
-    if (sx + far < x0 || sx - far > x1 || sz + far < z0 || sz - far > z1) continue;
+    if (sx + reach < x0 || sx - reach > x1 || sz + reach < z0 || sz - reach > z1) continue;
     stampStop(value.grid, sx, sz, x0, z0, x1, z1);
   }
 }

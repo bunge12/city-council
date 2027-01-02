@@ -68,6 +68,7 @@ import { terrainOf } from "../terrain/cache";
 import { TERRAIN_BALANCE, mapSize } from "../terrain/terrain";
 import { LAND_VALUE_BALANCE, LAND_VALUE_MAX, falloff } from "../landvalue/balance";
 import { pollutionAt } from "../landvalue/pollution";
+import { stopPointsAt } from "../landvalue/bus-stops";
 import { congestionOf, noiseAt } from "../landvalue/road-noise";
 import type { LandGrids } from "../landvalue/grids";
 import { waterDistanceAt } from "../landvalue/water";
@@ -232,7 +233,7 @@ export function dropSegment(order: LotOrder, seg: number): void {
   for (let col = 0; col < cols.zone.length; col++) if ((cols.zone[col] ?? 0) !== 0) removeCandidate(order, seg, col);
 }
 
-/** The road and water points of land at (x, z) fronting a road of type `roadType`. */
+/** The base, road and water points of land at (x, z) fronting a road of type `roadType`. */
 function staticPoints(state: SimState, x: number, z: number, roadType: number): number {
   const lv = LAND_VALUE_BALANCE;
   const id = roadAccessId(state.roads, roadType);
@@ -604,17 +605,19 @@ function followCentre(order: LotOrder, state: SimState): void {
 
 /** The most a candidate of `tile` can be worth. */
 function tileBound(order: LotOrder, tile: Tile): number {
-  if (order.cw === 0) return Math.min(LAND_VALUE_MAX, tile.maxS);
+  // A served bus stop may add its points anywhere (M6-13).
+  const stop = LAND_VALUE_BALANCE.busStop.points;
+  if (order.cw === 0) return Math.min(LAND_VALUE_MAX, tile.maxS + stop);
   const x0 = tile.tx * TILE;
   const z0 = tile.tz * TILE;
   const dx = Math.max(0, x0 - order.cx, order.cx - (x0 + TILE));
   const dz = Math.max(0, z0 - order.cz, order.cz - (z0 + TILE));
-  return Math.min(LAND_VALUE_MAX, tile.maxS + centrePoints(Math.sqrt(dx * dx + dz * dz)));
+  return Math.min(LAND_VALUE_MAX, tile.maxS + stop + centrePoints(Math.sqrt(dx * dx + dz * dz)));
 }
 
 /** Finds `tile`'s best candidate afresh, and its highest `s`. */
 function lookAgain(order: LotOrder, tile: Tile, grids: LandGrids): void {
-  const { pollution: grid, noise, congestion } = grids;
+  const { pollution: grid, noise, congestion, busStop } = grids;
   const lv = LAND_VALUE_BALANCE;
   const { keys, s, x, z } = tile;
   const centred = order.cw !== 0;
@@ -635,7 +638,7 @@ function lookAgain(order: LotOrder, tile: Tile, grids: LandGrids): void {
     const pollution = Math.min(lv.maxPollution, Math.max(0, pollutionAt(grid, xi, zi)));
     const key = keys[i] as number;
     const traffic = congestionOf(congestion, Math.floor(key / CELL_KEY_STRIDE)) + Math.min(lv.maxNoise, Math.max(0, noiseAt(noise, xi, zi)));
-    const value = Math.min(LAND_VALUE_MAX, Math.max(0, si + centre - pollution - traffic));
+    const value = Math.min(LAND_VALUE_MAX, Math.max(0, si + centre + stopPointsAt(busStop, xi, zi) - pollution - traffic));
     values?.push(value);
     if (value > bestValue || (value === bestValue && key < bestKey)) {
       bestValue = value;
