@@ -2310,6 +2310,15 @@ export const TRANSIT_LOOK = {
   catchPx: 4,
 } as const;
 
+/**
+ * Each way to travel's colour, as sRGB hex, wherever a picture or a graph
+ * tells them apart (M6-19): the statistics panel's graph, and the cycling
+ * overlay's hue (M6-16). The bus is red and the bike green, as their lanes
+ * are (`ROADS.strips`). Checked with the dataviz validator on the panel's
+ * dark surface, every pair against every other.
+ */
+export const MODE_COLOURS = { driving: 0x3987e5, bus: 0xd1443a, cycling: 0x35b07c, walking: 0xc79410 } as const;
+
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {
   at: number;

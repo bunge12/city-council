@@ -285,6 +285,8 @@ export interface ViewReadout {
   camHeight: string;
   zoomBand: string;
   cursor: string;
+  /** The trips out of the traffic zone under the cursor by mode, for tuning (M6-19). Worked out only while the panel is open. */
+  zoneModes: string;
   pick: string;
   /** Road meshes drawn, and how many chunks the last road change rebuilt. */
   roads: string;
@@ -308,6 +310,7 @@ export const useViewReadout = create<ViewReadout>(() => ({
   camHeight: "-",
   zoomBand: "-",
   cursor: "-",
+  zoneModes: "-",
   pick: "none",
   roads: "-",
   roadRebuilds: "-",

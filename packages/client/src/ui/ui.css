@@ -1069,7 +1069,21 @@ kbd {
   shape-rendering: crispEdges;
 }
 
-#stats-line {
+/* The legend of how people travel (M6-19), each mode's share beside its key. */
+.stats-modes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 10px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+#stats-line,
+.stats-mode-line {
   fill: none;
   stroke-width: 2;
   stroke-linejoin: round;
@@ -1155,6 +1169,12 @@ kbd {
   font-variant-numeric: tabular-nums;
   text-decoration: underline dotted var(--ink-soft);
   text-underline-offset: 3px;
+}
+
+/* A figure with no graph, in line with those that have one. */
+.stats-group .stat-plain {
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 #ui .stat-pick[aria-pressed="true"],

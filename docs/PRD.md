@@ -1080,6 +1080,8 @@ Each delta carries a copy of the totals and the yearly counts, plus any samples 
 
 The statistics panel (M3-16) opens from the top bar's Stats button or with P. It graphs one series at a time over 1, 10 or 100 game years, never reaching back before the city's first month, and any breakdown below the graph can take population's place on it. A series is one entry in a list in the client (`stat-series.ts`): a label, a colour, where its value and monthly history are read and how its numbers are written, so a later module adds a line by adding an entry. The panel reads the client's copy and changes nothing in state.
 
+How people travel (M6-19, #1073). A group of its own after Traffic lists the trips a day by car, bus, bike and on foot, all trips, and the bus riders, as the last landing counted them. A rider who changes lines counts on each, as in the line panel, so the riders can be more than the trips by bus. Any of the four puts one graph up with a line for each mode's share of the trips, 0% to 100%, and a legend with the shares now. It is the one graph with more than one line, since the shares only mean something beside each other. A month with no trips counted has no point, so a city saved before M6 shows nothing before its first landing. Each mode has one colour wherever a graph or an overlay tells them apart (`MODE_COLOURS`): car blue, bus red and bike green as their lanes are, on foot amber. The debug panel gives the trips out of the traffic zone under the cursor and their shares, for tuning.
+
 #### Balance check and the first tuning pass
 
 **`pnpm balance`** (M3-21, #192). `scripts/balance.mjs` runs each standard city in a Node process of its own, side by side, and prints one table per city with a line per game year: population, each bar's average over the year, how many times each bar changed sign as the top bar shows it, unemployment, jobs per resident, vacant and abandoned buildings, births, deaths, arrivals and departures, empty places in homes, the share of each zone's cells with no building, and the jobs by kind. The table goes to stdout and is the same on every run; how long each city took goes to stderr, about 5 to 30 s each on the development container. `--set file.path=value` changes one number for the run, in `buildings`, `demand`, `economy`, `landvalue`, `pops`, `progression`, `roads`, `time` or `traffic` (since #486), before the sim loads, so even a number read once at load, such as a type's `jobsPerCell`, takes it, and the sim's own checks see it. `--city` runs some of the cities, `--years` changes the ten. The runner, `packages/sim/test/balance/run.ts`, steps the sim in Node with no worker and no clock: Node 22's `--experimental-transform-types` runs the TypeScript as it stands, with a resolve hook (`scripts/ts-hook.mjs`) for the sources' imports without an extension. It is for reading, not a test: the scenario tests pin behaviour.
@@ -2756,7 +2758,7 @@ The bike joined the split in #1065 (M6-11).
 - [ ] The cycling overlay and cyclists drawn
 - [x] The transit overlay and the readouts of a stop and a line
 - [ ] Following a rider onto a bus and off
-- [ ] Mode share in the statistics panel
+- [x] Mode share in the statistics panel
 - [ ] Sound: buses and street life
 - [ ] Balance runs, sources, and M5's traffic checks done again
 - [ ] Walkthrough
