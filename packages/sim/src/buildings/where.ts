@@ -59,6 +59,7 @@ import { anchorSpan, measureCurve } from "../zoning/shape";
 import { readAnchor } from "../roads/network";
 import { createPollutionGrid, pollutionSourceOf, stampPollution } from "../landvalue/pollution";
 import { catchUpRoadNoise, createRoadNoise, roadNoiseBehind, type RoadNoise } from "../landvalue/road-noise";
+import { catchUpStopValue, createStopValue, stopValueBehind, type StopValue } from "../landvalue/bus-stops";
 import type { LandGrids } from "../landvalue/grids";
 import { LAND_VALUE_BALANCE, falloff } from "../landvalue/balance";
 import { waterDistanceAt } from "../landvalue/water";
@@ -109,7 +110,7 @@ interface BuildingIndex {
   /** By building id: the 500 m chunk its lot's centre is in, and that chunk's `chunkEpoch` when its value was kept. */
   valueChunk: Int32Array;
   valueEpoch: Int32Array;
-  /** By chunk: bumped when pollution, road noise or congestion changes within reach of it, which makes every value kept for a building in it stale. */
+  /** By chunk: bumped when pollution, road noise, congestion or a served stop changes within reach of it, which makes every value kept for a building in it stale. */
   chunkEpoch: Int32Array;
   /** By building id: the industrial density it was filed with (landvalue/pollution.ts), or 0. */
   source: number[];
@@ -124,6 +125,12 @@ interface BuildingIndex {
    * touches a road (landvalue/road-noise.ts).
    */
   roadNoise: RoadNoise | null;
+  /**
+   * The points of the nearest served bus stop by square (M6-13), built on
+   * first use, then brought up to date when a landing writes the lines'
+   * paths or a stop is removed (landvalue/bus-stops.ts).
+   */
+  stopValue: StopValue | null;
   /** By building id: the jobs and the room in homes it was filed with, for `sums`. */
   jobs: number[];
   room: number[];
@@ -454,6 +461,7 @@ function build(b: BuildingState, cellIndex: CellIndex): BuildingIndex {
     source: [],
     pollution: null,
     roadNoise: null,
+    stopValue: null,
     jobs: [],
     room: [],
     sums: new Float64Array(6),
@@ -1055,8 +1063,26 @@ function roadNoiseOf(bi: BuildingIndex, state: SimState, partLanded = false): Ro
 }
 
 /**
+ * `bi`'s served stop points, brought up to date with `state`: built from
+ * every stop if it has none yet, else caught up with the landings and stop
+ * changes since. Each change tells the grower's candidates and the values
+ * kept for buildings where it was.
+ */
+function stopValueOf(bi: BuildingIndex, state: SimState): StopValue {
+  let value = bi.stopValue;
+  if (!value) {
+    value = createStopValue();
+    bi.stopValue = value;
+    catchUpStopValue(value, state, (x0, z0, x1, z1) => valuesMoved(bi, x0, z0, x1, z1));
+    return value;
+  }
+  if (stopValueBehind(value, state)) catchUpStopValue(value, state, (x0, z0, x1, z1) => valuesMoved(bi, x0, z0, x1, z1));
+  return value;
+}
+
+/**
  * The grids a land value reads, current with state: pollution from
- * industry and road noise by square, and congestion by segment. Read only.
+ * industry, road noise and served bus stops by square, and congestion by segment. Read only.
  * Derived: each follows from state, whenever it is first built.
  * `partLanded` as for `catchUpLandGrids`.
  */
@@ -1064,13 +1090,22 @@ export function landGrids(state: SimState, partLanded = false): LandGrids {
   // As for the pollution grid: filing follows the segment shapes alone.
   const { bi } = indexOf(state, false);
   const noise = roadNoiseOf(bi, state, partLanded);
-  return { pollution: pollutionOf(bi), noise: noise.grid, congestion: noise.congestion };
+  const stops = stopValueOf(bi, state);
+  return { pollution: pollutionOf(bi), noise: noise.grid, congestion: noise.congestion, busStop: stops.grid };
 }
 
-/** Whether the road noise and congestion are built and behind the traffic in state, without catching them up: for tests (#626). */
+/** Whether the road noise and congestion are built and behind the traffic in state, or the served stop points behind the stops and lines' paths, without catching them up: for tests (#626). */
 export function landGridsBehind(state: SimState): boolean {
   const bi = current(state);
-  return bi?.roadNoise != null && roadNoiseBehind(bi.roadNoise, state);
+  return (bi?.roadNoise != null && roadNoiseBehind(bi.roadNoise, state)) || (bi?.stopValue != null && stopValueBehind(bi.stopValue, state));
+}
+
+/** The served stop points by square as kept and as built afresh from state, for tests that check the two never part (M6-13). */
+export function stopValueSets(state: SimState): { kept: Uint8Array; fresh: Uint8Array } {
+  const kept = landGrids(state).busStop.slice();
+  const fresh = createStopValue();
+  catchUpStopValue(fresh, state);
+  return { kept, fresh: fresh.grid };
 }
 
 /**

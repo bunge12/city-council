@@ -74,6 +74,8 @@ export interface LandValueBalance {
   roadAccess: Record<string, number>;
   water: Falloff;
   centre: Falloff;
+  /** Points for the nearest stop a running bus line serves (M6-13). */
+  busStop: Falloff;
   /** By industrial density, 1 to 3, in that order. */
   industry: IndustrySource[];
   /** The most points pollution takes off one cell. */
@@ -112,6 +114,12 @@ export function falloff(f: Falloff, distance: number): number {
 /** A value is held between 0 and this. */
 export const LAND_VALUE_MAX = 100;
 
+/**
+ * The farthest a served stop's points may reach, metres (`busStop.far`): a
+ * 500 m chunk's neighbours hold all of it, as they do a road's noise.
+ */
+export const STOP_REACH_MAX = 500;
+
 /** The farthest the water distance map searches, metres (`water.far`). */
 export const WATER_REACH_MAX = 1000;
 
@@ -137,7 +145,7 @@ const OWN_NUMBERS = ROAD_TYPES.filter((t) => builtInLike(t) === t);
 export function checkLandValueBalance(data: unknown): string[] {
   if (!isRecord(data)) return ["the land value balance is not an object"];
   const errors: string[] = [];
-  const others = ["roadAccess", "water", "centre", "industry", "congestion", "noise", "newcomers", "redevelopment"];
+  const others = ["roadAccess", "water", "centre", "busStop", "industry", "congestion", "noise", "newcomers", "redevelopment"];
   for (const key of others) if (!(key in data)) errors.push(`${key} is missing`);
   for (const [key, rule] of Object.entries(TOP)) {
     const problem = numberProblem(data, key, rule, "");
@@ -150,6 +158,7 @@ export function checkLandValueBalance(data: unknown): string[] {
   }
   if ("water" in data) errors.push(...falloffProblems(data["water"], "water", WATER_REACH_MAX));
   if ("centre" in data) errors.push(...falloffProblems(data["centre"], "centre", Number.POSITIVE_INFINITY));
+  if ("busStop" in data) errors.push(...falloffProblems(data["busStop"], "busStop", STOP_REACH_MAX));
   if ("industry" in data) {
     const industry = data["industry"];
     if (!Array.isArray(industry) || industry.length !== 3) errors.push("industry must list one entry for each density, 1 to 3");

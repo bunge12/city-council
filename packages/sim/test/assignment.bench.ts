@@ -46,6 +46,7 @@ import { expect, test } from "vitest";
 import { prepareDerived } from "../src/index";
 import { PERIODS } from "../src/traffic/balance";
 import { landGrids } from "../src/buildings/where";
+import { catchUpStopValue, createStopValue, servedStops } from "../src/landvalue/bus-stops";
 import { isRoadSegment, type TrafficState } from "../src/traffic/traffic";
 import { ASSIGNMENT_JOB, applyAssignment, applyAssignmentPart, assignmentInput, assignmentPeriods, blendPeriod, passOf, prepareAssignment, runAssignment, type AssignmentInput, type AssignmentOutput } from "../src/traffic/assign";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
@@ -182,6 +183,10 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
       landGrids(state);
     }
   };
+  // Every served stop's points from nothing (M6-13): what a load pays, and the most a landing pays, when it changes many stops' service at once.
+  let servedCount = 0;
+  for (const s of servedStops(state.stops, state.linePaths)) servedCount += s;
+  cases.push(["landvalue.stopValue", "the served bus stops' points built afresh, as a load or a landing that changes many stops' service does", () => void catchUpStopValue(createStopValue(), state)]);
   cases.push(["assignment.landPart", "one part of a morning peak's landing in the step, its apply and the road noise's catch-up, timed as the parts of a whole landing", landInParts]);
   const meanMs: Record<string, number> = {};
   const maxMs: Record<string, number> = {};
@@ -211,10 +216,11 @@ test("the assignment job on the scale city of 500,000 residents", async ({ bench
   });
   let inputBytes = 0;
   for (const a of Object.values(days[0] as AssignmentInput)) inputBytes += a.byteLength;
-  const report = { residents: RESIDENTS, inputBytes, segments: state.roads.segFlags.length, nodes: state.roads.nodeFlags.length, parts, meanMs, maxMs };
+  const report = { residents: RESIDENTS, servedStops: servedCount, inputBytes, segments: state.roads.segFlags.length, nodes: state.roads.nodeFlags.length, parts, meanMs, maxMs };
   await annotate(JSON.stringify(report, null, 2), "M5-14 assignment");
   console.log(JSON.stringify(report, null, 2));
   expect(parts.every((part) => part.segmentsLoaded > 0)).toBe(true);
+  expect(servedCount).toBeGreaterThan(100);
   for (const [key, name] of cases) if (key !== null) hold(key, name, { mean: meanMs[name] ?? Infinity });
   // The job lands when its longest path is done.
   hold("assignment.job", "the assignment job's work, its longest path as on the Low class, each kind of day in turn", { mean: Math.max(...paths.map((name) => meanMs[name] ?? Infinity)) });

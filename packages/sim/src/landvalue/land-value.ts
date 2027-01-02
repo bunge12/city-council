@@ -1,9 +1,11 @@
 // Land value (M3-13, PRD "Land value"). Every zoning cell has a value from 0
-// to 100: `base` plus six parts from landvalue.json, each a whole number
+// to 100: `base` plus seven parts from landvalue.json, each a whole number
 // of points.
 //   - Road access, from the type of the road the cell fronts.
 //   - Distance to water, from the terrain (water.ts).
 //   - Distance to the city centre, from the centre in state.
+//   - A served bus stop nearby (M6-13): from the stops and the lines' paths
+//     in state, on a grid of the same squares as pollution (bus-stops.ts).
 //   - Pollution from industry nearby, which subtracts: a grid of squares the
 //     building index keeps as buildings come and go (pollution.ts).
 //   - Congestion on the road the cell fronts, and noise from the roads
@@ -37,6 +39,7 @@ import { terrainOf } from "../terrain/cache";
 import { cellCorners, cellsSettled, type ChunkCellShapes } from "../zoning/cell-index";
 import { segmentOfSlot, type CellRef } from "../zoning/cells";
 import { LAND_VALUE_BALANCE, LAND_VALUE_MAX, falloff } from "./balance";
+import { stopPointsAt } from "./bus-stops";
 import type { LandGrids } from "./grids";
 import { pollutionAt, pollutionSide } from "./pollution";
 import { congestionOf, noiseAt } from "./road-noise";
@@ -86,7 +89,7 @@ export { falloff };
 
 /** A cell's value and the parts it is made of, each in whole points. */
 export interface LandValue {
-  /** `base + road + water + centre - pollution - congestion - noise`, held between 0 and 100. */
+  /** `base + road + water + centre + busStop - pollution - congestion - noise`, held between 0 and 100. */
   value: number;
   base: number;
   /** From the type of road the cell fronts. */
@@ -95,6 +98,8 @@ export interface LandValue {
   water: number;
   /** From how near the city centre is; 0 for a city with no centre. */
   centre: number;
+  /** From how near a stop a running bus line serves is (M6-13). */
+  busStop: number;
   /** Taken off by industry nearby, up to `maxPollution`. */
   pollution: number;
   /** Taken off for the volume over capacity of the road the cell fronts in the morning peak (M5-17). */
@@ -120,11 +125,12 @@ function valueWith(state: SimState, terrain: Terrain, grids: LandGrids, x: numbe
   const water = falloff(lv.water, waterDistanceAt(terrain, x, z));
   const c = state.centre;
   const centre = c.weight > 0 ? falloff(lv.centre, Math.sqrt((x - c.x) * (x - c.x) + (z - c.z) * (z - c.z))) : 0;
+  const busStop = stopPointsAt(grids.busStop, x, z);
   const pollution = Math.min(lv.maxPollution, Math.max(0, pollutionAt(grids.pollution, x, z)));
   const congestion = congestionOf(grids.congestion, seg);
   const noise = Math.min(lv.maxNoise, Math.max(0, noiseAt(grids.noise, x, z)));
-  const value = Math.min(LAND_VALUE_MAX, Math.max(0, lv.base + road + water + centre - pollution - congestion - noise));
-  return { value, base: lv.base, road, water, centre, pollution, congestion, noise };
+  const value = Math.min(LAND_VALUE_MAX, Math.max(0, lv.base + road + water + centre + busStop - pollution - congestion - noise));
+  return { value, base: lv.base, road, water, centre, busStop, pollution, congestion, noise };
 }
 
 /**
@@ -158,14 +164,14 @@ export function landValuesOfShapes(state: SimState, shapes: ChunkCellShapes): Ui
  * building, is worth 0. For the arrivals system, which asks of every home
  * with room on each tick people are due: the building index keeps each
  * value until its building is filed again, pollution, road noise or
- * congestion changes within reach of it or the centre moves (buildings/where.ts), so most are read, not
+ * congestion or a served stop changes within reach of it or the centre moves (buildings/where.ts), so most are read, not
  * worked out. Written into `into` when it is long enough, for a caller that
  * keeps one between ticks rather than make one each.
  */
 export function buildingValues(state: SimState, ids: readonly number[], into?: Float64Array): Float64Array {
   const lv = LAND_VALUE_BALANCE;
   // The grids first: bringing them up to date makes stale the values kept where they moved.
-  const { pollution: grid, noise, congestion } = landGrids(state);
+  const { pollution: grid, noise, congestion, busStop } = landGrids(state);
   const { x, z, water: waterPoints, value: kept, valueCentre, valueChunk, valueEpoch, chunkEpoch } = lotCentres(state);
   const b = state.buildings;
   const segType = state.roads.segType;
@@ -209,7 +215,8 @@ export function buildingValues(state: SimState, ids: readonly number[], into?: F
     const points = road[segType[seg] ?? 0] ?? 0;
     const noisy = si < 0 || sj < 0 || si >= side || sj >= side ? 0 : (noise[sj * side + si] as number);
     const traffic = congestionOf(congestion, seg) + Math.min(lv.maxNoise, Math.max(0, noisy));
-    const v = Math.min(LAND_VALUE_MAX, Math.max(0, lv.base + points + water + centre - pollution - traffic));
+    const stop = si < 0 || sj < 0 || si >= side || sj >= side ? 0 : (busStop[sj * side + si] as number);
+    const v = Math.min(LAND_VALUE_MAX, Math.max(0, lv.base + points + water + centre + stop - pollution - traffic));
     kept[id] = v;
     valueEpoch[id] = chunkEpoch[valueChunk[id] as number] as number;
     out[i] = v;

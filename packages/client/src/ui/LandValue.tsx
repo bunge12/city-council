@@ -63,6 +63,7 @@ export function LandValueReadout() {
       data-road-type={shownRoadType(hover.roadType)?.id ?? ""}
       data-water={String(v.water)}
       data-centre={String(v.centre)}
+      data-bus-stop={String(v.busStop)}
       data-pollution={String(v.pollution)}
       data-congestion={String(v.congestion)}
       data-noise={String(v.noise)}

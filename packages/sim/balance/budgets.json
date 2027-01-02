@@ -365,6 +365,14 @@
       "mode": "blocks",
       "source": "issue #592, new: 4.2 ms mean, 4.7 ms at most, on the scale city of 500,000 residents on the development container while another session loaded it, when the whole landing's catch-up (landvalue.roadNoise) read 11.5 against its 7.1 on a quiet container, so about 2.6 ms quiet. A landing pays it on each of its landTicks ticks in place of the whole catch-up and apply on one, so a runner twice as slow as a quiet container stays well inside 10. Since #569 a part writes each period the job routed, three of them, the morning peak among them"
     },
+    "landvalue.stopValue": {
+      "name": "the served bus stops' points built afresh, as a load or a landing that changes many stops' service does",
+      "unit": "ms",
+      "statistic": "mean",
+      "budget": 10,
+      "mode": "blocks",
+      "source": "issue #1067, new: 3.25 to 3.47 ms, 3.33 mean, with 390 stops served, on the scale city of 500,000 residents with its bus network, on the development container, so a runner twice as slow stays inside 10. It grows with the stops served, about 8.5 ms at the cap of 1,024. A landing that changes the service of a few stops works out only the squares round them, and one that changes none walks the lines' lists alone, inside assignment.landPart"
+    },
     "landvalue.roadNoise": {
       "name": "bringing road noise and congestion up to date when a morning peak's assignment lands, in the step",
       "unit": "ms",

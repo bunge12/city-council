@@ -1477,6 +1477,9 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   let centreKey = "";
   /** The assignment land value's congestion and noise were last drawn from, its start tick, to see when one lands (M5-17). */
   let trafficFrom = -1;
+  /** The stops and the lines' paths a served bus stop's points were last drawn from (M6-13). */
+  let linePathsValued: unknown = undefined;
+  let stopPointsSeen: unknown = undefined;
   /** The bike trips the cycling overlay's cells were last drawn from, to see when a landing replaces them (M6-16). */
   let bikesDrawn: unknown = null;
   /**
@@ -1508,9 +1511,13 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     const bikes = mirror.state?.bikeTrips ?? null;
     const rode = bikes !== bikesDrawn && useUi.getState().overlay === "cycling";
     bikesDrawn = bikes;
-    const moved = centre !== centreKey || morning || rode;
+    // A served bus stop's points move when a landing writes the lines' paths or a stop goes (M6-13): rare, so every value again.
+    const service = mirror.state?.linePaths !== linePathsValued || mirror.state?.stops !== stopPointsSeen;
+    const moved = centre !== centreKey || morning || rode || service;
     centreKey = centre;
     trafficFrom = from;
+    linePathsValued = mirror.state?.linePaths;
+    stopPointsSeen = mirror.state?.stops;
     if (update.kind === "snapshot") {
       view.showCells();
       return;
