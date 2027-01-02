@@ -48,6 +48,9 @@ export interface StopSpot {
   along: number;
   /** What stands on each sidewalk there. */
   stands: readonly Narrow[];
+  /** A bus station's (M6-24): the side of the road it is on, and its hall's door. */
+  side?: 1 | -1;
+  door?: { x: number; y: number; z: number };
 }
 
 /** The parts of the mirror's copy the walkers read. */
@@ -371,7 +374,7 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     const stop = (id: number): WalkEnd | null => {
       const s = host.stop(id);
       // Either side of the road: a bus calls at the stop both ways.
-      return s && walkable(net, s.seg) ? { seg: s.seg, side: 0, along: s.along } : null;
+      return s && walkable(net, s.seg) ? { seg: s.seg, side: s.side ?? 0, along: s.along, ...(s.door ? { door: s.door } : {}) } : null;
     };
     const out: Source[] = [];
     const detour = TRAFFIC_BALANCE.modes.detourFactor.value;

@@ -1233,7 +1233,7 @@ kbd {
 }
 
 /* Narrower than the dock, its tray and the corner cards side by side, the dock rises over the cards. */
-@media (max-width: 1100px) {
+@media (max-width: 1279px) {
   #ui .build-bar {
     bottom: calc(var(--status-room) + 10px);
   }
@@ -1244,12 +1244,12 @@ kbd {
   position: relative;
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: 4px;
 }
 
-/* A tool's tile: its icon over its name, its key in the tooltip. */
+/* A tool's tile: its icon over its name, its key in the tooltip. Nine of them, City Hall's wider while it is locked, fit between the corner cards at 1280 wide (M6-24); dock.spec.ts holds that. */
 #ui .build-bar .tile {
-  width: 80px;
+  width: 74px;
   min-height: 56px;
   flex-direction: column;
   flex-wrap: nowrap;
@@ -1281,17 +1281,28 @@ kbd {
 /* A locked tool (M4-16): its icon beside its name, the population that opens it on one line under them, no taller than the other tiles. */
 #ui .build-bar .tile[data-locked="true"] {
   width: auto;
-  flex-direction: row;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto auto;
   align-content: center;
+  align-items: center;
   column-gap: 6px;
   row-gap: 2px;
-  padding-inline: 10px;
+  padding-inline: 6px;
   background: var(--panel-bg);
 }
 
-#ui .build-bar .tile .unlocks-at {
-  flex-basis: 100%;
+/* The icon and name meet at the middle of the line under them, which sets the tile's width. */
+#ui .build-bar .tile[data-locked="true"] .icon {
+  justify-self: end;
+}
+
+#ui .build-bar .tile[data-locked="true"] span {
+  justify-self: start;
+}
+
+#ui .build-bar .tile[data-locked="true"] .unlocks-at {
+  grid-column: 1 / -1;
+  justify-self: center;
   font-weight: var(--weight-regular);
   line-height: 1.2;
   text-align: center;

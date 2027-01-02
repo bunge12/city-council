@@ -11,10 +11,13 @@ import { expect, type Page, type TestInfo } from "@playwright/test";
 import { finishConstruction } from "./building-fixtures";
 import { buildingsDrawn, canvasShot, frames, holdDrawing, openCity, settle } from "./helpers";
 import { frameTime, mb, memory, perfFigures } from "./measure";
-import { BUILDINGS } from "../packages/client/src/render/config";
-import { CHUNKS_PER_SIDE, CHUNK_SIZE, LINES_BALANCE, STOPS_BALANCE, buildScaleCity, buildingInfo, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, lineCount, linePathRows, linePathsFrom, lineRows, planPlaceStop, serialize, step, stopRoadProblem, type Terrain } from "../packages/sim/src/index";
+import { BUILDINGS, CONSTRUCTION } from "../packages/client/src/render/config";
+import { CHUNKS_PER_SIDE, CHUNK_SIZE, LINES_BALANCE, STOPS_BALANCE, buildScaleCity, buildingCount, buildingInfo, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, isStation, lineCount, linePathRows, linePathsFrom, lineRows, planPlaceBusStation, planPlaceStop, serialize, step, stopRoadProblem, type SimState, type Terrain } from "../packages/sim/src/index";
 import { withAssignment } from "../packages/client/test/traffic-town";
 import { createLine, editLine, planCreateLine } from "../packages/sim/src/transit/lines";
+import { removeBuildings } from "../packages/sim/src/buildings/buildings";
+import { placeBusStation } from "../packages/sim/src/transit/stations";
+import { stationPayload } from "../packages/client/test/bus-town";
 import { placeStop } from "../packages/sim/src/transit/stops";
 
 export type Vec3 = readonly [number, number, number];
@@ -127,7 +130,7 @@ export const scaleCity = () => (built ??= scaleTown());
  * runs (M6-14), and an assignment has routed them. That runs on a copy, so
  * the town itself is as it was saved.
  */
-export function townWithStops(): { bytes: Uint8Array; stops: number; buses: number; buildings: number[] } {
+export function townWithStops(): { bytes: Uint8Array; stops: number; buses: number; buildings: number[]; count: number } {
   const { bytes, bands } = scaleCity();
   const { state } = deserialize(new Uint8Array(bytes));
   fundCity(state, 1e12);
@@ -137,6 +140,8 @@ export function townWithStops(): { bytes: Uint8Array; stops: number; buses: numb
     .filter((s) => stopRoadProblem(net, s) === null)
     .map((s) => ({ x: ((net.nodeX[net.segA[s] ?? 0] ?? 0) + (net.nodeX[net.segB[s] ?? 0] ?? 0)) / 2, z: ((net.nodeZ[net.segA[s] ?? 0] ?? 0) + (net.nodeZ[net.segB[s] ?? 0] ?? 0)) / 2 }))
     .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  // Two bus stations nearest the street pose (M6-24), on lines with the rest: before the stops, which keep their distance. The town's blocks have no room for the large one.
+  for (let n = 0; n < 2; n++) placeStationNear(state, "busStation6", middles);
   let stops = 0;
   for (const at of middles) {
     if (stops === STOPS_BALANCE.max) break;
@@ -174,7 +179,33 @@ export function townWithStops(): { bytes: Uint8Array; stops: number; buses: numb
     const c = buildingInfo(state, id)?.corners;
     return c && Math.hypot((c[0] ?? 0) - x, (c[1] ?? 0) - z) < 250;
   });
-  return { bytes: Buffer.from(serialize(state)), stops, buses, buildings };
+  return { bytes: Buffer.from(serialize(state)), stops, buses, buildings, count: buildingCount(state.buildings) };
+}
+
+/** Places a bus station of `kind`, standing, by the first of the points `at` beside which it fits, in place of the buildings about its lot. */
+function placeStationNear(state: SimState, kind: string, at: readonly { x: number; z: number }[]): void {
+  for (const p of at) {
+    for (const [dx, dz] of [[14, 0], [-14, 0], [0, 14], [0, -14]] as const) {
+      const payload = stationPayload(state, kind, p.x + dx, p.z + dz);
+      const first = payload && planPlaceBusStation(state, payload);
+      if (!first || (!first.ok && !first.reason.includes("has a building"))) continue;
+      removeBuildings(
+        state,
+        Array.from(state.buildings.flags.keys()).filter((id) => {
+          const c = buildingInfo(state, id)?.corners;
+          // On the lot or beside it, and not the station placed before.
+          return c && !isStation(state.buildings, id) && Math.hypot(((c[0] ?? 0) + (c[4] ?? 0)) / 2 - p.x - dx, ((c[1] ?? 0) + (c[5] ?? 0)) / 2 - p.z - dz) < 40;
+        }),
+      );
+      const plan = planPlaceBusStation(state, payload);
+      if (!plan.ok) continue;
+      const id = placeBusStation(state, plan.plan);
+      // Past its construction, as the town is.
+      state.buildings.builtAt[id] = state.buildings.statusSince[id] = state.tick - CONSTRUCTION.ticks;
+      return;
+    }
+  }
+  throw new Error(`no lot for a ${kind} near the street pose`);
 }
 
 /**
@@ -349,14 +380,13 @@ export async function writeReport(testInfo: TestInfo, title: string, file: strin
   await testInfo.attach(title, { body: json, contentType: "application/json" });
 }
 
-/** Opens the scale town at Low, small (see `WAIT_VIEWPORT`), and waits until every building is drawn. `bytes` is the town changed, with as many buildings. */
-export async function openTown(page: Page, bytes: Uint8Array = scaleCity().bytes): Promise<void> {
-  const { town } = scaleCity();
+/** Opens the scale town at Low, small (see `WAIT_VIEWPORT`), and waits until every building is drawn. `bytes` is the town changed, with `count` buildings. */
+export async function openTown(page: Page, bytes: Uint8Array = scaleCity().bytes, count = scaleCity().town.buildings): Promise<void> {
   await page.setViewportSize(WAIT_VIEWPORT);
   await openFixture(page, "webgl&preset=low", "Town", bytes);
   // Every chunk read from the mirror. Players see a snapshot fill in over
   // frames, at least one chunk a frame, which on the town is 576 frames; the
   // flush reads them all at once (issue #223).
   await settle(page, { timeout: 300_000 });
-  await buildingsDrawn(page, town.buildings, 60_000);
+  await buildingsDrawn(page, count, 60_000);
 }

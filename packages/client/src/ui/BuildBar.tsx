@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { DENSITY_UNLOCKS, LANDMARKS, ZONING_BALANCE, type Unlock } from "@city-council/sim";
+import { BUS_STATIONS, DENSITY_UNLOCKS, LANDMARKS, ZONING_BALANCE, type Unlock } from "@city-council/sim";
 import { ZONE_DEPTHS, ZONE_MODES, type ZoneMode } from "../tools/zone-tool";
 import { ICONS, IconLabel, ZONE_ICONS } from "./icons";
 import { useLockNote, useServices, useSim } from "./hooks";
@@ -47,7 +47,7 @@ function MenuGroup({
  * 116, #332). Undo has no button: it is Ctrl+Z or Cmd+Z.
  */
 export function BuildBar() {
-  const { roadTool, bulldozeTool, zoneTool, landmarkTool, stopTool, lineTool, planMode } =
+  const { roadTool, bulldozeTool, zoneTool, landmarkTool, stopTool, stationTool, lineTool, planMode } =
     useServices();
   const planOn = useUi((s) => s.planOn);
   const planNote = useUi((s) => s.planNote);
@@ -80,6 +80,10 @@ export function BuildBar() {
   // A stop the line tool sends on the way is built like any other.
   const stopPending = useUi((s) => s.stopPending.length + s.linePlacing.length);
   const stopping = tool === "stop";
+  const stationPick = useUi((s) => s.stationPick);
+  const stationNote = useUi((s) => s.stationNote);
+  const stationPending = useUi((s) => s.stationPending.length);
+  const stationing = tool === "station";
   const lineNote = useUi((s) => s.lineNote);
   const lineSent = useUi((s) => s.lineSent.length);
   const lining = tool === "line";
@@ -99,7 +103,7 @@ export function BuildBar() {
   const roadMenu = active || editing || gridding || interchanging || ringing || switching;
 
   const anyPending =
-    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + stopPending + lineSent + drafting > 0;
+    pending + gridPending + bulldozePending + editPending + zonePending + landmarkPending + stopPending + stationPending + lineSent + drafting > 0;
   const interchangeNote = useUi((s) => s.interchangeNote);
   const roundaboutNote = useUi((s) => s.roundaboutNote);
   const junctionNote = useUi((s) => s.junctionNote);
@@ -107,6 +111,8 @@ export function BuildBar() {
     ? landmarkNote
     : stopping
     ? stopNote
+    : stationing
+    ? stationNote
     : lining
     ? lineNote
     : interchanging
@@ -249,6 +255,22 @@ export function BuildBar() {
             <IconLabel icon={ICONS.stop} label="Bus stop" />
           </button>
         </div>
+        {BUS_STATIONS.map((k) => (
+          <div className="dock-slot" key={k.id}>
+            <button
+              type="button"
+              className="tile"
+              id={`station-tool-${k.lines}`}
+              aria-label={k.name}
+              aria-pressed={stationing && stationPick === k.id}
+              disabled={!ready}
+              title={`${k.name}: room for ${k.lines} bus lines on a lot of ${k.width} by ${k.depth} cells. Point at a road to see it and its price, and click to build it on the side the pointer is. The bulldozer removes it.`}
+              onClick={() => stationTool.toggle(k.id)}
+            >
+              <IconLabel icon={k.lines > 6 ? ICONS.largeStation : ICONS.station} label={`Station ${k.lines}`} />
+            </button>
+          </div>
+        ))}
         <div className="dock-slot">
           <button
             type="button"
@@ -349,6 +371,12 @@ export function BuildBar() {
             <span id="stop-pending">
               {" "}
               Building {stopPending === 1 ? "1 bus stop" : `${stopPending} bus stops`}…
+            </span>
+          )}
+          {stationPending > 0 && (
+            <span id="station-pending">
+              {" "}
+              Building {stationPending === 1 ? "1 bus station" : `${stationPending} bus stations`}…
             </span>
           )}
           {lineSent > 0 && (

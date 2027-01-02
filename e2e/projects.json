@@ -87,6 +87,7 @@
     "ambience.spec.ts": 114,
     "auto-level.spec.ts": 45,
     "bus-rider.spec.ts": 60,
+    "bus-stations.spec.ts": 130,
     "buses.spec.ts": 40,
     "car-paths.spec.ts": 90,
     "queues.spec.ts": 60,
