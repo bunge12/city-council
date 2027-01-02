@@ -28,20 +28,20 @@ export interface WalkerLayer {
   dispose(): void;
 }
 
-/** A figure's parts, by the colour each takes. */
-export const BODY_PART = { top: 0, bottom: 1, shoes: 2, skin: 3, hair: 4 } as const;
+/** A figure's parts, by the colour each takes: for someone on a bike the helmet is the hair, and the bike has its own two (cyclist-meshes.ts). */
+export const BODY_PART = { top: 0, bottom: 1, shoes: 2, skin: 3, hair: 4, frame: 5, tyre: 6 } as const;
 
 type P3 = readonly [number, number, number];
 /** A block's end: its middle, and half its size along x and z. */
-type End = readonly [x: number, y: number, z: number, halfX: number, halfZ: number];
+export type End = readonly [x: number, y: number, z: number, halfX: number, halfZ: number];
 
-/** Blocks with four sides from one end to the other, each end level, collected as flat faces. */
-class Figure {
+/** Blocks with four sides from one end to the other, each end level, and bars, collected as flat faces. */
+export class Figure {
   readonly positions: number[] = [];
   readonly normals: number[] = [];
   readonly parts: number[] = [];
 
-  private face(a: P3, b: P3, c: P3, d: P3, part: number): void {
+  face(a: P3, b: P3, c: P3, d: P3, part: number): void {
     const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     const [vx, vy, vz] = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
     const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx] as const;
@@ -66,6 +66,27 @@ class Figure {
       this.face(a[k] as P3, a[q] as P3, b[q] as P3, b[k] as P3, part);
     }
     this.face(b[0], b[1], b[2], b[3], part);
+  }
+
+  /** A square bar `half` metres from its middle line to each side, from `a` to `b`, its ends open. */
+  bar(a: P3, b: P3, half: number, part: number): void {
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const;
+    const l = Math.hypot(...d) || 1;
+    const [x, y, z] = [d[0] / l, d[1] / l, d[2] / l];
+    // Two ways square to it: one across the bike where it runs along it, and along the bike where it runs across.
+    const u: P3 = Math.abs(z) < 0.7 ? [0, 0, 1] : [1, 0, 0];
+    const along = u[0] * x + u[1] * y + u[2] * z;
+    const p = [u[0] - along * x, u[1] - along * y, u[2] - along * z] as const;
+    const pl = Math.hypot(...p);
+    const e: P3 = [p[0] / pl, p[1] / pl, p[2] / pl];
+    const f: P3 = [y * e[2] - z * e[1], z * e[0] - x * e[2], x * e[1] - y * e[0]];
+    const corner = (at: P3, i: number, j: number): P3 => [at[0] + (e[0] * i + f[0] * j) * half, at[1] + (e[1] * i + f[1] * j) * half, at[2] + (e[2] * i + f[2] * j) * half];
+    const round = [[1, 1], [-1, 1], [-1, -1], [1, -1]] as const;
+    for (let k = 0; k < 4; k++) {
+      const [i0, j0] = round[k] as readonly [number, number];
+      const [i1, j1] = round[(k + 1) % 4] as readonly [number, number];
+      this.face(corner(a, i0, j0), corner(a, i1, j1), corner(b, i1, j1), corner(b, i0, j0), part);
+    }
   }
 }
 
@@ -104,14 +125,19 @@ export function walkerGeometry(pose: number): BufferGeometry {
   return g;
 }
 
-/** Each instance's colours as whole numbers, an sRGB hex each, which a float holds exactly: top, bottom, shoes and skin in `wears`, and hair in `hair`. */
-function walkerMaterial(): LitMaterial {
+/** The colour of a bike's tyres, saddle and bar. */
+const TYRE = 0x1b1c1f;
+
+/** Each instance's colours as whole numbers, an sRGB hex each, which a float holds exactly: top, bottom, shoes and skin in `wears`, hair or a helmet in `hair`, and with `bike` its bike's in `frame`. */
+export function figureMaterial(name: string, bike: boolean): LitMaterial {
   const m = litMaterial();
-  m.name = "walkers";
+  m.name = name;
   setFinish(m, MATERIALS.walkers);
   const part = attribute<"float">("bodyPart", "float");
   const wears = attribute<"vec4">("wears", "vec4");
-  const hex = select(part.lessThan(0.5), wears.x, select(part.lessThan(1.5), wears.y, select(part.lessThan(2.5), wears.z, select(part.lessThan(3.5), wears.w, attribute<"float">("hair", "float")))));
+  const head = attribute<"float">("hair", "float");
+  const top = bike ? select(part.lessThan(4.5), head, select(part.lessThan(5.5), attribute<"float">("frame", "float"), float(TYRE))) : head;
+  const hex = select(part.lessThan(0.5), wears.x, select(part.lessThan(1.5), wears.y, select(part.lessThan(2.5), wears.z, select(part.lessThan(3.5), wears.w, top))));
   const srgb = vec3(floor(hex.div(65536)), mod(floor(hex.div(256)), 256), mod(hex, 256)).div(255);
   m.colorNode = vec4(varying(pow(srgb, vec3(float(2.2)))), 1);
   return m;
@@ -129,7 +155,7 @@ export function pickOf<T>(list: readonly T[], look: number, k: number): T {
 const HEIGHTS = Array.from({ length: 9 }, (_, k) => 1 + ((k - 4) / 4) * WALKERS.heightSpread);
 
 export function createWalkerLayer(scene: Scene, people: Theme["people"]): WalkerLayer {
-  const material = walkerMaterial();
+  const material = figureMaterial("walkers", false);
   const capacity = Math.max(...Object.values(WALKER_COUNTS).map((c) => c.most)) + 2;
   const meshes = [0, 1].map((pose) => {
     const geometry = walkerGeometry(pose);

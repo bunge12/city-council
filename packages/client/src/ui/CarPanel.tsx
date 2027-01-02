@@ -27,7 +27,8 @@ import { showCar, useCarPanel, type CarCard, type CarProgress, type FreightEnd, 
 //
 // Someone on foot (M6-15) gets it too, titled Pedestrian, with a row for how
 // long the walk takes. Its progress is the walk's, which for a trip by bus
-// ends at the stop, or starts there.
+// ends at the stop, or starts there. Someone on a bike (M6-16) is titled
+// Cyclist, with a row for how long the ride takes.
 
 /** A click from the mouse leaves no focus on its button, so Space goes to the game (#619). A key press keeps focus there. */
 export function releaseFocus(e: MouseEvent<HTMLElement>): void {
@@ -54,7 +55,12 @@ export function walkGoingLabel(trip: number, part: WalkPart): string {
   return `Walking ${where}`;
 }
 
-/** How long a walk takes: "About 7 minutes", or under one. */
+/** Where someone on a bike is going (M6-16). */
+export function rideGoingLabel(trip: number): string {
+  return `Cycling ${trip === TRIP_HOME ? "home from work" : trip === TRIP_SHOPPING ? "to the shops" : "to work"}`;
+}
+
+/** How long a walk or a ride takes: "About 7 minutes", or under one. */
 export function walkTimeLabel(minutes: number): string {
   const whole = Math.round(minutes);
   return whole < 1 ? "Under a minute" : `About ${whole} ${whole === 1 ? "minute" : "minutes"}`;
@@ -196,6 +202,12 @@ function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress 
           <dd id="car-walk">{walkTimeLabel(car.walk.minutes)}</dd>
         </>
       ) : null}
+      {car.ride ? (
+        <>
+          <dt>Ride</dt>
+          <dd id="car-ride">{walkTimeLabel(car.ride.minutes)}</dd>
+        </>
+      ) : null}
       <dt>Origin</dt>
       <End id="car-origin" end={origin} />
       <dt>Destination</dt>
@@ -209,9 +221,9 @@ function Rows({ car, progress, arrived }: { car: CarCard; progress: CarProgress 
 export function CarPanel() {
   const { car, following, arrived, progress } = useCarPanel();
   if (!car) return null;
-  const title = car.freight ? "Truck" : car.walk ? "Pedestrian" : "Car";
+  const title = car.freight ? "Truck" : car.walk ? "Pedestrian" : car.ride ? "Cyclist" : "Car";
   return (
-    <div className="panel car-panel" id="car-panel" role="dialog" aria-label={title} data-car={String(car.id)} data-truck={String(car.freight !== null)} data-walker={String(car.walk !== undefined)} data-following={String(following)} data-arrived={String(arrived)}>
+    <div className="panel car-panel" id="car-panel" role="dialog" aria-label={title} data-car={String(car.id)} data-truck={String(car.freight !== null)} data-walker={String(car.walk !== undefined)} data-cyclist={String(car.ride !== undefined)} data-following={String(following)} data-arrived={String(arrived)}>
       <div className="stats-title">
         <h2>{title}</h2>
         <button type="button" className="stats-close" aria-label={`Close the ${title.toLowerCase()} panel`} onClick={() => showCar(null)}>

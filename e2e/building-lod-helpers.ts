@@ -12,7 +12,7 @@ import { finishConstruction } from "./building-fixtures";
 import { buildingsDrawn, canvasShot, frames, holdDrawing, openCity, settle } from "./helpers";
 import { frameTime, mb, memory, perfFigures } from "./measure";
 import { BUILDINGS } from "../packages/client/src/render/config";
-import { CHUNKS_PER_SIDE, CHUNK_SIZE, LINES_BALANCE, STOPS_BALANCE, buildScaleCity, buildingInfo, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, lineCount, linePathRows, linePathsFrom, lineRows, planPlaceStop, serialize, step, stopRoadProblem, type Terrain } from "../packages/sim/src/index";
+import { CHUNKS_PER_SIDE, CHUNK_SIZE, LINES_BALANCE, STOPS_BALANCE, TRAFFIC_ZONES, buildScaleCity, buildingInfo, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, lineCount, linePathRows, linePathsFrom, lineRows, planPlaceStop, serialize, step, stopRoadProblem, trafficZoneAt, type SimState, type Terrain } from "../packages/sim/src/index";
 import { withAssignment } from "../packages/client/test/traffic-town";
 import { createLine, editLine, planCreateLine } from "../packages/sim/src/transit/lines";
 import { placeStop } from "../packages/sim/src/transit/stops";
@@ -38,7 +38,7 @@ export interface BuildingStats {
 declare const window: {
   cityCouncil: {
     renderStatus(): { backend: string } | null;
-    mirror: { zoneWalks(zones: readonly number[], period: number, count: number): Promise<unknown> };
+    mirror: { zoneWalks(zones: readonly number[], period: number, count: number): Promise<unknown>; pairRides(pairs: readonly (readonly [number, number])[], period: number, count: number): Promise<unknown> };
     view: Promise<{
       buildingStats(): BuildingStats | null;
       buildingForm(chunk: number): Form | null;
@@ -169,6 +169,7 @@ export function townWithStops(): { bytes: Uint8Array; stops: number; buses: numb
   if (paths.length === 0) throw new Error("no assignment routed the bus lines");
   state.linePaths = linePathsFrom(paths.map((row) => ({ ...row, from: state.tick })));
   const buses = paths.filter((row) => row.hops.length > 0).length * LINES_BALANCE.mostBuses;
+  state.bikeTrips = bikeTripsAt(x, z, state.tick);
   // The buildings within a short walk of the street pose, for `crowd`.
   const buildings = Array.from(state.buildings.flags.keys()).filter((id) => {
     const c = buildingInfo(state, id)?.corners;
@@ -177,15 +178,27 @@ export function townWithStops(): { bytes: Uint8Array; stops: number; buses: numb
   return { bytes: Buffer.from(serialize(state)), stops, buses, buildings };
 }
 
+/** A trip by bike from the traffic zone at (x, z) to itself, so a page looking there asks who rides (M6-16). */
+function bikeTripsAt(x: number, z: number, from: number): SimState["bikeTrips"] {
+  const first = new Int32Array(TRAFFIC_ZONES + 1).fill(1);
+  const zone = trafficZoneAt(x, z);
+  first.fill(0, 0, zone + 1);
+  return { from, first, to: Int32Array.of(zone), people: Float64Array.of(1000) };
+}
+
 /**
- * Has the page's walkers (M6-15) take walks between `buildings` in place of
+ * Has the page's walkers (M6-15) take walks, and its cyclists (M6-16) rides, between `buildings` in place of
  * the sim's answer, more people than any preset draws: no one lives in the
  * scale town, so the sim would name none.
  */
 export async function crowd(page: Page, buildings: readonly number[]): Promise<void> {
   await page.evaluate((ids) => {
+    const pick = (k: number) => ids[k % ids.length] ?? 0;
+    window.cityCouncil.mirror.pairRides = (_pairs, _period, count) => {
+      const all = (of: (k: number) => number) => Int32Array.from({ length: count }, (_, k) => of(k));
+      return Promise.resolve({ tick: 0, result: { ok: true, people: 1e6, each: 1e6 / count, pop: all((k) => k), trip: all(() => 0), size: all(() => 1), home: all((k) => pick(k * 11)), place: all((k) => pick(k * 17 + 3)) } });
+    };
     window.cityCouncil.mirror.zoneWalks = (_zones, _period, count) => {
-      const pick = (k: number) => ids[k % ids.length] ?? 0;
       const all = (of: (k: number) => number) => Int32Array.from({ length: count }, (_, k) => of(k));
       return Promise.resolve({
         tick: 0,

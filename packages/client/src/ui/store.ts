@@ -879,6 +879,8 @@ export interface CarCard {
   freight: FreightCard | null;
   /** Someone on foot (M6-15): all of their trip, or the walk to the bus stop or from it at the end of a trip by bus, and the minutes the walk takes. */
   walk?: { part: WalkPart; minutes: number };
+  /** Someone on a bike (M6-16): the minutes the ride takes at the sim's cycling speed. */
+  ride?: { minutes: number };
 }
 
 export type WalkPart = "all" | "toStop" | "fromStop";

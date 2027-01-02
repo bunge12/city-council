@@ -122,6 +122,7 @@
     "connections.spec.ts": 62,
     "construction-frame-time.spec.ts": 226,
     "construction.spec.ts": 33,
+    "cyclists.spec.ts": 100,
     "decor.spec.ts": 23,
     "district-band.spec.ts": 652,
     "district-band-balanced.spec.ts": 652,

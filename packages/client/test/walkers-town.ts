@@ -15,7 +15,8 @@ export const WALK_TOWN = { x: [5300, 5540, 5780], shops: 1300, houses: [1540, 17
 export const SHOP_STREET = { x: 5420, z: WALK_TOWN.shops };
 export const HOUSE_STREET = { x: 5420, z: WALK_TOWN.houses[1] };
 
-export function walkersTown(days = 12): SimState {
+/** The town after `days` days, its own streets of type `street`: "streetBike" for bike lanes (M6-16). */
+export function walkersTown(days = 12, street = "street"): SimState {
   return withAssignment(() => {
     const state = createState(2026);
     creditMilestones(state);
@@ -31,8 +32,8 @@ export function walkersTown(days = 12): SimState {
     const z0 = WALK_TOWN.shops;
     const z2 = WALK_TOWN.houses[1];
     road(5592, 200, 5592, z0, "street");
-    for (const x of WALK_TOWN.x) road(x, z0, x, z2, "street");
-    for (const z of [z0, ...WALK_TOWN.houses]) road(x0, z, x2, z, "street");
+    for (const x of WALK_TOWN.x) road(x, z0, x, z2, street);
+    for (const z of [z0, ...WALK_TOWN.houses]) road(x0, z, x2, z, street);
     // In pieces, so each travel zone along it has a node (e2e/cars-town.ts).
     for (let x: number = x2; x < WALK_TOWN.flats.to; x += 380) road(x, z0, Math.min(x + 380, WALK_TOWN.flats.to), z0, "avenue");
     /** Zones a strip along a road, in the 200 m pieces one command takes. */

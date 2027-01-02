@@ -1559,6 +1559,57 @@ export const WALKERS = {
   pickPixels: 9,
 } as const;
 
+/**
+ * The people on bikes drawn in the street band (M6-16), by preset: each
+ * ride out at once is drawn `share` times over, the same share as the walks,
+ * and at most `most` are on screen. That is fewer than the people on foot: a
+ * bike and its rider have about twice a walker's triangles, and the street
+ * band is near its budget.
+ */
+export const CYCLIST_COUNTS = {
+  low: { share: 0, most: 0 },
+  balanced: { share: 12, most: 70 },
+  high: { share: 24, most: 140 },
+} as const satisfies Record<Preset, { share: number; most: number }>;
+
+/** How cyclists are found, moved and drawn (M6-16, cars/cyclists.ts). The fields a walker has too mean what they do there (`WALKERS`). */
+export const CYCLISTS = {
+  viewRadius: 350,
+  leaveMargin: 60,
+  /** Picks asked of the sim for a view (`pairRides`): each has a way to find over up to `longestRideMetres` of streets, a few milliseconds on a big city. */
+  picks: 300,
+  settleSeconds: 0.6,
+  askAgainMetres: 100,
+  askAgainSeconds: 30,
+  answerSeconds: 30,
+  mostPerPop: 3,
+  spawnBudgetMs: 2,
+  triesPerFrame: 40,
+  /** How much further a way through the streets is than the straight line, about, and how far off that line, as a share of its length, it may pass: what is taken into account before the way is found. */
+  detour: 1.3,
+  astray: 0.3,
+  /** How much faster than the sim's cycling speed they are drawn. The cars are drawn at twice theirs (`CARS.carTimeScale`) and the people on foot at 1.2 times. */
+  timeScale: 1.5,
+  /** Real metres a second squared they speed up and brake at. */
+  accel: 2.5,
+  brake: 6,
+  /** A bike's length and its handlebar's width, metres. */
+  length: 1.8,
+  width: 0.56,
+  /** Metres from the edge of the road, or of the lane beside the parked cars, to the bike's middle where there is no bike lane. A car in the middle of a 3 m lane passes it there with a few centimetres to spare. */
+  fromEdge: 0.2,
+  /** Metres a turn of the pedals takes it: the two poses change over every half of one. */
+  pedalTurn: 5,
+  /** The head's height, metres: what a click is measured to. */
+  height: 1.75,
+  pickPixels: 10,
+  /** Where a bike's way and another vehicle's cross in a junction: metres kept clear of the crossing point past their widths, the real seconds one must be past it before the other comes, and how far ahead of the junction they look. */
+  crossing: { clear: 0.5, seconds: 0.4, ahead: 20 },
+} as const;
+
+/** A bike's model number, beside the cars' and trucks' `VEHICLE_MODELS`: it has no mesh in the car layer. */
+export const BIKE_MODEL = -1;
+
 /** How the people and the cars on screen give way to each other at a crossing (#1119, cars/give-way.ts). Metres and real seconds. */
 export const GIVE_WAY = {
   /** From a crossing's middle line to its edge, where a car stops: half a zebra's depth. */
