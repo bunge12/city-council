@@ -840,7 +840,11 @@ export interface CarCard {
   going: string;
   /** A truck's freight (M5.7-15), or null for a pop's car: a truck stands for no pop, so the card has no home. */
   freight: FreightCard | null;
+  /** Someone on foot (M6-15): all of their trip, or the walk to the bus stop or from it at the end of a trip by bus, and the minutes the walk takes. */
+  walk?: { part: WalkPart; minutes: number };
 }
+
+export type WalkPart = "all" | "toStop" | "fromStop";
 
 /** One end of a truck's trip (M5.7-15): a building, or `NO_PLACE` with the point it starts or ends at, an outside connection's node at the map edge. */
 export interface FreightEnd {
