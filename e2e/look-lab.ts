@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { PRESETS, WALKER_COUNTS } from "../packages/client/src/render/config";
 import { LOOK_LAB_STATE } from "./browser-state";
-import { canvasShot, openCity, openSettings, settle } from "./helpers";
+import { canvasShot, holdDrawing, openCity, openSettings, settle } from "./helpers";
 import { labCityFile } from "./look-lab-city";
 import { LAB_CITY_SCENE_NAMES, labCityScenes, type LabScene, type Vec3 } from "./look-lab-scenes";
 
@@ -211,10 +211,23 @@ export async function carsStand(page: Page): Promise<number> {
  * still for `WALKERS.settleSeconds` of real time and then placed over several frames, whether the motion clock
  * stands or not, so a picture taken before they are all in differs from the next (#1130). Call it after the cars
  * are filled: that has drawn frames at the new pose, so the page's zoom band is the camera's.
+ *
+ * They come in a few a frame, so the wait is with drawing held: on WebGPU in software a frame at Balanced or High
+ * costs seconds, and a street view's hundreds of people took longer than the limit to come in, frame by frame (#851).
+ * The page's frames go on without the draw call, and the caller settles and draws again before its picture.
  */
 export async function walkersStand(page: Page): Promise<void> {
   const drawn = Object.fromEntries(Object.entries(WALKER_COUNTS).map(([preset, c]) => [preset, c.most > 0]));
-  await page.waitForFunction(
+  const held = await holdDrawing(page, true);
+  try {
+    await waitForWalkers(page, drawn);
+  } finally {
+    if (!held) await holdDrawing(page, false);
+  }
+}
+
+function waitForWalkers(page: Page, drawn: Record<string, boolean>): Promise<unknown> {
+  return page.waitForFunction(
     (drawn) => {
       const shown = document.body.dataset["zoomBand"] === "street" && drawn[document.body.dataset["preset"] ?? ""] === true;
       const periodFrom = window.cityCouncil.mirror.state?.traffic.periodFrom;
