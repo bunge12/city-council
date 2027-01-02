@@ -51,3 +51,24 @@ export function busTown({ buses = [4, 3], before }: BusTownOptions = {}): SimSta
     return state;
   });
 }
+
+/** `busTown` with three lines more that share its stops and cross at its middle, `each` buses on each: two end at the same stops from either side, where their buses turn round. */
+export function busyTown(buses: readonly [number, number], each: number): SimState {
+  return busTown({
+    buses,
+    before: (state, send) => {
+      const stop = (x: number, z: number): number => {
+        const plan = planPlaceStop(state, { x, z });
+        if (!plan.ok) throw new Error(`stop at ${x}, ${z}: ${plan.reason}`);
+        send("PlaceStop", { x, z });
+        return plan.plan.id;
+      };
+      const [avenueWest, avenueEast] = [1, 2];
+      const [south, southWest, southEast, east] = [stop(X1, Z2 - 120), stop(X0 + 120, Z2), stop(X2 - 120, Z2), stop(X2, Z0 + 120)];
+      send("CreateLine", { stops: [south, avenueWest, southWest] });
+      send("CreateLine", { stops: [southEast, south, avenueEast, east] });
+      send("CreateLine", { stops: [avenueWest, avenueEast] });
+      for (const line of [2, 3, 4]) send("SetLineBuses", { line, buses: each });
+    },
+  });
+}

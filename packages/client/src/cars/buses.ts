@@ -5,13 +5,23 @@
 // same spot, and nothing here writes state or sends a command (CLAUDE.md
 // rules 2 and 8).
 //
-// Where a bus is follows from the clock alone. A line's round is its hops in
-// the order driven, each the time to drive its path at the period's
-// congested speeds, as the cars drive them, and the dwell at the stop it
-// reaches. Bus k of n runs k/n of a round behind the first, so they keep
-// evenly spaced whatever is on the road: a bus waits at no light and behind
-// no car, and the cars keep their gap behind it (`keepGaps` in
-// traffic-cars.ts). The clock is the cars', and stands while the game does.
+// Each line has a timetable. Its round is its hops in the order driven, each
+// the time to drive its path at the period's congested speeds, as the cars
+// drive them, and the dwell at the stop it reaches. Bus k of n is due k/n of
+// a round behind the first, so they are evenly spaced. Where the buses of all
+// its lines would come to a stop faster than it can take them in turn, they
+// stand there for less and drive slower to make up for it, and past that
+// their lines' rounds take longer (`fitRounds`).
+//
+// Each bus then drives to its timetable as far as the others let it (#1136).
+// It keeps behind a bus in its way and takes turns with them at junctions
+// (cars/bus-spacing.ts), and it stays at a stop a little longer when the bus
+// before it there has only just left. One held up so is late (`slip`): it
+// makes that up as it drives, and its line's others fall back toward it, so
+// they even out again. It keeps behind the cars ahead of it too, and waits at
+// lights and for people on a crossing (cars/bus-road.ts); the cars keep their
+// gap behind it and off a junction it holds (`keepGaps` and `holdAtJunctions`
+// in traffic-cars.ts). The clock is the cars', and stands while the game does.
 //
 // A hop's path is laid out only once a bus on it is near the point looked
 // at, a few milliseconds a frame, and kept until the roads change. A round's
@@ -31,6 +41,8 @@ import { busOffset } from "../render/road-strips";
 import { zoomBand } from "../camera/zoom-band";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance } from "../render/building-pick";
+import { BusSpacing, type HeldJunction, type SpacedBus } from "./bus-spacing";
+import { roadAhead, type BusRoadHost } from "./bus-road";
 import type { BusOnWay } from "./give-way";
 import { drawnSpeed, periodSeconds, type RoadObstacle } from "./traffic-cars";
 
@@ -41,6 +53,8 @@ export interface BusesHost {
   terrain(): Terrain | null;
   /** Metres along its segment that stop `id`'s shelter and sign are drawn at (render/bus-stops.ts), or null where it is not drawn. */
   stopAt(id: number): { seg: number; t: number } | null;
+  /** The cars, lights and people the buses look out for (#1136). None if left out. */
+  road?: BusRoadHost;
 }
 
 export interface BusesView {
@@ -139,6 +153,49 @@ export function busAt(hops: readonly Pick<HopRun, "start" | "total">[], round: n
     else hi = mid - 1;
   }
   return { hop: lo, seconds: p - (hops[lo]?.start ?? 0) };
+}
+
+/** What `fitRounds` reads of a line: how many buses it runs, its hops as `lineRound` gives them, and the stop and way each ends at, as one key. */
+export interface RoundToFit {
+  buses: number;
+  hops: readonly HopRun[];
+  stops: readonly string[];
+}
+
+/**
+ * The lines' rounds as they are driven, so no stop is due more buses than it can take one after another. A stop's
+ * buses come, from all its lines together, `every` so many seconds on average. Where that leaves less than the dwell
+ * and `BUSES.clearSeconds` for one to pull out and the next to pull in, they stand there for less, no less than
+ * `BUSES.leastDwell`, and the time goes to the drive there: the round stays as long. Where even that does not fit,
+ * each line that calls there takes longer over its whole round.
+ */
+export function fitRounds(lines: readonly RoundToFit[]): { rounds: { hops: HopRun[]; round: number }[]; every: Map<string, number> } {
+  const often = new Map<string, number>();
+  const lengths = lines.map(({ hops }) => hops.reduce((sum, h) => sum + h.total, 0));
+  lines.forEach(({ buses, stops }, i) => {
+    for (const key of stops) often.set(key, (often.get(key) ?? 0) + buses / (lengths[i] ?? 1));
+  });
+  const least = BUSES.leastDwell + BUSES.clearSeconds;
+  const stretch = lines.map(({ stops }) => stops.reduce((most, key) => Math.max(most, least * (often.get(key) ?? 0)), 1));
+  const every = new Map<string, number>();
+  lines.forEach(({ buses, stops }, i) => {
+    for (const key of stops) every.set(key, (every.get(key) ?? 0) + buses / ((lengths[i] ?? 1) * (stretch[i] ?? 1)));
+  });
+  for (const [key, rate] of every) every.set(key, 1 / rate);
+  const rounds = lines.map(({ hops, stops }, i) => {
+    let start = 0;
+    const fitted = hops.map((hop, h) => {
+      const total = hop.total * (stretch[i] ?? 1);
+      const whole = hop.drawn >= hop.total;
+      const stands = Math.max(0, Math.min(hop.total - hop.drive, (every.get(stops[h] ?? "") ?? Infinity) - BUSES.clearSeconds));
+      const drive = whole ? total - stands : hop.drive;
+      const out = { ...hop, start, drive, total, drawn: whole ? total : hop.drawn };
+      start += total;
+      return out;
+    });
+    return { hops: fitted, round: start };
+  });
+  return { rounds, every };
 }
 
 /** Seconds to drive `pieces` from standing to standing, at their speeds: what the round is reckoned by before a path is laid out. */
@@ -252,10 +309,16 @@ interface Run {
   buses: number;
   /** Seconds the first bus is ahead of the clock. */
   offset: number;
-  /** By bus: seconds it is ahead of its even place, or behind it, since the round or the line's buses changed under it. It wears off as the bus drives. */
+  /** By bus: seconds it is ahead of its even place, or behind it, since the round or the line's buses changed under it or another bus held it up. It wears off as the bus drives. */
   slip: Float64Array;
+  /** By bus: the seconds it has stayed at its stop past its dwell. */
+  stayed: Float64Array;
   round: number;
   hops: HopRun[];
+  /** The hops as `lineRound` gave them, before `fitRounds`. */
+  own: HopRun[];
+  /** By hop: the stop it ends at and the way driven there, as one key. */
+  stops: string[];
   laid: Laid[];
   /** By hop: the corners x0, z0, x1, z1 of the box round its roads' ends. */
   boxes: Float64Array;
@@ -264,6 +327,9 @@ interface Run {
   cut: number;
   stands: string;
 }
+
+/** How a bus that comes near on top of another is set back: this many seconds at a time, and how often at most. */
+const SET_BACK = { seconds: 0.7, tries: 60 };
 
 export interface BusesReport {
   /** Buses near enough to draw whose path is not laid out yet. */
@@ -283,6 +349,8 @@ export interface Buses {
   keep(id: number | null): void;
   /** What the cars keep their gap behind. */
   obstacles(): readonly RoadObstacle[];
+  /** The junctions the buses hold, which the cars keep off (#1136). */
+  junctions(): readonly HeldJunction[];
   /** The ways those drive, for the people who cross them (#1119). */
   ways(): readonly BusOnWay[];
   setPeriod(period: number): void;
@@ -292,8 +360,10 @@ export interface Buses {
   report(): BusesReport;
 }
 
-/** `busLength` is the theme's. */
-export function createBuses(host: BusesHost, busLength: number): Buses {
+/** The bus's length and width are the theme's. */
+export function createBuses(host: BusesHost, busLength: number, busWidth: number): Buses {
+  const size = { length: busLength, width: busWidth };
+  const spacing = new BusSpacing(size);
   let period: number = CARS.period;
   let clock = 0;
   let kept: number | null = null;
@@ -307,6 +377,11 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
   let seenSpeeds: readonly unknown[] = [];
   let roads = 0;
   const junctions = new Map<number, Junction | null>();
+  /** By stop and way: the seconds between its buses on average, and the clock when one last left. */
+  let every = new Map<string, number>();
+  const left = new Map<string, number>();
+  /** Those not drawn for want of room, each with the clock from when it may come on again. */
+  const off = new Map<number, number>();
 
   const junctionOf = (net: RoadNet, node: number): Junction | null => {
     if (node < 0) return null;
@@ -384,29 +459,51 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
         const old = same?.laid[h];
         return old && old.segs === segs ? old : { segs, path: null, made: "" };
       });
-      // A city's lines set out spread over their rounds, not all from their first stops at once.
-      let at = round * ((line * 0.6180339887) % 1);
-      const slip = new Float64Array(buses);
-      if (same && same.hops.length === hops.length) {
-        /** Seconds into the new round where bus `k` is on its hop now. */
-        const now = (k: number): number => {
-          const from = busAt(same.hops, same.round, clock + same.offset + (same.slip[k] ?? 0), k, same.buses);
-          const a = same.hops[from.hop] as HopRun;
-          const b = hops[from.hop] as HopRun;
-          // A hop cut at a changed road is driven only so far: a bus stays the same way along it, and past the cut it is not drawn.
-          if ((a.drawn < a.total && !a.ended) || b.drawn < b.total) return b.start + Math.min(b.total, from.seconds);
-          return b.start + (from.seconds < a.drive ? (from.seconds / a.drive) * b.drive : Math.min(b.total, b.drive + from.seconds - a.drive));
-        };
-        at = now(0);
-        // The rest stay where they are too, and close up or fall back to their even places as they drive.
-        for (let k = 1; k < Math.min(buses, same.buses); k++) {
-          const off = (now(k) - at + (k * round) / buses) % round;
-          slip[k] = off > round / 2 ? off - round : off < -round / 2 ? off + round : off;
-        }
-      } else if (same) at = (((clock + same.offset) % same.round) / same.round) * round;
-      next.set(line, { line, made: row.made, colour: state.lines.colour[line] ?? 0, buses, offset: at - clock, slip, round, hops, laid, boxes, row, cut, stands });
+      const stops = hops.map((hop, h) => {
+        const edge = row.hops[h]?.path.at(-1) ?? 0;
+        return `${row.stops[hop.to] ?? -1}:${edge}`;
+      });
+      next.set(line, { line, made: row.made, colour: state.lines.colour[line] ?? 0, buses, offset: 0, slip: new Float64Array(buses), stayed: new Float64Array(buses), round, hops, own: hops, stops, laid, boxes, row, cut, stands });
     }
+    // The stops' buses are counted over all the lines, so a line changed can change another's round.
+    const all = [...next.values()];
+    const fit = fitRounds(all.map((run) => ({ buses: run.buses, hops: run.own, stops: run.stops })));
+    every = fit.every;
+    for (const key of left.keys()) if (!every.has(key)) left.delete(key);
+    all.forEach((run, i) => {
+      const { hops, round } = fit.rounds[i] as { hops: HopRun[]; round: number };
+      const was = runs.get(run.line);
+      // A round cut short under its buses stays as they drive it.
+      if (was === run && (run.cut >= 0 || hops.every((h, k) => h.drive === run.hops[k]?.drive && h.total === run.hops[k]?.total))) return;
+      next.set(run.line, carriedOver(was && was.made === run.made ? was : null, { ...run, hops, round }));
+    });
     runs = next;
+  }
+
+  /** `run` with its buses where they were on `same`, the line's round until now, or spread over its round where it had none. */
+  function carriedOver(same: Run | null, run: Run): Run {
+    const { hops, round, buses, line } = run;
+    // A city's lines set out spread over their rounds, not all from their first stops at once.
+    let at = round * ((line * 0.6180339887) % 1);
+    const slip = new Float64Array(buses);
+    if (same && same.hops.length === hops.length) {
+      /** Seconds into the new round where bus `k` is on its hop now. */
+      const now = (k: number): number => {
+        const from = busAt(same.hops, same.round, clock + same.offset + (same.slip[k] ?? 0), k, same.buses);
+        const a = same.hops[from.hop] as HopRun;
+        const b = hops[from.hop] as HopRun;
+        // A hop cut at a changed road is driven only so far: a bus stays the same way along it, and past the cut it is not drawn.
+        if ((a.drawn < a.total && !a.ended) || b.drawn < b.total) return b.start + Math.min(b.total, from.seconds);
+        return b.start + (from.seconds < a.drive ? (from.seconds / a.drive) * b.drive : Math.min(b.total, b.drive + from.seconds - a.drive));
+      };
+      at = now(0);
+      // The rest stay where they are too, and close up or fall back to their even places as they drive.
+      for (let k = 1; k < Math.min(buses, same.buses); k++) {
+        const off = (now(k) - at + (k * round) / buses) % round;
+        slip[k] = off > round / 2 ? off - round : off < -round / 2 ? off + round : off;
+      }
+    } else if (same) at = (((clock + same.offset) % same.round) / same.round) * round;
+    return { ...run, offset: at - clock, slip, stayed: Float64Array.from(slip, (_, k) => same?.stayed[k] ?? 0) };
   }
 
   /** Ends what is drawn of `run` at edge `cut` of its row's round, a road that changed: its hops before it stay as they are. */
@@ -472,7 +569,7 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
     placeAt(path, secondsAt(path, from), back);
     placeAt(path, secondsAt(path, to), front);
     const pitch = to > from ? Math.atan2(front.y - back.y, to - from) : 0;
-    const v = standing ? 0 : speedAt(path, on) * pace;
+    const v = standing ? 0 : speedAt(path, on) * pace * spacing.rate(busId(run.line, index));
     return {
       id: busId(run.line, index),
       line: run.line,
@@ -499,6 +596,125 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
     return dx * dx + dz * dz;
   }
 
+  /** Where bus `k` of `run` is on its round now. */
+  const on = (run: Run, k: number): { hop: number; seconds: number } => busAt(run.hops, run.round, clock + run.offset + (run.slip[k] ?? 0), k, run.buses);
+
+  /** Seconds on hop `hop`'s path a bus gets through in a real one: the path takes a little more or less than the round reckons. */
+  const paceOn = (hop: HopRun, path: CarPath): number => (hop.drive > 0 ? path.duration / hop.drive : 1);
+
+  /** Metres along `path` of a bus `seconds` into `hop`. */
+  const metresOn = (hop: HopRun, seconds: number, path: CarPath): number => (seconds >= hop.drive ? path.length : distanceAt(path, seconds * paceOn(hop, path)));
+
+  /**
+   * Drives every bus on by `moved` seconds, which the clock has already gone on by, as far as the others let it. Only
+   * those within `r2` of the point looked at, metres squared, with their paths laid out, look out for each other.
+   */
+  function drive(moved: number, view: BusesView, r2: number): void {
+    interface Move {
+      run: Run;
+      k: number;
+      hop: number;
+      seconds: number;
+      /** Seconds it may go on. */
+      go: number;
+    }
+    const moves: Move[] = [];
+    const near: { move: Move; hop: HopRun; bus: SpacedBus }[] = [];
+    for (const run of runs.values()) {
+      // Each bus's place is reckoned from its line's mean, so one held up is waited for and does not race to catch up alone.
+      const mean = run.slip.reduce((sum, v) => sum + v, 0) / run.buses;
+      run.offset += mean - moved;
+      for (let k = 0; k < run.buses; k++) {
+        const slip = (run.slip[k] ?? 0) - mean;
+        run.slip[k] = slip;
+        const { hop, seconds } = on(run, k);
+        const move = { run, k, hop, seconds, go: seconds >= (run.hops[hop]?.drive ?? 0) ? moved : moved - Math.sign(slip) * Math.min(Math.abs(slip), moved * BUSES.catchUp) };
+        moves.push(move);
+        const path = run.laid[hop]?.path;
+        const id = busId(run.line, k);
+        const h = run.hops[hop] as HopRun;
+        if (r2 === 0 || !path || !spacing.has(id) || seconds >= h.drawn || (id !== kept && fromBox(run, hop, view.x, view.z) > r2)) continue;
+        const standing = seconds >= h.drive;
+        const pace = paceOn(h, path);
+        const free = standing ? 0 : speedAt(path, seconds * pace) * pace;
+        near.push({ move, hop: h, bus: { id, path, metres: metresOn(h, seconds, path), free: Number.isFinite(free) ? free : 0, standing } });
+      }
+      run.offset += moved;
+    }
+    const knotted = spacing.step(near.map((n) => n.bus), moved, host.road && near.length > 0 ? roadAhead(host.road, size) : null);
+    for (const { move, hop, bus } of near) {
+      if (bus.standing) continue;
+      // Out of a stop, through a junction and round a turn it drives as the road allows, however slow its line's round is.
+      const brisk = bus.metres < busLength + BUSES.minGap || spacing.crossing(bus.id) ? Math.max(1, 1 / paceOn(hop, bus.path)) : 1;
+      const go = Math.max(0, move.go) * spacing.rate(bus.id) * brisk;
+      // Never past what it holds, however long the frame.
+      const end = spacing.end(bus.id);
+      move.go = end >= bus.path.length ? go : Math.min(go, Math.max(0, secondsAt(bus.path, end) / paceOn(hop, bus.path) - move.seconds));
+    }
+    for (const id of knotted) {
+      spacing.remove(id);
+      off.set(id, clock + BUSES.offFor);
+    }
+    for (const move of moves) {
+      const { run, k } = move;
+      const hop = run.hops[move.hop] as HopRun;
+      if (move.seconds + move.go >= hop.total && hop.drawn >= hop.total) {
+        // About to leave its stop: not yet, if the one before it has only just gone.
+        const stop = run.stops[move.hop] ?? "";
+        const since = clock - (left.get(stop) ?? -Infinity);
+        const stayed = (run.stayed[k] ?? 0) + moved;
+        if (since < (every.get(stop) ?? 0) * BUSES.evenShare && stayed <= BUSES.mostStay) {
+          run.stayed[k] = stayed;
+          move.go = Math.max(0, hop.total - move.seconds - 1e-6);
+        } else {
+          run.stayed[k] = 0;
+          left.set(stop, clock);
+        }
+      }
+      run.slip[k] = (run.slip[k] ?? 0) + move.go - moved;
+    }
+  }
+
+  /** Keeps the buses on hop path `laid`, just laid out again in place of `old`, as far along it as they were, so none jumps onto another. */
+  function stayOn(found: readonly { run: Run; index: number; hop: number; seconds: number }[], laid: Laid, old: CarPath): void {
+    const path = laid.path as CarPath;
+    for (const f of found) {
+      if (f.run.laid[f.hop] !== laid) continue;
+      const hop = f.run.hops[f.hop] as HopRun;
+      if (f.seconds >= hop.drive || !(old.length > 0)) continue;
+      const along = distanceAt(old, f.seconds * paceOn(hop, old)) / old.length;
+      const seconds = secondsAt(path, along * path.length) / paceOn(hop, path);
+      f.run.slip[f.index] = (f.run.slip[f.index] ?? 0) + seconds - f.seconds;
+      f.seconds = seconds;
+    }
+  }
+
+  /**
+   * Brings on a bus that was not drawn, where its timetable has it or, when it comes near for the first time, set back
+   * along its round until there is room. False where there is none, as on a road with more buses than fit: it is not
+   * drawn, and comes on once its place is clear.
+   */
+  function bringOn(run: Run, k: number): boolean {
+    const id = busId(run.line, k);
+    const from = off.get(id);
+    if (from !== undefined && clock < from) return false;
+    const was = run.slip[k] ?? 0;
+    for (let n = 0; n < (from === undefined ? SET_BACK.tries : 1); n++) {
+      run.slip[k] = was - n * SET_BACK.seconds;
+      const { hop, seconds } = on(run, k);
+      const path = run.laid[hop]?.path;
+      const h = run.hops[hop] as HopRun;
+      if (!path || seconds >= h.drawn) break;
+      if (spacing.add(id, path, metresOn(h, seconds, path))) {
+        off.delete(id);
+        return true;
+      }
+    }
+    run.slip[k] = was;
+    off.set(id, clock);
+    return false;
+  }
+
   return {
     update(view) {
       const state = host.state();
@@ -519,15 +735,15 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       const cap = band === "city" ? 0 : BUS_COUNTS[view.preset][band];
       const radius = Math.max(BUSES.viewRadius, view.height * BUSES.radiusPerHeight);
       const r2 = radius * radius;
+      const apart2 = Math.min(r2, BUSES.apartWithin ** 2);
+      if (moved > 0) drive(moved, view, cap === 0 && kept === null ? 0 : apart2);
       /** Each bus that may be near: where it is on its line, and how far off, by its hop's box until its path says. */
       const found: { run: Run; index: number; hop: number; seconds: number; d: number; held: boolean }[] = [];
       for (const run of runs.values()) {
         for (let k = 0; k < run.buses; k++) {
-          const slip = run.slip[k] ?? 0;
-          if (slip !== 0) run.slip[k] = Math.sign(slip) * Math.max(0, Math.abs(slip) - moved * BUSES.catchUp);
           const held = busId(run.line, k) === kept;
           if (!held && cap === 0) continue;
-          const at = busAt(run.hops, run.round, clock + run.offset + (run.slip[k] ?? 0), k, run.buses);
+          const at = on(run, k);
           if (at.seconds >= (run.hops[at.hop]?.drawn ?? 0)) continue;
           const d = held ? -1 : fromBox(run, at.hop, view.x, view.z);
           if (d <= r2) found.push({ run, index: k, hop: at.hop, seconds: at.seconds, d, held });
@@ -542,14 +758,24 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
         const made = wanted(hop);
         if (laid.made !== made && !hop.ended) toLay.set(laid, { hop, made, d: f.d + (laid.path ? 4 * r2 : 0) });
       }
+      // And the way on from a stop while a bus stands at it, so it is there when the bus sets out.
+      for (const f of found) {
+        if (f.seconds < (f.run.hops[f.hop]?.drive ?? 0)) continue;
+        const next = (f.hop + 1) % f.run.hops.length;
+        const hop = f.run.hops[next] as HopRun;
+        const laid = f.run.laid[next] as Laid;
+        if (!laid.path && !toLay.has(laid) && hop.drawn > 0 && !hop.ended) toLay.set(laid, { hop, made: wanted(hop), d: f.d + 4 * r2 });
+      }
       const started = performance.now();
       for (const [k, [laid, want]] of [...toLay].sort((p, q) => p[1].d - q[1].d).entries()) {
         if (k > 0 && performance.now() - started >= BUSES.layoutBudgetMs) break;
+        const old = laid.path;
         laid.path = layOut(net, terrain, want.hop);
         laid.made = want.made;
+        if (old) stayOn(found, laid, old);
       }
       waiting = 0;
-      const drawn = found.filter((f) => {
+      let drawn = found.filter((f) => {
         const path = f.run.laid[f.hop]?.path;
         if (!path) {
           waiting++;
@@ -561,6 +787,15 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
         f.d = (front.x - view.x) ** 2 + (front.z - view.z) ** 2;
         return f.d <= r2;
       });
+      // Those not near before come on where there is room.
+      drawn = drawn.filter((f) => {
+        if (spacing.has(busId(f.run.line, f.index)) || (!f.held && fromBox(f.run, f.hop, view.x, view.z) > apart2)) return true;
+        if (!bringOn(f.run, f.index)) return false;
+        const at = on(f.run, f.index);
+        f.hop = at.hop;
+        f.seconds = at.seconds;
+        return true;
+      });
       if (drawn.length > cap) drawn.sort((p, q) => p.d - q.d || p.run.line - q.run.line || p.index - q.index);
       // The kept bus is first, and drawn past the cap.
       const taken = drawn.filter((f, i) => i < cap || f.held);
@@ -569,9 +804,12 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
         const path = f.run.laid[f.hop]?.path as CarPath;
         const { drive } = f.run.hops[f.hop] as HopRun;
         const pace = drive > 0 ? path.duration / drive : 1;
-        return { path, seconds: Math.min(path.duration, f.seconds * pace), pace, half: busLength / 2 };
+        return { path, seconds: Math.min(path.duration, f.seconds * pace), pace, rate: spacing.rate(busId(f.run.line, f.index)), end: spacing.end(busId(f.run.line, f.index)), half: busLength / 2 };
       });
-      near = band === "city" ? [] : list.map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, half: busLength / 2, speed: b.speed }));
+      near = band === "city" ? [] : [
+        ...list.map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, half: busLength / 2, width: busWidth, speed: b.speed })),
+        ...spacing.sweeps((at) => Math.hypot(at.x - view.x, at.z - view.z) < CARS.mostViewRadius + CARS.leaveMargin).map((at) => ({ ...at, half: busLength / 2, width: busWidth, speed: 0 })),
+      ];
     },
     buses: () => list,
     bus: (id) => list.find((b) => b.id === id) ?? null,
@@ -579,6 +817,7 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       kept = id;
     },
     obstacles: () => near,
+    junctions: () => spacing.junctions(),
     ways: () => ways,
     setPeriod(next) {
       period = next;
@@ -591,6 +830,10 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       roads++;
       junctions.clear();
       runs = new Map();
+      every = new Map();
+      left.clear();
+      spacing.clear();
+      off.clear();
       list = [];
       near = [];
       ways = [];

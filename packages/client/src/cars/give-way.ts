@@ -13,8 +13,9 @@
 //   At a junction with lights they also wait until the road they cross has
 //   red, for long enough to get over.
 // - Someone part way over stops short of a lane a car is driving through.
-// - A bus waits for nobody (cars/buses.ts), so people let it by: no one steps
-//   out who would meet it in its lane, whatever the light shows.
+// - A bus stops for people already on a crossing (cars/bus-spacing.ts), and for
+//   nobody at the kerb, so people let it by: no one steps out who would meet it
+//   in its lane, unless it stands waiting short of their crossing.
 
 import { distanceAt, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type Crossing } from "../render/car-path";
 import { CARS, GIVE_WAY, WALKERS } from "../render/config";
@@ -42,11 +43,14 @@ export interface FootCrossing {
   asking: boolean;
 }
 
-/** A bus's way: its path, how far along it the bus is in the path's seconds, how many of those it drives in a real one, and half its length. */
+/** A bus's way: its path, how far along it the bus is in the path's seconds, how many of those it drives in a real one, the share of that it makes behind another bus (#1136), and half its length. */
 export interface BusOnWay {
   path: CarPath;
   seconds: number;
   pace: number;
+  rate?: number;
+  /** Metres along its path its middle may drive to as it is: what it holds (#1136). */
+  end?: number;
   half: number;
 }
 
@@ -140,6 +144,15 @@ function lineMet(path: CarPath, c: FootCrossing, from: number, to: number): { at
   return null;
 }
 
+/** Whether anyone on foot on one of `crossings` is in the lane of a bus on `path`, or has yet to cross it, where it runs over their crossing between `from` and `to` metres along it (#1136). */
+export function peopleBetween(path: CarPath, from: number, to: number, crossings: readonly FootCrossing[]): boolean {
+  return crossings.some((c) => {
+    if (c.on.length === 0) return false;
+    const m = lineMet(path, c, from, to);
+    return m !== null && c.on.some((o) => inWay(o, m.p));
+  });
+}
+
 /** Whether someone at `o` has still to cross, or is in, the lane of a car that meets the line at `p`. */
 function inWay(o: OnFoot, p: number): boolean {
   return (p - o.q) * o.dir > -GIVE_WAY.lane;
@@ -198,13 +211,16 @@ function meetingsOn(c: FootCrossing, traffic: Traffic): (Moving & Meeting)[] {
 /** The buses still to pass over `c` on their way to their next stops. */
 function busesOver(c: FootCrossing, buses: readonly BusOnWay[]): BusMeeting[] {
   const out: BusMeeting[] = [];
-  for (const { path, seconds, pace, half } of buses) {
+  for (const { path, seconds, pace, rate = 1, end = Infinity, half } of buses) {
     const d = distanceAt(path, seconds);
     const m = lineMet(path, c, d - half - GIVE_WAY.clear, d + half + GIVE_WAY.busAhead);
     if (!m) continue;
     const after = (metres: number): number => (secondsAt(path, metres) - seconds) / pace;
-    // One that stops with its back over the line stands there.
-    out.push({ from: after(m.at - half - GIVE_WAY.clear), to: m.at + half > path.length ? Infinity : after(m.at + half + GIVE_WAY.clear), p: m.p });
+    // One that waits short of the crossing, at a light or behind others, stops for whoever is on it when it may go on.
+    if (rate < 0.05 && end + half < m.at - GIVE_WAY.clear) continue;
+    // One that stops with its back over the line stands there. One held up by another bus may set off again at any
+    // time, so it comes no later than at its own pace, and is gone no sooner than at the pace it makes now.
+    out.push({ from: after(m.at - half - GIVE_WAY.clear), to: m.at + half > path.length || rate < 0.05 ? Infinity : after(m.at + half + GIVE_WAY.clear) / rate, p: m.p });
   }
   return out;
 }

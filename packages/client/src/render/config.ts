@@ -1648,10 +1648,39 @@ export const BUSES = {
   pastSign: 0.5,
   /** A bus stands no nearer its road's end than this, where the road is long enough. */
   fromEnd: 5,
-  /** Where a line turns back at a stop, a bus drives on this far before it turns round. */
-  turnAhead: 3,
+  /** Where a line turns back at a stop, a bus drives on this far before it turns round: past one that stands across the road, so two that turn there from either side do not wait on each other. */
+  turnAhead: 18,
   /** The share of its pace a bus gains or loses to get back to its even place among its line's, after a landing or a bus more. */
   catchUp: 0.25,
+  /** Buses within this of the point looked at keep clear of each other and of the cars: further off one or two on top of each other don't show. */
+  apartWithin: 800,
+  /**
+   * How the buses keep clear of each other (#1136, cars/bus-spacing.ts): metres between one's back and the next's
+   * front, and beside another; how far short of a junction's stop line one waits; and how much of its path a turn round
+   * at the end of a line takes.
+   */
+  minGap: 2.5,
+  beside: 0.2,
+  shortOfLine: 0.5,
+  turnSpan: 18,
+  /** Seconds a bus waits for a junction or a turn before it is its turn. */
+  turnWait: 2,
+  /** Seconds after which one of a ring of buses that wait for each other is taken off, seconds after which any bus that waits for others is, and seconds until it may come on again. */
+  knotWait: 6,
+  mostWait: 90,
+  offFor: 3,
+  /** Seconds a bus stands behind the same cars before it drives on: more than a queue waits at a red light. */
+  carWait: 40,
+  /** Metres from the stop line within which a bus takes a junction with no lights. */
+  entersWithin: 14,
+  /** The share of a car's hardest braking a bus counts on from the one ahead. */
+  carBrakes: 0.6,
+  /** Seconds one bus needs to pull out of a stop and the next to pull in, and the least a bus stands at one that is due more buses than it can take. */
+  clearSeconds: 6,
+  leastDwell: 4,
+  /** A bus stays at a stop until this share of the time between its buses has passed since the last one left, for at most `mostStay` seconds more. */
+  evenShare: 0.6,
+  mostStay: 12,
   /** Each way from its middle to the points of its path its two ends follow, so it bends through a turn as its axles do. */
   axle: 3.6,
   /** Drawn within this of the point looked at, or `radiusPerHeight` for each metre of camera height. */
