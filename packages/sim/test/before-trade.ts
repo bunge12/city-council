@@ -229,7 +229,8 @@ export function withoutLinePaths<T extends object>(state: T, version?: number): 
 /**
  * `state` with what version 66 (M6-09, #1063) added taken out, at `version`:
  * the bus trips, the riders on each line and hop, and both in an assignment's
- * output in flight. Leaves a state that has none as it is.
+ * output in flight, and what versions 67 and 68 added (`withoutLineCrowds`).
+ * Leaves a state that has none as it is.
  */
 export function withoutBusTrips<T extends object>(state: T, version?: number): T {
   const out: Loose = { ...(withoutLineCrowds(state) as Loose) };
@@ -255,7 +256,30 @@ export function withoutBusTrips<T extends object>(state: T, version?: number): T
   return out as T;
 }
 
-/** `state` without the lines' crowding version 67 (M6-10, #1064) added last, at `version`. Leaves a state that has none as it is. */
+/**
+ * `state` with what version 69 (M6-12, #1066) added taken out, at
+ * `version`: the transit fares line, the transit operating line, the
+ * fare and the money by line. Leaves a budget that has none as it is.
+ */
+export function withoutFares<T extends object>(state: T, version?: number): T {
+  const out: Loose = { ...(state as Loose) };
+  if (version !== undefined) out["version"] = version;
+  const budget = out["budget"] as Loose | undefined;
+  if (budget && "fare" in budget) {
+    const b: Loose = { ...budget };
+    delete b["fare"];
+    delete b["lineMonth"];
+    delete b["lineLastMonth"];
+    // The fares line after the loans taken, the operating line last.
+    const drop = (ledger: Float64Array) => Float64Array.from([...ledger.subarray(0, 11), ...ledger.subarray(12, ledger.length - 1)]);
+    b["month"] = drop(b["month"] as Float64Array);
+    b["lastMonth"] = drop(b["lastMonth"] as Float64Array);
+    out["budget"] = b;
+  }
+  return out as T;
+}
+
+/** `state` without the lines' crowding version 67 (M6-10, #1064) added last, at `version`. And what version 68 added (`withoutFares`). Leaves a state that has none as it is. */
 export function withoutLineCrowds<T extends object>(state: T, version?: number): T {
   const out: Loose = { ...(withoutStations(state) as Loose) };
   if (version !== undefined) out["version"] = version;
@@ -264,8 +288,8 @@ export function withoutLineCrowds<T extends object>(state: T, version?: number):
 }
 
 /**
- * `state` with what version 68 (M6-23, #1079) added taken out, at
- * `version`: each stop's station building. Leaves a state that has none as
+ * `state` with what version 68 (M6-23, #1079) and later added taken out,
+ * at `version`: each stop's station building, and the fares. Leaves a state that has none as
  * it is.
  */
 export function withoutStations<T extends object>(state: T, version?: number): T {
@@ -277,7 +301,7 @@ export function withoutStations<T extends object>(state: T, version?: number): T
     delete s["building"];
     out["stops"] = s;
   }
-  return out as T;
+  return withoutFares(out as T);
 }
 
 /** `state` with its node flags in bytes, as they were before version 64 (M6-25, #1098) gave them 32 bits for the main road, at `version`. */

@@ -32,8 +32,10 @@ describe("the treasury", () => {
   });
 
   it("has a line for each income and expense of the PRD's table, the other city spending included", () => {
-    // Five charge lines since M4-08, mixed among them.
-    expect(LEDGER_LINES).toHaveLength(19);
+    // Five charge lines since M4-08, mixed among them, and the buses' fares and running cost since M6-12.
+    expect(LEDGER_LINES).toHaveLength(21);
+    expect(isIncome("transitFares")).toBe(true);
+    expect(isIncome("transitOperating")).toBe(false);
     expect(LEDGER_LINES.slice(0, INCOME_LINES).every(isIncome)).toBe(true);
     expect(LEDGER_LINES.slice(INCOME_LINES).some(isIncome)).toBe(false);
     expect(isIncome("otherSpending")).toBe(false);

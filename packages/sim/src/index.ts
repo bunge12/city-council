@@ -275,6 +275,7 @@ export {
   type SetDevelopmentChargePayload,
 } from "./economy/charges";
 export { setTaxRate, taxPressure, taxPressures, taxRateIndex, taxRatePayload, type SetTaxRatePayload } from "./economy/tax-rates";
+export { busTripsPerDay, busesCostPerDay, faresPerYear, farePayload, lineCostPerDay, lineRidersLanded, setFare, stopsUpkeepPerYear, type SetFarePayload } from "./economy/fares";
 export { floorSpaceOf, propertyValue, propertyValueOf, propertyValues, type FloorSpace } from "./economy/value";
 export {
   BUDGET_SYSTEM,

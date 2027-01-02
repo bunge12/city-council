@@ -15,6 +15,7 @@ import { moveMoney } from "./economy/budget";
 import { JOBS_BALANCE } from "./jobs/balance";
 import { chargePayload, setDevelopmentCharge } from "./economy/charges";
 import { setTaxRate, taxRatePayload } from "./economy/tax-rates";
+import { farePayload, setFare } from "./economy/fares";
 import { checkRepayLoan, checkTakeLoan, repayLoan, takeLoan, takeLoanPayload } from "./economy/loans";
 import { keepBuildings } from "./buildings/upkeep";
 import { placeLandmark, planPlaceLandmark } from "./buildings/landmarks";
@@ -437,6 +438,23 @@ const SetTaxRate: CommandDef = {
 };
 
 /**
+ * Sets the city's one bus fare, `payload.cents` whole cents a trip (M6-12,
+ * economy/fares.ts). Refused outside 0 to the top of the range in
+ * economy.json. Costs nothing and has no undo record, like `SetTaxRate`:
+ * the player sets it back with another.
+ */
+const SetFare: CommandDef = {
+  validate: (_state, command) => {
+    const result = farePayload(command.payload);
+    return typeof result === "string" ? result : null;
+  },
+  apply: (state, command) => {
+    const result = farePayload(command.payload);
+    if (typeof result !== "string") setFare(state, result);
+  },
+};
+
+/**
  * Borrows `payload.principal` whole dollars over `payload.termMonths`, one
  * of the terms economy.json offers, at that term's rate (M4-11,
  * economy/loans.ts). The principal goes on the loans line. Refused with
@@ -646,6 +664,7 @@ export const COMMANDS: Readonly<Record<string, CommandDef>> = Object.freeze({
   BulldozeBuilding,
   SetDevelopmentCharge,
   SetTaxRate,
+  SetFare,
   TakeLoan,
   RepayLoan,
   PlaceLandmark,

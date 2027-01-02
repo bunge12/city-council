@@ -43,6 +43,7 @@ export const LEDGER_LINES = [
   "chargeMixed",
   "grants",
   "loansTaken",
+  "transitFares",
   "construction",
   "demolition",
   "compensation",
@@ -51,11 +52,12 @@ export const LEDGER_LINES = [
   "loanRepayments",
   "interest",
   "otherSpending",
+  "transitOperating",
 ] as const;
 export type LedgerLine = (typeof LEDGER_LINES)[number];
 
 /** How many of `LEDGER_LINES`, from the first, are income. The rest are expenses. */
-export const INCOME_LINES = 11;
+export const INCOME_LINES = 12;
 
 /** Each line's place in the ledger arrays. */
 export const LINE: Readonly<Record<LedgerLine, number>> = Object.freeze(Object.fromEntries(LEDGER_LINES.map((name, i) => [name, i])) as Record<LedgerLine, number>);
@@ -97,6 +99,18 @@ export interface BudgetState {
   loans: Float64Array;
   /** The id the next loan taken gets: how many the city has taken. */
   nextLoan: number;
+  /** The city's one bus fare, whole cents a trip (M6-12). Set by `SetFare`. */
+  fare: number;
+  /**
+   * By bus line id, two whole dollar figures a line: `2 * id` the fares this
+   * month put on it and `2 * id + 1` its buses' running cost (M6-12,
+   * economy/fares.ts). They add up to the transit lines of `month`, less the
+   * stops' upkeep, which is no one line's. As long as the lines' ids, or
+   * shorter where the last ids never ran; a line made or deleted starts at 0.
+   */
+  lineMonth: Float64Array;
+  /** The same for the month that last closed. */
+  lineLastMonth: Float64Array;
 }
 
 /**
@@ -126,7 +140,36 @@ export function emptyBudget(treasury: number): BudgetState {
     taxRates: Float64Array.from(ECONOMY_SLIDERS, (slider) => ECONOMY.taxRates[slider].default),
     ...chargesAtDefaults(),
     ...noLoans(),
+    ...fareAtDefault(),
   };
+}
+
+/** The version 69 fields (M6-12): the fare at its default and no money by line. */
+export function fareAtDefault(): Pick<BudgetState, "fare" | "lineMonth" | "lineLastMonth"> {
+  return { fare: ECONOMY.transit.fareCents, lineMonth: new Float64Array(0), lineLastMonth: new Float64Array(0) };
+}
+
+/**
+ * Adds `fares` and `cost` whole dollars to line `id`'s figures for the
+ * month, growing the array to hold it. Only fares.ts writes these, beside
+ * the ledger's own lines.
+ */
+export function addLineMoney(budget: BudgetState, id: number, fares: number, cost: number): void {
+  if (fares === 0 && cost === 0) return;
+  if (2 * id + 2 > budget.lineMonth.length) {
+    const grown = new Float64Array(2 * id + 2);
+    grown.set(budget.lineMonth);
+    budget.lineMonth = grown;
+  }
+  budget.lineMonth[2 * id] = (budget.lineMonth[2 * id] ?? 0) + fares;
+  budget.lineMonth[2 * id + 1] = (budget.lineMonth[2 * id + 1] ?? 0) + cost;
+}
+
+/** Sets line `id`'s figures for this month and the last to 0, for a line just made or deleted, which owns nothing a line under the same id did. */
+export function clearLineMoney(budget: BudgetState, id: number): void {
+  for (const figures of [budget.lineMonth, budget.lineLastMonth]) {
+    if (2 * id < figures.length) figures.fill(0, 2 * id, 2 * id + 2);
+  }
 }
 
 /** The version 38 fields (M4-11): no loans open, and none taken. */
@@ -193,10 +236,12 @@ export function taxIncomeOf(ledger: Float64Array): number {
   return sum;
 }
 
-/** Files the month in progress as the month before and starts a new one at zero, opening at today's treasury. */
+/** Files the month in progress as the month before and starts a new one at zero, opening at today's treasury. Each bus line's figures too. */
 export function closeMonth(budget: BudgetState): void {
   budget.lastMonth.set(budget.month);
   budget.month.fill(0);
+  budget.lineLastMonth = budget.lineMonth;
+  budget.lineMonth = new Float64Array(budget.lineMonth.length);
   budget.opening = budget.treasury;
 }
 
@@ -252,6 +297,9 @@ export function copyBudget(budget: BudgetState): BudgetState {
     chargeRates: budget.chargeRates.slice(),
     loans: budget.loans.slice(),
     nextLoan: budget.nextLoan,
+    fare: budget.fare,
+    lineMonth: budget.lineMonth.slice(),
+    lineLastMonth: budget.lineLastMonth.slice(),
   };
 }
 
@@ -265,7 +313,10 @@ export function sameBudget(a: BudgetState, b: BudgetState): boolean {
     sameArray(a.taxRates, b.taxRates) &&
     sameArray(a.chargeRates, b.chargeRates) &&
     sameArray(a.loans, b.loans) &&
-    a.nextLoan === b.nextLoan
+    a.nextLoan === b.nextLoan &&
+    a.fare === b.fare &&
+    sameArray(a.lineMonth, b.lineMonth) &&
+    sameArray(a.lineLastMonth, b.lineLastMonth)
   );
 }
 
@@ -279,7 +330,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const BUDGET_KEYS = ["treasury", "opening", "month", "lastMonth", "taxRates", "chargeRates", "loans", "nextLoan"];
+const BUDGET_KEYS = ["treasury", "opening", "month", "lastMonth", "taxRates", "chargeRates", "loans", "nextLoan", "fare", "lineMonth", "lineLastMonth"];
 
 /** Whether `ledger` is one whole dollar amount per line. A line may be below zero, where refunds took more off it than it held. */
 function isLedger(ledger: unknown): boolean {
@@ -293,14 +344,15 @@ function isLedger(ledger: unknown): boolean {
  * loading a save and checking a delta: whole dollars everywhere, the
  * treasury equal to the opening balance plus the month's income less its
  * expenses, one amount per ledger line, a tax rate of at least 0 per
- * slider, a development charge of whole dollars per zone, and well-formed
+ * slider, a development charge of whole dollars per zone, a fare of whole
+ * cents, two whole dollar figures by bus line each month, and well-formed
  * loans (economy/loans.ts).
  */
 export function checkBudget(value: unknown): string | null {
   if (!isRecord(value)) return "it is not an object";
   const keys = Object.keys(value);
   if (keys.length !== BUDGET_KEYS.length || BUDGET_KEYS.some((key, i) => keys[i] !== key)) return "it has missing or unknown fields";
-  const { treasury, opening, month, lastMonth, taxRates, chargeRates, loans, nextLoan } = value;
+  const { treasury, opening, month, lastMonth, taxRates, chargeRates, loans, nextLoan, fare, lineMonth, lineLastMonth } = value;
   if (!Number.isSafeInteger(treasury) || !Number.isSafeInteger(opening)) return "its treasury is not whole dollars";
   if (!isLedger(month) || !isLedger(lastMonth)) return `its ledger is not ${LEDGER_LINES.length} whole dollar amounts a month in a Float64Array`;
   if ((opening as number) + incomeOf(month as Float64Array) - expensesOf(month as Float64Array) !== treasury) return "its treasury is not its opening balance plus the month's income less its expenses";
@@ -309,5 +361,11 @@ export function checkBudget(value: unknown): string | null {
   for (const rate of taxRates) if (!(Number.isFinite(rate) && rate >= 0)) return "its tax rates are not fractions of at least 0";
   if (!(chargeRates instanceof Float64Array) || chargeRates.length !== CHARGE_ZONES.length) return `its development charges are not ${CHARGE_ZONES.length} numbers in a Float64Array`;
   for (const rate of chargeRates) if (!(Number.isSafeInteger(rate) && rate >= 0)) return "its development charges are not whole dollars of at least 0";
+  // Not held to this build's range either.
+  if (!(Number.isSafeInteger(fare) && (fare as number) >= 0)) return "its fare is not whole cents of at least 0";
+  for (const figures of [lineMonth, lineLastMonth]) {
+    if (!(figures instanceof Float64Array) || figures.length % 2 !== 0) return "its money by bus line is not two figures a line in a Float64Array";
+    for (const v of figures) if (!(Number.isSafeInteger(v) && v >= 0)) return "its money by bus line is not whole dollars of at least 0";
+  }
   return checkLoans(loans, nextLoan);
 }

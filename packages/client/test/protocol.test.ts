@@ -1396,7 +1396,7 @@ describe("snapshot transfer", () => {
     // One series each of the modes' shares of the trips (M6-07).
     const modeBuffers = Object.values(state.stats.modes).map((value) => value.buffer);
     // The ledger's two months, the tax rates, the development charges (M4-08) and the loans (M4-11).
-    const budgetBuffers = [state.budget.month.buffer, state.budget.lastMonth.buffer, state.budget.taxRates.buffer, state.budget.chargeRates.buffer, state.budget.loans.buffer];
+    const budgetBuffers = [state.budget.month.buffer, state.budget.lastMonth.buffer, state.budget.taxRates.buffer, state.budget.chargeRates.buffer, state.budget.loans.buffer, state.budget.lineMonth.buffer, state.budget.lineLastMonth.buffer];
     expect(typedArrayBuffers(state)).toEqual([
       state.rng.buffer,
       ...roadBuffers,

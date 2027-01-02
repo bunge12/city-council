@@ -185,11 +185,11 @@ export interface TrafficBalance {
      * the bus in the split (M6-09, transit/bus-trips.ts): how far a zone's
      * centre may be from a stop to walk to it, how far apart two stops may
      * be to walk between them to change lines, the most changes a trip
-     * makes, and the fare, a constant until issue 12 puts it in state. And
-     * a full line (M6-10, transit/crowding.ts): the factor on a line's wait
-     * by its crowding, points joined by straight lines, 0 up to the first
-     * and flat past the last. And how far a zone's centre may be from a bus
-     * station (M6-23).
+     * makes. The fare is the player's, in state (M6-12, economy/fares.ts).
+     * And a full line (M6-10, transit/crowding.ts): the factor on a line's
+     * wait by its crowding, points joined by straight lines, 0 up to the
+     * first and flat past the last. And how far a zone's centre may be from
+     * a bus station (M6-23).
      */
     bus: {
       dwellSeconds: SourcedValue;
@@ -200,7 +200,6 @@ export interface TrafficBalance {
       stationAccessMetres: SourcedValue;
       transferMetres: SourcedValue;
       mostChanges: SourcedValue;
-      fare: SourcedValue;
       crowding: Sourced & { loads: number[]; factors: number[] };
     };
   };
@@ -476,9 +475,8 @@ function busProblems(value: unknown): string[] {
     ...valueProblems(value["stationAccessMetres"], { min: 0, aboveMin: true, max: 1000 }, "modes.bus.stationAccessMetres"),
     ...valueProblems(value["transferMetres"], { min: 0, max: 1000 }, "modes.bus.transferMetres"),
     ...valueProblems(value["mostChanges"], { min: 0, max: 4, whole: true }, "modes.bus.mostChanges"),
-    ...valueProblems(value["fare"], { min: 0 }, "modes.bus.fare"),
     ...crowdingProblems(value["crowding"], "modes.bus.crowding"),
-    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds", "accessMetres", "stationAccessMetres", "transferMetres", "mostChanges", "fare", "crowding"], "modes.bus"),
+    ...unknownKeys(value, ["dwellSeconds", "capacity", "rerouteMetres", "longestHopSeconds", "accessMetres", "stationAccessMetres", "transferMetres", "mostChanges", "crowding"], "modes.bus"),
   ];
 }
 

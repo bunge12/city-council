@@ -67,10 +67,13 @@ describe("a full line (M6-10)", () => {
   });
 
   it("gives a line at 90% of its capacity no extra wait: it takes the riders a roomy line does", () => {
+    // The seats below were set at the $1 fare that stood in before M6-12, so the town keeps it.
     const roomy = cloneState(sparse.state);
+    send(roomy, "SetFare", { cents: 100 });
     line(roomy, sparse.stops, 1);
     // Buses so small the line runs at about nine tenths of what they carry.
     const near = cloneState(sparse.state);
+    send(near, "SetFare", { cents: 100 });
     line(near, sparse.stops, 1);
     for (let day = 0; day < 12; day++) {
       days(roomy, 1);
@@ -86,6 +89,8 @@ describe("a full line (M6-10)", () => {
 
   it("holds a line near its capacity within a tenth of its riders from one day to the next after the first ten, in a town left alone for thirty days", () => {
     const state = cloneState(sparse.state);
+    // The seats below were set at the $1 fare that stood in before M6-12, so the town keeps it.
+    send(state, "SetFare", { cents: 100 });
     BUS.capacity.value = 5;
     line(state, sparse.stops, 1);
     const daily: number[] = [];

@@ -157,18 +157,21 @@ export interface ModeSplitter {
   /** By traffic zone: the parking search's seconds and price there. */
   parkSeconds: Float64Array;
   parkPrice: Float64Array;
+  /** The bus fare, dollars a trip, from the job's copy of state (M6-12). */
+  fare: number;
 }
 
 /**
  * The splitter for a city, from its zones, each zone's travel zone, the
- * copied travel table and its sources, and by zone the people living and
- * working there.
+ * copied travel table and its sources, by zone the people living and
+ * working there, and the bus fare in dollars.
  */
 export function modeSplitterOf(
   zones: TrafficZones,
   travelOf: Int32Array,
   travel: { travelTable: Uint16Array; travelSources: Int32Array; nodeX: Float64Array; nodeZ: Float64Array },
   people: Float64Array,
+  fare: number,
 ): ModeSplitter {
   const parkSeconds = new Float64Array(TRAFFIC_ZONES);
   const parkPrice = new Float64Array(TRAFFIC_ZONES);
@@ -177,7 +180,7 @@ export function modeSplitterOf(
     parkSeconds[z] = seconds;
     parkPrice[z] = price;
   }
-  return { zones, travelOf, travelTable: travel.travelTable, travelSources: travel.travelSources, localPerMetre: localPerMetreOf(travel, travel.nodeX, travel.nodeZ), parkSeconds, parkPrice };
+  return { zones, travelOf, travelTable: travel.travelTable, travelSources: travel.travelSources, localPerMetre: localPerMetreOf(travel, travel.nodeX, travel.nodeZ), parkSeconds, parkPrice, fare };
 }
 
 /** The straight metres between the centres of zones `o` and `d`, `sameZoneWalkMetres` inside one zone. */
@@ -278,7 +281,7 @@ export function splitPair(s: ModeSplitter, o: number, d: number, band: number, o
     const fade = M.walkFadeMetres.value;
     if (fade > 0 && metres > longest - fade) SCALE[MODE_WALKING] = (longest - metres) / fade;
   }
-  if (busSeconds < NOT_OFFERED) COST[MODE_BUS] = busSeconds + M.bus.fare.value * perDollar;
+  if (busSeconds < NOT_OFFERED) COST[MODE_BUS] = busSeconds + s.fare * perDollar;
   splitShares(COST, out, SCALE);
 }
 
@@ -344,7 +347,8 @@ export function splitPairBands(s: ModeSplitter, o: number, d: number, out: Uint1
  * (M6-09), its perceived seconds `busSeconds` before the fare
  * (transit/bus-trips.ts): into `out`, by band, `3 * band` driving's share,
  * `3 * band + 1` walking's and `3 * band + 2` the bus's, in thousandths. The
- * fare is turned into seconds by the band's value of time. With the bus not
+ * fare, the city's from the job's copy of state (M6-12), is turned into
+ * seconds by the band's value of time. With the bus not
  * offered, `splitPairBands`'s shares and none by bus.
  */
 export function splitPairBandsWithBus(s: ModeSplitter, o: number, d: number, busSeconds: number, out: Uint16Array): void {
@@ -364,7 +368,7 @@ export function splitPairBandsWithBus(s: ModeSplitter, o: number, d: number, bus
   const timeCost = W.drivingCongested * drive + W.parking * (s.parkSeconds[d] ?? 0);
   const longest = M.longestWalkMetres.value;
   const fade = M.walkFadeMetres.value;
-  const fare = M.bus.fare.value;
+  const fare = s.fare;
   const v = M.valueOfTime.values;
   SCALE.fill(1);
   if (metres < longest && fade > 0 && metres > longest - fade) SCALE[MODE_WALKING] = (longest - metres) / fade;

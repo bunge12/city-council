@@ -31,6 +31,7 @@ import { dailyShare, moveMoney } from "./budget";
 import { landmarkUpkeepPerYear } from "../buildings/landmarks";
 import { ECONOMY } from "./balance";
 import { DerivedCache } from "../derived-cache";
+import { chargeTransit } from "./fares";
 
 /**
  * What segment `seg` costs a year to keep, in whole dollars: its build cost,
@@ -131,7 +132,8 @@ export function otherSpendingPerYear(state: Pick<SimState, "stats">): number {
  * On a day's first tick, moves that day's share of the yearly road upkeep
  * onto the road upkeep line, of the yearly building upkeep onto the
  * building upkeep line, and of the other spending at the day's population
- * onto its line. Does nothing on any other tick. Runs past the overdraft
+ * onto its line, then the buses' fares and running cost (economy/fares.ts,
+ * M6-12). Does nothing on any other tick. Runs past the overdraft
  * too: a broke city still pays to keep its roads (PRD).
  */
 export function chargeUpkeep(state: SimState): void {
@@ -144,6 +146,7 @@ export function chargeUpkeep(state: SimState): void {
   if (buildings !== 0) moveMoney(state, "buildingUpkeep", buildings);
   const other = dailyShare(otherSpendingPerYear(state), day);
   if (other !== 0) moveMoney(state, "otherSpending", other);
+  chargeTransit(state);
 }
 
 /** The name the timer hook reports for the upkeep system, as the debug panel shows it. */

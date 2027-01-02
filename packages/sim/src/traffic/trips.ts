@@ -151,6 +151,8 @@ export interface TripsInput extends JobData {
   /** M3's last whole travel table and its sources, both empty before the first is built. */
   travelTable: Uint16Array;
   travelSources: Int32Array;
+  /** The city's bus fare on the start tick, whole cents, one number (M6-12). The split reads it. */
+  fare: Float64Array;
 }
 
 /** One class's sparse table. */
@@ -231,6 +233,7 @@ export function tripsInput(state: SimState): TripsInput {
     connections: state.connections.slice(),
     travelTable: travel ? travel.table.slice() : new Uint16Array(0),
     travelSources: travel ? travel.sources.slice() : new Int32Array(0),
+    fare: Float64Array.of(state.budget.fare),
   };
 }
 
@@ -738,7 +741,8 @@ export function peopleWorking(input: Pick<TripsInput, "popFlags" | "popWork" | "
 /**
  * The split between modes for the city `input` was copied from (M6-07):
  * parking at a destination reads the people living in its zone and those
- * working there, `working` by building (`peopleWorking`).
+ * working there, `working` by building (`peopleWorking`), and the bus the
+ * fare copied with it (M6-12).
  */
 export function modeSplitterFor(input: TripsInput, zones: TrafficZones, working: Float64Array = peopleWorking(input).working, travelOf: Int32Array = travelZonesOf(zones, input.nodeX, input.nodeZ)): ModeSplitter {
   const { popFlags, popHome, popSize, buildingFlags } = input;
@@ -755,7 +759,7 @@ export function modeSplitterFor(input: TripsInput, zones: TrafficZones, working:
     const zone = zoneOf[id] ?? NO_ZONE;
     if (w > 0 && zone !== NO_ZONE) people[zone] = (people[zone] ?? 0) + w;
   }
-  return modeSplitterOf(zones, travelOf, input, people);
+  return modeSplitterOf(zones, travelOf, input, people, (input.fare[0] ?? 0) / 100);
 }
 
 /**

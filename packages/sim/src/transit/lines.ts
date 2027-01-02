@@ -15,7 +15,7 @@
 // change by reference, as it does for the stops.
 
 import { ECONOMY } from "../economy/balance";
-import { moveMoney } from "../economy/budget";
+import { clearLineMoney, moveMoney } from "../economy/budget";
 import { spendingRefusal } from "../economy/spend";
 import { trimName } from "../plans/plans";
 import { ROAD_CUSTOM_TYPES } from "../roads/balance";
@@ -319,6 +319,7 @@ export function planCreateLine(state: SimState, payload: unknown): { ok: true; p
 /** Makes the line `plan` describes and charges its first bus on the construction line. */
 export function createLine(state: SimState, plan: LinePlan): void {
   state.lines = withLines(state.lines, [plan.row]);
+  clearLineMoney(state.budget, plan.row.id);
   moveMoney(state, "construction", plan.price);
 }
 
@@ -397,6 +398,7 @@ export function planDeleteLine(state: SimState, payload: unknown): { ok: true; i
 /** Deletes line `id`. Its buses bring nothing back. */
 export function deleteLine(state: SimState, id: number): void {
   state.lines = withLines(state.lines, [], [id]);
+  clearLineMoney(state.budget, id);
 }
 
 // ---- Stops that go and come back ----

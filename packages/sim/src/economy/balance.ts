@@ -114,6 +114,23 @@ export interface EconomyBalanceFile {
   stops: StopsFile;
   busStations: { kinds: BusStationFile[]; _about?: string };
   lines: LinesFile;
+  transit: TransitFile;
+}
+
+/** The fare and a bus's running cost as economy.json writes them (M6-12). */
+export interface TransitFile {
+  fare: { cents: number; maxMultiple: number; sourceYear: number; source: string; sourceUrl?: string; placeholder?: boolean };
+  busPerDay: EconomyPrice;
+}
+
+/** The fare's default and range and a bus's running cost a day (M6-12). */
+export interface TransitBalance {
+  /** The fare a new city starts with, whole cents a trip. */
+  fareCents: number;
+  /** The highest fare `SetFare` takes, whole cents: the default times `maxMultiple`. The lowest is 0. */
+  maxFareCents: number;
+  /** Whole 2026 dollars a game day for each bus of a running line, on the transit operating line. */
+  busPerDay: number;
 }
 
 /** Bus lines as economy.json writes them (M6-04). */
@@ -263,6 +280,8 @@ export interface Economy {
   busStations: readonly BusStationKind[];
   /** Bus lines (M6-04). */
   lines: LinesBalance;
+  /** The fare and a bus's running cost (M6-12). */
+  transit: TransitBalance;
 }
 
 const WORDS = ["source", "sourceUrl", "note", "placeholder"] as const;
@@ -574,7 +593,23 @@ export function checkEconomyBalance(data: unknown): string[] {
     ...blockProblems(data, "busStations", (o) => [...landmarkProblems(o["kinds"], toYear, "busStations.kinds"), ...unknownKeys(o, ["_about", "kinds"], "busStations")]),
   );
   errors.push(...linesProblems(data["lines"], toYear));
-  errors.push(...unknownKeys(data, ["generalEscalation", "startingGrant", "overdraft", "taxRates", "developmentCharges", "developmentChargeGrowth", "business", "value", "floorSpace", "eminentDomain", "expropriationRecords", "loans", "creditLimit", "otherSpending", "landmarks", "stops", "busStations", "lines"], "the file"));
+  errors.push(...transitProblems(data["transit"], toYear));
+  errors.push(...unknownKeys(data, ["generalEscalation", "startingGrant", "overdraft", "taxRates", "developmentCharges", "developmentChargeGrowth", "business", "value", "floorSpace", "eminentDomain", "expropriationRecords", "loans", "creditLimit", "otherSpending", "landmarks", "stops", "busStations", "lines", "transit"], "the file"));
+  return errors;
+}
+
+/** Problems with the fare and a bus's running cost (M6-12): a fare in whole cents with a whole multiple for its top, and a price. */
+function transitProblems(value: unknown, toYear: number): string[] {
+  if (!isRecord(value)) return ["transit is missing"];
+  const errors = priceProblems(value["busPerDay"], "transit.busPerDay", toYear);
+  const fare = value["fare"];
+  if (!isRecord(fare)) return [...errors, "transit.fare is missing"];
+  const cents = fare["cents"];
+  if (!Number.isSafeInteger(cents) || (cents as number) < 0 || (cents as number) > 100000) errors.push("transit.fare.cents must be a whole number of cents from 0 to 100,000");
+  const multiple = fare["maxMultiple"];
+  if (!Number.isSafeInteger(multiple) || (multiple as number) < 1 || (multiple as number) > 10) errors.push("transit.fare.maxMultiple must be a whole number from 1 to 10");
+  errors.push(...yearProblems(fare, "transit.fare", toYear, true), ...sourceProblems(fare, "transit.fare"), ...unknownKeys(fare, ["cents", "maxMultiple", "sourceYear", ...WORDS], "transit.fare"));
+  errors.push(...unknownKeys(value, ["fare", "busPerDay"], "transit"));
   return errors;
 }
 
@@ -682,6 +717,11 @@ export function resolveEconomy(data: unknown): Economy {
       max: file.lines.max,
       maxStops: file.lines.maxStops,
       colours: file.lines.colours,
+    },
+    transit: {
+      fareCents: file.transit.fare.cents,
+      maxFareCents: file.transit.fare.cents * file.transit.fare.maxMultiple,
+      busPerDay: at(file.transit.busPerDay),
     },
   };
 }

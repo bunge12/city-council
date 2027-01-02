@@ -68,7 +68,7 @@ describe("the budget table", () => {
     expect(table.income[0]?.rows.map((r) => r.line)).toEqual(TAX_LINES);
     expect(table.income[1]?.rows.map((r) => r.line)).toEqual(CHARGE_LINES);
     expect(table.income[1]?.rows.map((r) => r.label)).toEqual(["Residential", "Commercial", "Office", "Industrial", "Mixed"]);
-    expect(table.income[2]?.rows.map((r) => r.line)).toEqual(["grants", "loansTaken"]);
+    expect(table.income[2]?.rows.map((r) => r.line)).toEqual(["grants", "loansTaken", "transitFares"]);
     expect(table.expenses.flatMap((g) => g.rows).every((r) => LINE[r.line] >= LINE.construction)).toBe(true);
   });
 

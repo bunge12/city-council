@@ -39,6 +39,7 @@ export const LINE_LABELS: Record<LedgerLine, string> = {
   chargeMixed: "Mixed",
   grants: "Grants",
   loansTaken: "Loans taken",
+  transitFares: "Transit fares",
   construction: "Construction",
   demolition: "Demolition",
   compensation: "Compensation",
@@ -47,6 +48,7 @@ export const LINE_LABELS: Record<LedgerLine, string> = {
   loanRepayments: "Loan repayments",
   interest: "Interest",
   otherSpending: "Other city spending",
+  transitOperating: "Transit operating cost",
 };
 
 /** One line of the table: a ledger line and what it moved last month and this month so far, whole dollars. */
