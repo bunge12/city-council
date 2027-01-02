@@ -621,7 +621,7 @@ export function vehiclesAtOnce(state: SimState, seg: number, period: number): nu
 }
 
 /** Seconds of a period, for turning its volume into vehicles on a road at once. */
-function periodSeconds(period: number): number {
+export function periodSeconds(period: number): number {
   const name = PERIODS[period] ?? "morningPeak";
   return TRAFFIC_BALANCE.periods.hours[name] * 3600;
 }
