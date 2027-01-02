@@ -1171,6 +1171,12 @@ kbd {
   text-underline-offset: 3px;
 }
 
+/* A figure with no graph, in line with those that have one. */
+.stats-group .stat-plain {
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
 #ui .stat-pick[aria-pressed="true"],
 #ui .stat-pick[aria-pressed="true"]:hover:not(:disabled) {
   background: none;

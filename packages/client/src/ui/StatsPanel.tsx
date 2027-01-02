@@ -277,18 +277,18 @@ function ModeFigures({ s, plotted }: { s: NonNullable<MirrorState>; plotted: boo
             <dt><span className="stats-key" style={{ background: e.color }} />{e.label}</dt>
             <dd>
               <button type="button" id={`stat-trips-${e.mode}`} className="stat-pick" aria-pressed={plotted} title="Graph each way to travel's share over time" onClick={() => setStatsSeries(MODE_SHARE)}>
-                {trips ? `${whole(trips.byMode[m] ?? 0)} trips a day` : "–"}
+                {trips ? `${whole(trips.byMode[m] ?? 0)} ${Math.round(trips.byMode[m] ?? 0) === 1 ? "trip" : "trips"} a day` : "–"}
               </button>
             </dd>
           </div>
         ))}
         <div className="stats-row">
           <dt>All trips</dt>
-          <dd id="stats-trips-all">{trips ? `${whole(trips.all)} a day` : "–"}</dd>
+          <dd id="stats-trips-all" className="stat-plain">{trips ? `${whole(trips.all)} a day` : "–"}</dd>
         </div>
         <div className="stats-row" title="People boarding a bus. Someone who changes lines counts on each.">
           <dt>Bus riders</dt>
-          <dd id="stats-bus-riders">{trips ? `${whole(riders)} a day` : "–"}</dd>
+          <dd id="stats-bus-riders" className="stat-plain">{trips ? `${whole(riders)} a day` : "–"}</dd>
         </div>
       </dl>
     </section>

@@ -59,7 +59,11 @@ export function cityModeTrips(modeTrips: Float64Array): ModeTrips | null {
   return counted.trips.all > 0 ? counted.trips : null;
 }
 
-/** People who board a bus a day, at the last landing: one who changes lines boards twice, as in the line panel's figures. */
+/**
+ * People who board a bus a day; one who changes lines boards twice. As the
+ * last landing counted them, a line deleted since included, so the figure
+ * goes with the trips by bus beside it, which are that landing's too.
+ */
 export function busRidersADay(linePaths: { riders: ArrayLike<number> }): number {
   let sum = 0;
   for (let id = 0; id < linePaths.riders.length; id++) sum += linePaths.riders[id] ?? 0;
