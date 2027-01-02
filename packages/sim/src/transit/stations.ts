@@ -68,6 +68,8 @@ export interface BusStationPlan {
   shape: LotShape;
   /** The slots in `state.cells` of the lot's cells: the footprint. */
   slots: number[];
+  /** The lot's corners, x0, z0, ..., x3, z3, as `BuildingInfo.corners` gives a standing building's. */
+  corners: readonly number[];
   /** Its stop: the id it takes and where it stands on the road the lot fronts. */
   stop: { id: number; seg: number; along: number; x: number; z: number };
   /** Whole dollars it costs, on the construction line. */
@@ -116,7 +118,7 @@ export function planPlaceBusStation(state: SimState, payload: unknown): BusStati
   if (stop === null) return { ok: false, reason: `A ${kind.name.toLowerCase()} needs a road its buses can stop on along the whole front of its lot` };
   const stopId = freeStopId(state);
   if (stopId < 0) return { ok: false, reason: `A city can hold ${STOPS_BALANCE.max} stops, a station's among them, and this one has them all` };
-  return { ok: true, plan: { kind, lot, shape, slots, stop: { id: stopId, ...stop }, price: kind.price, refusal: spendingRefusal(state, kind.price) } };
+  return { ok: true, plan: { kind, lot, shape, slots, stop: { id: stopId, ...stop }, corners: lotShapeCorners(syncCells(state), shape) ?? [], price: kind.price, refusal: spendingRefusal(state, kind.price) } };
 }
 
 /**

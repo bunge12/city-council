@@ -12,6 +12,7 @@
 
 import {
   BadgeDollarSign,
+  Bike,
   Briefcase,
   Brush,
   Building,
@@ -54,6 +55,27 @@ export const RoadIcon = createLucideIcon("cc-road", [
   ["path", { d: "M12 17v4", key: "e" }],
 ]);
 
+/** A bus station: a canopy on posts over a bus. */
+export const StationIcon = createLucideIcon("cc-station", [
+  ["path", { d: "M2 4h20", key: "a" }],
+  ["path", { d: "M4 4v17", key: "b" }],
+  ["path", { d: "M20 4v17", key: "c" }],
+  ["rect", { x: "8", y: "9", width: "8", height: "10", rx: "1.5", key: "d" }],
+  ["path", { d: "M8 14h8", key: "e" }],
+  ["path", { d: "M9.5 19v2", key: "f" }],
+  ["path", { d: "M14.5 19v2", key: "g" }],
+]);
+
+/** The large bus station: two buses side by side under a canopy. */
+export const LargeStationIcon = createLucideIcon("cc-large-station", [
+  ["path", { d: "M1.5 4h21", key: "a" }],
+  ["path", { d: "M12 4v17", key: "b" }],
+  ["rect", { x: "2", y: "9", width: "7", height: "10", rx: "1.5", key: "c" }],
+  ["path", { d: "M2 14h7", key: "d" }],
+  ["rect", { x: "15", y: "9", width: "7", height: "10", rx: "1.5", key: "e" }],
+  ["path", { d: "M15 14h7", key: "f" }],
+]);
+
 /** The bulldozer: a tracked machine pushing a blade. */
 export const BulldozerIcon = createLucideIcon("cc-bulldozer", [
   ["rect", { x: "2", y: "16", width: "14", height: "5", rx: "2.5", key: "a" }],
@@ -85,6 +107,7 @@ export const OVERLAY_ICONS: Record<string, LucideIcon> = {
   budget: BadgeDollarSign,
   traffic: CarFront,
   transit: BusFront,
+  cycling: Bike,
 };
 
 export const ICONS = {
@@ -94,6 +117,8 @@ export const ICONS = {
   plan: PencilRuler,
   landmark: Landmark,
   stop: BusFront,
+  station: StationIcon,
+  largeStation: LargeStationIcon,
   line: Route,
   underground: UndergroundIcon,
   erase: Eraser,

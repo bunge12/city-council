@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { HISTORY_LENGTH, MONEY_SERIES, STAT_TOTALS, TRADE_SERIES, deserialize, sampleCount, serialize } from "../packages/sim/src/index";
+import { HISTORY_LENGTH, MODE_SERIES, MONEY_SERIES, STAT_TOTALS, TRADE_SERIES, deserialize, sampleCount, serialize } from "../packages/sim/src/index";
 import { writeReport, openFixture, scaleCity } from "./building-lod-helpers";
 import { perfFigures } from "./measure";
 
@@ -61,6 +61,11 @@ function townWithFullHistory(): Uint8Array {
     for (let m = 0; m < HISTORY_LENGTH; m++) series[m] = (m * 7 + i * 101) % 1001;
     stats.trade[name] = series;
   });
+  // And the shares by mode (M6-07), which add up to 1,000 each month.
+  const shares = Array.from({ length: HISTORY_LENGTH }, (_, m) => [100 + ((m * 7) % 97), 50 + ((m * 5) % 31), 200 + ((m * 3) % 41)] as const);
+  MODE_SERIES.forEach((name, i) => {
+    stats.modes[name] = Int32Array.from(shares, (s) => (i === 0 ? 1000 - s[0] - s[1] - s[2] : (s[i - 1] ?? 0)));
+  });
   // Wrapped: the next sample overwrites the middle of the arrays.
   stats.next = HISTORY_LENGTH / 2 + 7;
   expect(sampleCount(stats)).toBe(HISTORY_LENGTH);
@@ -82,32 +87,45 @@ test("opening the statistics panel on the scale town with a full history takes u
   await toggle.click();
   await expect(page.locator("#stats-panel")).toBeHidden();
 
-  /** Click to the next frame painted, and click to layout. */
-  const times: number[] = [];
-  const layouts: number[] = [];
-  for (let run = 0; run < RUNS; run++) {
-    const ms = await page.evaluate(async () => {
-      const button = document.querySelector("#stats-toggle");
-      if (!button) throw new Error("no statistics button");
-      const t0 = performance.now();
-      button.click();
-      // React renders a click's update in a microtask queued by the click; a few turns of the microtask queue let it commit.
-      for (let i = 0; i < 10 && document.querySelector("#stats-graph")?.getAttribute("data-samples") !== "1200"; i++) await Promise.resolve();
-      if (document.querySelector("#stats-graph")?.getAttribute("data-samples") !== "1200") throw new Error("the graph did not draw");
-      // Reading a size lays the page out.
-      document.querySelector("#stats-panel")?.getBoundingClientRect();
-      const laidOut = performance.now() - t0;
-      // And the next frame paints it, the 1,200-point line included.
-      await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-      const painted = performance.now() - t0;
-      button.click();
-      return { laidOut, painted };
-    });
-    times.push(ms.painted);
-    layouts.push(ms.laidOut);
-    await expect(page.locator("#stats-panel")).toBeHidden();
-    await page.waitForTimeout(200);
-  }
+  /** Opens the panel `RUNS` times on the graph it was left on: click to the next frame painted, and click to layout. */
+  const openings = async (): Promise<{ times: number[]; layouts: number[] }> => {
+    const times: number[] = [];
+    const layouts: number[] = [];
+    for (let run = 0; run < RUNS; run++) {
+      const ms = await page.evaluate(async () => {
+        const button = document.querySelector("#stats-toggle");
+        if (!button) throw new Error("no statistics button");
+        const t0 = performance.now();
+        button.click();
+        // React renders a click's update in a microtask queued by the click; a few turns of the microtask queue let it commit.
+        for (let i = 0; i < 10 && document.querySelector("#stats-graph")?.getAttribute("data-samples") !== "1200"; i++) await Promise.resolve();
+        if (document.querySelector("#stats-graph")?.getAttribute("data-samples") !== "1200") throw new Error("the graph did not draw");
+        // Reading a size lays the page out.
+        document.querySelector("#stats-panel")?.getBoundingClientRect();
+        const laidOut = performance.now() - t0;
+        // And the next frame paints it, the 1,200-point line included.
+        await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+        const painted = performance.now() - t0;
+        button.click();
+        return { laidOut, painted };
+      });
+      times.push(ms.painted);
+      layouts.push(ms.laidOut);
+      await expect(page.locator("#stats-panel")).toBeHidden();
+      await page.waitForTimeout(200);
+    }
+    return { times, layouts };
+  };
+  const { times, layouts } = await openings();
+  // And on how people travel, four lines of 1,200 points (M6-19).
+  await toggle.click();
+  await page.locator("#stat-trips-driving").click();
+  await expect(page.locator("#stats-graph")).toHaveAttribute("data-series", "modeShare");
+  await expect(page.locator("#stats-graph")).toHaveAttribute("data-counted", String(HISTORY_LENGTH));
+  await toggle.click();
+  await expect(page.locator("#stats-panel")).toBeHidden();
+  const modes = await openings();
+  const modesSlowest = Math.max(...modes.times);
   const slowest = Math.max(...times);
   const median = [...times].sort((a, b) => a - b)[Math.floor(RUNS / 2)] ?? slowest;
   await writeReport(testInfo, "M3-16 statistics panel opening on the scale town", "statistics-open-report.json", {
@@ -117,7 +135,10 @@ test("opening the statistics panel on the scale town with a full history takes u
     runsToLayoutMs: layouts.map((t) => Math.round(t * 10) / 10),
     medianMs: Math.round(median * 10) / 10,
     slowestMs: Math.round(slowest * 10) / 10,
+    modesRunsToPaintMs: modes.times.map((t) => Math.round(t * 10) / 10),
+    modesSlowestMs: Math.round(modesSlowest * 10) / 10,
   });
-  perfFigures("statistics-open", "scale town, statistics panel opening, full history", { "median (ms)": median, "slowest (ms)": slowest });
+  perfFigures("statistics-open", "scale town, statistics panel opening, full history", { "median (ms)": median, "slowest (ms)": slowest, "how people travel, slowest (ms)": modesSlowest });
   expect(slowest).toBeLessThan(OPEN_MS);
+  expect(modesSlowest).toBeLessThan(OPEN_MS);
 });

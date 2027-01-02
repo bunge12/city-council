@@ -70,9 +70,9 @@ async function figuresAt1080p(page: Page): Promise<Figures> {
 /** Opens the scale town and holds `preset`'s passes, full-screen passes and render target memory, and each band's draw calls and triangles, to the frame budgets. */
 export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Preset): Promise<void> {
   const { bands } = scaleCity();
-  // With the most bus stops a city holds, nearest the poses first (M6-05), and buses on every line through them (M6-14).
-  const { bytes, stops, buses, buildings } = townWithStops();
-  await openTown(page, bytes);
+  // With the most bus stops a city holds, nearest the poses first (M6-05), and buses on every line through them (M6-14), and two bus stations (M6-24).
+  const { bytes, stops, buses, buildings, count } = townWithStops();
+  await openTown(page, bytes, count);
   // And as many people on the sidewalks as the preset draws (M6-15).
   await crowd(page, buildings);
   const measured = {} as Record<Band, Figures>;

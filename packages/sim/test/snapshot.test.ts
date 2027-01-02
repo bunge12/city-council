@@ -2421,13 +2421,17 @@ describe("snapshots with a road network", () => {
     const beforeBikes = { ...withoutBikeTrips(withTypes, 69), balance: "01149b614d10141b" } as unknown as SimState;
     expect(digest(serialize(beforeBikes))).toBe("36424:160bf00ac3a2163d");
     expect(digest(serializeDetached(beforeBikes))).toBe("36400:9cf1327315ec33d9");
+    // The large bus station's lot (#1080) moved only the stamp: with main's stamp put back, the bytes are main's.
+    const beforeStationLot = { ...withTypes, balance: "0cf3c77bd1351dad" } as SimState;
+    expect(digest(serialize(beforeStationLot))).toBe("36832:e388036b82aded5a");
+    expect(digest(serializeDetached(beforeStationLot))).toBe("36808:b4f7544032655b02");
     // The served bus stop's points in landvalue.json (#1067) moved only the stamp: with main's stamp put back, the bytes are main's.
-    const beforeStopValue = { ...withTypes, balance: "0cf3c77bd1351dad" } as SimState;
-    expect(digest(serialize(beforeStopValue))).toBe("36832:e388036b82aded5a");
-    expect(digest(serializeDetached(beforeStopValue))).toBe("36808:b4f7544032655b02");
+    const beforeStopValue = { ...withTypes, balance: "b964ddc0cc877f75" } as SimState;
+    expect(digest(serialize(beforeStopValue))).toBe("36832:6a5818eb8cd34f7c");
+    expect(digest(serializeDetached(beforeStopValue))).toBe("36808:c467f0bef40b64d7");
     // The city as it is now.
-    expect(digest(serialize(withTypes))).toBe("36832:6217b6e9efba96b3");
-    expect(digest(serializeDetached(withTypes))).toBe("36808:dca7b4c9634aa560");
+    expect(digest(serialize(withTypes))).toBe("36832:68f8a57252f4e1d9");
+    expect(digest(serializeDetached(withTypes))).toBe("36808:f1a6ac94f2491bd6");
     expect(() => serializeStepsOf(state, null, Number.NaN)).toThrow(RangeError);
   });
 

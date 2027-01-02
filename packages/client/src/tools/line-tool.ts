@@ -17,7 +17,7 @@
 // Tool state lives in the UI store (ui/store.ts); nothing here writes sim
 // state.
 
-import { LINES_BALANCE, STOPS_BALANCE, isLine, isStop, leastUsedColour, readLine, type CommandResult, type LineState, type SimState, type StopState } from "@city-council/sim";
+import { LINES_BALANCE, STOPS_BALANCE, isLine, isStationStop, isStop, leastUsedColour, lineStops, linesAtStop, mostLinesAt, readLine, type CommandResult, type LineState, type SimState, type StopState } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { closedStops, openStops } from "./line-routes";
 import type { RoadToolState } from "./road-tool";
@@ -114,6 +114,19 @@ export function clickOnStop(draft: LineDraft, stop: number): Omit<LinePreview, "
   return { does: "refused", stop, reason: ALREADY };
 }
 
+/**
+ * Why `draft` may not call at stop `stop`, or null: as many lines call there as it takes, a bus station's kind or a kerb
+ * stop's own cap (M6-23). A line that calls there already keeps it, as the sim lets it.
+ */
+export function stopFull(city: City, draft: LineDraft, stop: number): string | null {
+  const lines = city.lines as LineState;
+  if (draft.line && isLine(lines, draft.line.id) && lineStops(lines, draft.line.id).includes(stop)) return null;
+  const stops = city.stops as StopState;
+  const most = mostLinesAt(stops, city.buildings as SimState["buildings"], stop);
+  if (linesAtStop(lines, stop) < most) return null;
+  return isStationStop(stops, stop) ? `This bus station is full: it takes ${most} lines` : `This stop is full: it takes ${most} lines. A bus station takes more`;
+}
+
 /** The colour `draft` is drawn in: its line's, or the one the sim would give a new line. */
 export function draftColour(lines: ReadonlyDeep<LineState>, draft: LineDraft): number {
   const all = lines as LineState;
@@ -197,7 +210,11 @@ export class LineToolController {
     const city = this.host.city();
     if (!this.active() || !city) return null;
     const draft = this.host.get().lineDraft ?? EMPTY;
-    if (hover.stop >= 0) return { ...clickOnStop(draft, hover.stop), place: null };
+    if (hover.stop >= 0) {
+      const does = clickOnStop(draft, hover.stop);
+      const full = does.does === "add" ? stopFull(city, draft, hover.stop) : null;
+      return full === null ? { ...does, place: null } : { does: "refused", stop: hover.stop, reason: full, place: null };
+    }
     if (!hover.ground) return null;
     const key = `${this.host.version()},${money},${hover.ground.x},${hover.ground.z},${hover.segment},${hover.deck ?? -1}`;
     if (key !== this.memo.key) this.memo = { key, place: previewStop(city, hover, (p) => this.host.plan(p)) };

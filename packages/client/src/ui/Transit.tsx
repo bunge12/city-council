@@ -1,4 +1,4 @@
-import { isStop, type LineState, type StopState } from "@city-council/sim";
+import { BUS_STATIONS, isStationStop, isStop, type LineState, type StopState } from "@city-council/sim";
 import { TRANSIT_LOOK } from "../render/config";
 import { PERIOD_LABELS } from "../render/traffic-colours";
 import { discRadius, ribbonWidth } from "../render/transit-geometry";
@@ -103,6 +103,12 @@ function StopLine({ id }: { id: number }) {
   );
 }
 
+/** The name of the bus station stop `id` belongs to, or null at a kerb (M6-24). */
+function stationName(state: { stops: unknown; buildings: { type: ArrayLike<number> } }, id: number): string | null {
+  const stops = state.stops as StopState;
+  return isStationStop(stops, id) ? (BUS_STATIONS[state.buildings.type[stops.building[id] ?? -1] ?? -1]?.name ?? null) : null;
+}
+
 /**
  * A stop's panel, opened by a click on it with the transit overlay on: the
  * people getting on, getting off and, where any do, changing lines there in
@@ -126,7 +132,7 @@ export function StopPanel() {
   return (
     <section className="panel traffic-panel stop-panel" id="stop-panel" aria-label="Bus stop" data-stop={String(stop)}>
       <header>
-        <h2>Bus stop, {roadName(state.roads.segType[state.stops.seg[stop] ?? -1] ?? 0).toLowerCase()}</h2>
+        <h2>{stationName(state, stop) ?? "Bus stop"}, {roadName(state.roads.segType[state.stops.seg[stop] ?? -1] ?? 0).toLowerCase()}</h2>
         <button type="button" className="close" aria-label="Close the bus stop panel" onClick={() => setTransitStop(null)}>
           ×
         </button>

@@ -1,5 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { createState } from "../packages/sim/src/index";
+import { openCity } from "./helpers";
+import { SEED } from "./road-fixtures";
 
 // Issue 47: the build dock. With no tool on it shows only the road button.
 // The road tools open in a menu above it, in labelled groups: bulldoze and
@@ -118,4 +121,26 @@ test("a city opens in the district band", async ({ page }, testInfo) => {
   await open(page);
   await expect.poll(() => page.evaluate(() => document.body.dataset["zoomBand"])).toBe("district");
   await attach(page, testInfo, "a new city opens in the district band");
+});
+
+test("the dock covers neither corner card, with City Hall still locked", async ({ page }, testInfo) => {
+  await openCity(page, createState(SEED), { name: "Dock" });
+  await expect(page.locator("#landmark-tool")).toHaveAttribute("data-locked", "true");
+  const box = async (selector: string) => {
+    const found = await page.locator(selector).boundingBox();
+    if (!found) throw new Error(`${selector} is not on the page`);
+    return found;
+  };
+  for (const width of [1280, 1100]) {
+    await page.setViewportSize({ width, height: 800 });
+    const dock = await box("#build-bar .dock");
+    for (const card of [".city-status", ".game-clock"]) {
+      const at = await box(card);
+      const apart = dock.x + dock.width <= at.x || at.x + at.width <= dock.x || dock.y + dock.height <= at.y;
+      expect(apart, `the dock and ${card} at ${width} wide: ${JSON.stringify({ dock, card: at })}`).toBe(true);
+    }
+    // Every tile's name stays on one line, so they are all as tall.
+    expect(dock.height).toBeLessThan(60);
+    await attach(page, testInfo, `the dock at ${width} wide with City Hall locked`);
+  }
 });
