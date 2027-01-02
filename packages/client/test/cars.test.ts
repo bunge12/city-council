@@ -189,7 +189,7 @@ function roadsFrom(roads: { from: { x: number; z: number }; to: { x: number; z: 
   fundCity(state, 1_000_000_000);
   roads.forEach((r, k) => {
     const result = submit(state, { seq: k + 1, playerId: "p1", type: "BuildRoad", payload: r });
-    expect(result.ok).toBe(true);
+    expect(result.ok ? "" : JSON.stringify(result)).toBe("");
   });
   step(state);
   const net = state.roads as RoadNet;
@@ -208,6 +208,16 @@ function roadsFrom(roads: { from: { x: number; z: number }; to: { x: number; z: 
       throw new Error("no segment between those points");
     },
   };
+}
+
+/** The lanes of a road of type `id` driven from A to B, metres right of its centre line, left to right. */
+function drivingLanes(id: string): number[] {
+  const offsets: number[] = [];
+  for (let k = 0; ; k++) {
+    const offset = laneOffset(roadType(id), true, k);
+    if (offset === offsets.at(-1)) return offsets;
+    offsets.push(offset);
+  }
 }
 
 /** The most the way a car faces turns between two points of its path, radians. */
@@ -322,6 +332,113 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     // The inner lane of the avenue for a share under a half.
     const inner = carPath(net, pieces, flat, 0.25, { junction: (n) => junctionAt(net, n) });
     expect(rightOf(north.x, north.z, corner.x, corner.z, inner.x[5] ?? 0, inner.z[5] ?? 0)).toBeCloseTo(laneOffset(roadType("avenue"), true, 0), 6);
+  });
+
+  describe("leaving a highway by an exit (#1122)", () => {
+    const from = { x: 3900, z: 2200 };
+    const on = { x: 4400, z: 2200 };
+    const exit = { x: 4800, z: 2200 };
+    const end = { x: 5300, z: 2200 };
+    const right = { x: 4950, z: 2290 };
+    const left = { x: 4950, z: 2110 };
+    const entry = { x: 4250, z: 2290 };
+    const city = (type: string, off: { x: number; z: number }) =>
+      roadsFrom([
+        { from, to: on, type },
+        { from: on, to: exit, type },
+        { from: exit, to: end, type },
+        { from: entry, to: on, type: "highwayRamp" },
+        { from: exit, to: off, type: "highwayRamp" },
+      ]);
+    /** How far right of the highway's centre line a path is at each of its points on the highway, with the metres left to the exit. */
+    const sides = (path: CarPath, to = exit.x) =>
+      Array.from(path.x, (x, i) => ({ left: to - x, side: (path.z[i] ?? 0) - from.z, x })).filter((p) => p.x <= to && Math.abs(p.side) < 12);
+
+    it.each(["highway", "highwayOneWay"])("moves over to the rightmost lane of a %s before the exit, from any lane", (type) => {
+      const { net, piece } = city(type, right);
+      const junction = (n: number) => junctionAt(net, n);
+      const lanes = drivingLanes(type);
+      const over = new Set<number>();
+      for (const lane of [0.01, 0.2, 0.45, 0.6, 0.99]) {
+        const path = carPath(net, [piece(from, on, 20), piece(on, exit, 20), piece(exit, right, 10)], flat, lane, { junction });
+        const at = sides(path);
+        // Its own lane far back, the rightmost from CARS.exitLane.settled before the exit, and never to the left again on the way.
+        expect(at[0]?.side).toBeCloseTo(lanes[Math.floor(lane * lanes.length)] ?? 0, 3);
+        const settled = at.filter((p) => p.left > 5 && p.left <= CARS.exitLane.settled);
+        expect(settled.length).toBeGreaterThan(5);
+        for (const p of settled) expect(p.side).toBeCloseTo(lanes.at(-1) ?? 0, 3);
+        for (let i = 1; i < at.length; i++) expect((at[i]?.side ?? 0) - (at[i - 1]?.side ?? 0)).toBeGreaterThan(-1e-6);
+        expect(sharpestTurn(path)).toBeLessThan(0.15);
+        if (lane < 0.5) over.add(Math.round(at.find((p) => p.side > (at[0]?.side ?? 0) + 0.1)?.left ?? 0));
+      }
+      // The cars do not all move over at one place.
+      expect(over.size).toBeGreaterThan(1);
+    });
+
+    it("keeps its lane where it drives on past the exit", () => {
+      const { net, piece } = city("highway", right);
+      for (const [k, lane] of [0.1, 0.5, 0.9].entries()) {
+        const path = carPath(net, [piece(from, on, 20), piece(on, exit, 20), piece(exit, end, 20)], flat, lane, { junction: (n) => junctionAt(net, n) });
+        for (const p of sides(path, end.x)) expect(p.side).toBeCloseTo(laneOffset(roadType("highway"), true, k), 3);
+      }
+    });
+
+    it("stays in the rightmost lane from the ramp it comes on by where the exit is too near to move over and back", () => {
+      const near = { x: on.x + 150, z: on.z };
+      const off = { x: near.x + 150, z: near.z + 90 };
+      const { net, piece } = roadsFrom([
+        { from, to: on, type: "highway" },
+        { from: on, to: near, type: "highway" },
+        { from: near, to: end, type: "highway" },
+        { from: entry, to: on, type: "highwayRamp" },
+        { from: near, to: off, type: "highwayRamp" },
+      ]);
+      const path = carPath(net, [piece(entry, on, 10), piece(on, near, 20), piece(near, off, 10)], flat, 0.01, { junction: (n) => junctionAt(net, n) });
+      const at = sides(path, near.x).filter((p) => p.x > on.x + 60);
+      expect(at.length).toBeGreaterThan(10);
+      for (const p of at) expect(p.side).toBeCloseTo(laneOffset(roadType("highway"), true, 2), 3);
+    });
+
+    it("lets cars in from the other lanes one at a time, so none drives through another", () => {
+      const { net, piece } = city("highway", right);
+      const pieces = [piece(from, on, 50), piece(on, exit, 50), piece(exit, right, 30)];
+      // Three rows of three cars side by side, all leaving by the exit.
+      let list = [0, 1, 2].flatMap((row) =>
+        [0.1, 0.45, 0.8].map((lane, k): Car => {
+          const path = carPath(net, pieces, flat, lane, { junction: (n) => junctionAt(net, n) });
+          const id = row * 3 + k + 1;
+          const seconds = secondsAt(path, 400 - row * 45);
+          const at = placeAt(path, seconds, { x: 0, y: 0, z: 0, heading: 0, seg: -1 });
+          return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1 };
+        }),
+      );
+      let nearest = Infinity;
+      let slowest = Infinity;
+      for (let t = 0; t < 45; t += 1 / 30) {
+        keepGaps(list, 1 / 30);
+        for (const c of list) {
+          c.seconds += c.rate / 30;
+          placeAt(c.path, c.seconds, c.at);
+          if (c.seconds < c.path.duration - 2) slowest = Math.min(slowest, c.rate);
+        }
+        list = list.filter((c) => c.seconds < c.path.duration);
+        for (const a of list) for (const b of list) if (a.id < b.id) nearest = Math.min(nearest, Math.hypot(a.at.x - b.at.x, a.at.z - b.at.z));
+      }
+      expect(list).toHaveLength(0);
+      // Never nearer, middle to middle, than a car is wide.
+      expect(nearest).toBeGreaterThan(2);
+      // Nobody stops on the highway for it.
+      expect(slowest).toBeGreaterThan(0.1);
+    });
+
+    it("leaves from the leftmost lane only where the ramp itself is on the left of a one-way highway", () => {
+      const { net, piece } = city("highwayOneWay", left);
+      const lanes = drivingLanes("highwayOneWay");
+      const path = carPath(net, [piece(from, on, 20), piece(on, exit, 20), piece(exit, left, 10)], flat, 0.9, { junction: (n) => junctionAt(net, n) });
+      const settled = sides(path).filter((p) => p.left > 5 && p.left <= CARS.exitLane.settled);
+      expect(settled.length).toBeGreaterThan(5);
+      for (const p of settled) expect(p.side).toBeCloseTo(lanes[0] ?? 0, 3);
+    });
   });
 
   it("crosses a junction whose cut runs on past a ramp's short first piece in one curve, whichever pieces are upgraded (#1050, #1100)", () => {

@@ -1384,6 +1384,15 @@ export const CARS = {
   straightCos: 0.94,
   /** Metres of road a lane change takes, at most half the road. */
   laneChangeMetres: 40,
+  /**
+   * How a car leaves a highway (#1122): from the lane beside the exit, never across the other lanes. It is in that lane
+   * from `settled` metres before the exit, up to `spread` metres sooner from car to car so they do not all move over at
+   * one place, and takes `changeMetres` for each lane it crosses to get there. A road counts as the highway running on
+   * past the exit when it leaves within `onwardCos` (a cosine) of the way the car came.
+   * While a car moves over, it and the cars in the lane beside it let each other in: the one behind drops back to
+   * `letIn` of the other's speed until there is a gap.
+   */
+  exitLane: { settled: 60, spread: 120, changeMetres: 80, onwardCos: 0.7, letIn: 0.6 },
   /** Metres each side of the node over which a car rounds the bend where a taper meets the road it widens into (#1007). */
   taperRound: 6,
   /** Real metres a second squared a car speeds up at, and brakes at. Real, so at `carTimeScale` 2 about four times a real car's. */

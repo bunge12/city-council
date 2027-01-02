@@ -56,6 +56,7 @@ import {
   BACKWARD,
   FORWARD,
   PERIODS,
+  ROAD_WIDTH_CLASSES,
   TRAFFIC_BALANCE,
   TRIP_HOME,
   TRIP_POPS_LIMIT,
@@ -84,7 +85,7 @@ import {
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
 import { CARS, CAR_COUNTS, LONGEST_CAR_HALF, TRACTOR_TRAILER, TRAILER_MESH, TRUCKS, TRAFFIC_SCALE, TRUCK_MODEL, VEHICLE_MODELS, type Preset } from "../render/config";
-import { carPath, distanceAt, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
+import { carPath, distanceAt, movingOver, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
 import type { CarDraw } from "../render/car-meshes";
 import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
@@ -923,6 +924,9 @@ export function vehicleParts(path: CarPath, metres: number, model: number, paint
  * Two cars more than half on top of each other (a turn into a lane already
  * taken) pass through rather than each waiting on the other, and a car held
  * `CARS.mostWait` seconds drives on, so no knot of cars stops for good.
+ * Where a car moves over to the lane of its exit (#1122), it and the cars in
+ * the next lane that way let each other in: the one behind drops back to
+ * `CARS.exitLane.letIn` of the other's speed until there is a gap.
  * Cars are found through a grid of cells `lookAhead` wide: a frame looks at
  * the cars near each car, not at every pair.
  *
@@ -940,6 +944,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
   const sin = new Float64Array(n);
   const free = new Float64Array(n);
   const half = new Float64Array(n);
+  const moving = new Int8Array(n);
   const cx = new Int32Array(n);
   const cz = new Int32Array(n);
   const grid = new Map<number, number[]>();
@@ -950,6 +955,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
     sin[k] = Math.sin(c.at.heading);
     free[k] = speedAt(c.path, c.seconds);
     half[k] = halfLength(c.model);
+    moving[k] = movingOver(c.path, c.seconds);
     cx[k] = Math.floor(c.at.x / cell);
     cz[k] = Math.floor(c.at.z / cell);
     const bucket = grid.get(key(cx[k] ?? 0, cz[k] ?? 0));
@@ -980,6 +986,9 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
     if (c.waited >= CARS.mostWait) continue;
     let best = -1;
     let bestAlong = Infinity;
+    // The nearest car ahead to let in, or to be let in behind, while either moves over.
+    let next = -1;
+    let nextAlong = Infinity;
     for (let i = -1; i <= 1; i++) {
       for (let j = -1; j <= 1; j++) {
         for (const m of grid.get(key((cx[k] ?? 0) + i, (cz[k] ?? 0) + j)) ?? []) {
@@ -990,23 +999,43 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
           const dx = o.at.x - c.at.x;
           const dz = o.at.z - c.at.z;
           const along = dx * hx + dz * hz;
+          if (along > CARS.lookAhead || Math.abs(o.at.y - c.at.y) > 3) continue;
+          // How far to its right the other car is: in its lane, or in the next while one of them moves over to the other's.
+          const right = dz * hx - dx * hz;
+          const over = moving[k] !== 0 || moving[m] !== 0;
+          if (Math.abs(right) > CARS.laneTolerance) {
+            if (!over || Math.abs(right) > ROAD_WIDTH_CLASSES.slotWidth + CARS.laneTolerance) continue;
+            if (right * (moving[k] ?? 0) <= 0 && right * (moving[m] ?? 0) >= 0) continue;
+          }
+          if (over) {
+            // The one behind lets the other in; side by side, the one that came later does.
+            if (along >= nextAlong || along < 0 || (along === 0 && c.id < o.id)) continue;
+            next = m;
+            nextAlong = along;
+            continue;
+          }
           // More than half on top of it, or behind: not a car to wait on.
-          if (along < ((half[k] ?? 0) + (half[m] ?? 0)) / 2 || along > CARS.lookAhead || along >= bestAlong) continue;
-          if (Math.abs(dz * hx - dx * hz) > CARS.laneTolerance || Math.abs(o.at.y - c.at.y) > 3) continue;
+          if (along < ((half[k] ?? 0) + (half[m] ?? 0)) / 2 || along >= bestAlong) continue;
           best = m;
           bestAlong = along;
         }
       }
     }
-    if (best < 0) continue;
-    const o = list[best] as Car;
-    const of = free[best] ?? 0;
-    const pace = of > 0 && of < Infinity ? of * o.rate : f;
-    const gap = bestAlong - (half[k] ?? 0) - (half[best] ?? 0);
-    const want = gap < CARS.minGap ? 0 : Math.max(0, pace + (gap - CARS.minGap - pace * CARS.headway) / CARS.relax);
-    rate[k] = Math.min(rate[k] ?? 1, want / f);
-    leader[k] = o.id;
-    ahead[k] = best;
+    /** Keeps its gap behind car `m`, `along` metres ahead, driving at no less than `least` of that car's speed. */
+    const follow = (m: number, along: number, least: number): void => {
+      const o = list[m] as Car;
+      const of = free[m] ?? 0;
+      const pace = of > 0 && of < Infinity ? of * o.rate : f;
+      const gap = along - (half[k] ?? 0) - (half[m] ?? 0);
+      const closing = gap < CARS.minGap ? 0 : Math.max(0, pace + (gap - CARS.minGap - pace * CARS.headway) / CARS.relax);
+      const want = Math.max(closing, pace * least) / f;
+      if (ahead[k] !== -1 && want >= (rate[k] ?? 1)) return;
+      rate[k] = Math.min(rate[k] ?? 1, want);
+      leader[k] = o.id;
+      ahead[k] = m;
+    };
+    if (best >= 0) follow(best, bestAlong, 0);
+    if (next >= 0) follow(next, nextAlong, CARS.exitLane.letIn);
   }
   // Whether each car is held at a junction, or queued behind one that is.
   const queued = new Int8Array(n).fill(-1);
