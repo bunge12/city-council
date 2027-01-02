@@ -269,10 +269,12 @@ describe("keeping the table current", () => {
       addSegment(net, ids[0] ?? 0, ids[ids.length - 1] ?? 0, { type: AVENUE });
       markRoadsChanged(state);
       step(state);
-      const { nodes, zones } = travelRebuildSize(state);
+      const { nodes, zones, bikeMost } = travelRebuildSize(state);
       expect(nodes).toBe(176);
+      // The longest ride reaches every zone of the grid, so the bike's rows may settle as many nodes as the car's (M6-11).
+      expect(bikeMost).toBe(zones * nodes);
       // The rows' ticks, after the three steps a rebuild takes to start (#496).
-      expect(state.travelReadyAt - state.tick).toBe(Math.ceil((zones * nodes) / 40) + 3);
+      expect(state.travelReadyAt - state.tick).toBe(Math.ceil((zones * nodes + bikeMost) / 40) + 3);
       // No step settles more than its share, the last one included, which
       // finishes what is left: the ticks were given for every row at a share a tick.
       const settled: number[] = [];
@@ -410,12 +412,14 @@ describe("keeping the table current", () => {
       addSegment(state.roads, ids[0] ?? 0, ids[17] ?? 0, { type: STREET });
       markRoadsChanged(state);
       step(state);
-      // Zones with a road times road nodes over the nodes a tick: 12 * 176 / 2000,
-      // 2 ticks of rows after the step of the change and the three steps the rebuild takes to
-      // start: one left to the cells, one that finds the sources, one that compacts the graph (#496).
-      expect(state.travelReadyAt).toBe(state.tick - 1 + 2 + 4);
+      // Zones with a road times road nodes over the nodes a tick, and as many
+      // again for the bike's rows, whose longest ride reaches every zone
+      // (M6-11): 2 * 12 * 176 / 2000, 3 ticks of rows after the step of the
+      // change and the three steps the rebuild takes to start: one left to
+      // the cells, one that finds the sources, one that compacts the graph (#496).
+      expect(state.travelReadyAt).toBe(state.tick - 1 + 3 + 4);
       expect(() => zoneTravelTime(state, 0, 0)).toThrow(/still being rebuilt/);
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 5; i++) {
         step(state);
         // No row is built in the three steps of the start, and nothing reads the table before it is whole.
         if (i < 3) expect(travelStepSettled(state)).toBe(0);
@@ -779,7 +783,8 @@ describe("paused steps", () => {
       let nodes = 0;
       for (let n = 0; n < nodeIdLimit(net); n++) if (isNode(net, n) && net.nodeFirstSeg[n] !== NONE) nodes++;
       const rows = travelZoneSources(live).filter((z) => z !== NONE).length;
-      ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick = rows * nodes;
+      // With the most the bike's rows may settle (M6-11).
+      ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick = rows * nodes + travelRebuildSize(live).bikeMost;
       for (let i = 0; i < 5; i++) step(live);
       send(live, 20, "SetSpeed", { speed: 0 });
       const tick = live.tick;
@@ -808,7 +813,8 @@ describe("paused steps", () => {
       let nodes = 0;
       for (let n = 0; n < nodeIdLimit(net); n++) if (isNode(net, n) && net.nodeFirstSeg[n] !== NONE) nodes++;
       const rows = travelZoneSources(live).filter((z) => z !== NONE).length;
-      ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick = rows * nodes;
+      // With the most the bike's rows may settle (M6-11).
+      ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick = rows * nodes + travelRebuildSize(live).bikeMost;
       for (let i = 0; i < 5; i++) step(live);
       const across = zoneTravelTime(live, WEST, EAST);
       send(live, 20, "SetSpeed", { speed: 0 });
@@ -847,7 +853,8 @@ describe("paused steps", () => {
       let nodes = 0;
       for (let n = 0; n < nodeIdLimit(net); n++) if (isNode(net, n) && net.nodeFirstSeg[n] !== NONE) nodes++;
       const rows = travelZoneSources(live).filter((z) => z !== NONE).length;
-      ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick = rows * nodes;
+      // With the most the bike's rows may settle (M6-11).
+      ROUTING_BALANCE.travelTimes.rebuildSettlesPerTick = rows * nodes + travelRebuildSize(live).bikeMost;
       for (let i = 0; i < 5; i++) step(live);
       const across = zoneTravelTime(live, WEST, EAST);
       // A longer street, unpaused: more than a tick's work, so the copy is taken.

@@ -9,7 +9,7 @@ import { createJobs } from "./jobs/jobs";
 import { createPlans } from "./plans/plans";
 import { creditedFor } from "./progression/milestones";
 import { placeConnections } from "./roads/connections";
-import { NETWORK_ROAD, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
+import { NETWORK_ROAD, NONE, NO_TIER, createRoadNetwork, isNode, isSegment, type RoadNetwork } from "./roads/network";
 import { terrainOf } from "./terrain/cache";
 import { SNAPSHOT_VERSION, type SimState } from "./state";
 import { FORWARD, TRAFFIC_FIGURES, TRAFFIC_PERIODS, createTraffic, earlierPasses, noBlendAge, noJunctionFactors, noModeTrips, noSpill, noTradeFigures, noZoneFigures, trafficIndex } from "./traffic/traffic";
@@ -22,6 +22,8 @@ import { createLines } from "./transit/lines";
 import { LINE_OUTPUT_KEYS, createLinePaths, noLineOutput } from "./transit/line-paths";
 import { BUS_OUTPUT_KEYS, busOutputOf, createBusTrips } from "./transit/bus-trips";
 import { createLineCrowds } from "./transit/crowding";
+import { BIKE_OUTPUT_KEYS, bikeOutputOf, createBikeTrips } from "./traffic/cycling";
+import { NO_ROUTE_SECONDS } from "./travel-times";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -439,6 +441,18 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // transit operating line at the end, both at 0 in both months, and the
   // fare at its default, last in the budget. Nothing was charged before it.
   68: (old) => ({ ...old, version: 69, budget: budgetWithTransit(old["budget"]) }),
+  // Version 70 (M6-11, #1065) puts the bike in the split: the trips by bike
+  // between zones, last. A city saved before has none until its first
+  // landing. An assignment in flight, whose output a save stores, found
+  // none and lands none.
+  69: (old) => ({
+    ...withoutKeys(old, ["bikeTrips"]),
+    version: 70,
+    jobs: jobsWithBikeOutput(old["jobs"]),
+    travelLast: travelLastWithBikes(old["travelLast"]),
+    travelGraph: travelGraphWithBikes(old["travelGraph"]),
+    bikeTrips: createBikeTrips(),
+  }),
 };
 
 /** Version 67 stops, each a kerb stop with no building (M6-23). */
@@ -469,6 +483,50 @@ function budgetWithTransit(value: unknown): unknown {
   // A budget that already has a fare is in version 69's shape (a test's save of a new state stamped with an old version): its ledger has the transit lines.
   if (typeof budget["fare"] === "number") return value;
   return { ...budget, month: withTransitLines(budget.month), lastMonth: withTransitLines(budget.lastMonth), ...fareAtDefault() };
+}
+
+/** A version 69 last whole travel table with the bike's rows after the car's (M6-11): none reached, no zone with a bike source. */
+export function travelLastWithBikes(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const last = value as { table?: unknown; sources?: unknown };
+  if (!(last.table instanceof Uint16Array) || !(last.sources instanceof Int32Array)) return value;
+  const table = new Uint16Array(2 * last.table.length).fill(NO_ROUTE_SECONDS);
+  table.set(last.table);
+  const sources = new Int32Array(2 * last.sources.length).fill(NONE);
+  sources.set(last.sources);
+  return { ...last, table, sources };
+}
+
+/**
+ * A version 69 dirty rebuild's graph with the bike's parts (M6-11): no edge
+ * a bike rides and no bike source, so its table has no bike rides until the
+ * rebuild after it, which builds them from the roads.
+ */
+export function travelGraphWithBikes(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const g = value as { time?: unknown; zoneOf?: unknown; sources?: unknown; compactSources?: unknown };
+  if (!(g.time instanceof Float64Array) || !(g.zoneOf instanceof Int32Array) || !(g.sources instanceof Int32Array) || !(g.compactSources instanceof Int32Array)) return value;
+  const sources = new Int32Array(2 * g.sources.length).fill(NONE);
+  sources.set(g.sources);
+  return {
+    ...g,
+    bikeTime: new Float64Array(g.time.length).fill(Infinity),
+    bikeZoneOf: new Int32Array(g.zoneOf.length).fill(-1),
+    sources,
+    bikeSources: new Int32Array(g.compactSources.length).fill(-1),
+  };
+}
+
+/** Version 69 jobs with each assignment in flight's output given no trips by bike (M6-11). */
+export function jobsWithBikeOutput(value: unknown): unknown {
+  const jobs = value as { flight?: unknown } | null;
+  if (!jobs || !Array.isArray(jobs.flight)) return value;
+  const flight = jobs.flight.map((job: unknown) => {
+    const j = job as { kind?: unknown; output?: unknown };
+    if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    return { ...j, output: { ...withoutKeys(j.output, Object.keys(BIKE_OUTPUT_KEYS)), ...bikeOutputOf(createBikeTrips()) } };
+  });
+  return { ...jobs, flight };
 }
 
 /** Version 65 line figures with no riders on any hop or line (M6-09). */

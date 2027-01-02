@@ -112,7 +112,8 @@ describe("the balance stamp", () => {
     // #1064 moved it again: traffic.json's bus, the curve of a full line's extra wait by its crowding.
     // #1079 moved it again: economy.json gained the bus stations and the kerb stop's cap on lines, and traffic.json a station's reach.
     // #1066 moved it again: economy.json's fare and a bus's running cost a day, and traffic.json's bus lost its fixed fare.
-    expect(BALANCE_STAMP).toBe("01149b614d10141b");
+    // #1065 moved it again: traffic.json's bike, its speed, weight, ends, comfort and hill penalties and the longest ride.
+    expect(BALANCE_STAMP).toBe("NEWSTAMP");
   });
 
   it("is on every new city and every replayed one, and is part of the state hash", () => {
