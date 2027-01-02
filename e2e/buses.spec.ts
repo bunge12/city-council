@@ -52,7 +52,7 @@ async function look(page: Page, height: number, x: number = X, z: number = Z): P
   await frames(page, 2);
 }
 
-test("draws each line's buses, as buses at street level and bars higher up, and a click on one opens its card and follows it", async ({ page }, testInfo) => {
+test("draws each line's buses, as buses as high up as the cars and as bars while the lines are looked at, and a click on one opens its card and follows it", async ({ page }, testInfo) => {
   test.setTimeout(240_000);
   const town = busTown();
   // Nobody lives here, so riders are put on the hops as a landing would, in thousandths of a person.
@@ -69,12 +69,30 @@ test("draws each line's buses, as buses at street level and bars higher up, and 
     await shot(page, testInfo, "street-band", "the buses of two lines from 330 m");
   });
 
-  await test.step("bars in the district band, and nothing in the city band", async () => {
-    await look(page, 900);
-    expect((await buses(page)).drawn).toEqual({ buses: 0, bars: 7 });
-    await shot(page, testInfo, "district-band", "the buses as bars from 900 m");
-    await look(page, 3300);
+  await test.step("buses among the traffic in the low district band, and none above the cars", async () => {
+    await look(page, 650);
+    expect((await buses(page)).drawn).toEqual({ buses: 7, bars: 0 });
+    await shot(page, testInfo, "low-district-band", "the buses from 650 m");
+    await look(page, 1000);
     expect((await buses(page)).drawn).toEqual({ buses: 0, bars: 0 });
+  });
+
+  await test.step("bars in the district band with the Lines panel open or the transit overlay on, and none in the city band", async () => {
+    const drawn = async () => (await buses(page)).drawn;
+    const bars = { buses: 0, bars: 7 };
+    await page.locator("#lines-toggle").click();
+    await expect.poll(drawn).toEqual(bars);
+    await shot(page, testInfo, "district-band", "the buses as bars from 1,000 m with the Lines panel open");
+    await look(page, 3300);
+    expect(await drawn()).toEqual({ buses: 0, bars: 0 });
+    await look(page, 650);
+    expect(await drawn()).toEqual(bars);
+    await page.locator("#lines-toggle").click();
+    await expect.poll(drawn).toEqual({ buses: 7, bars: 0 });
+    await page.keyboard.press("Slash");
+    await expect.poll(drawn).toEqual(bars);
+    await page.keyboard.press("Slash");
+    await expect.poll(drawn).toEqual({ buses: 7, bars: 0 });
   });
 
   await test.step("a click on a bus opens its card, which follows it", async () => {

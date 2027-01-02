@@ -1,12 +1,13 @@
-// The buses on screen (M6-14): in the street band each is the theme's bus,
-// its band in its line's colour, and in the district band a short bar in
-// that colour. Which buses there are and where they stand come from
-// cars/buses.ts; this only draws them. Two draw calls at most, one for the
-// buses and one for the bars, never both in one frame.
+// The buses on screen (M6-14): each is the theme's bus, its band in its
+// line's colour, fading out with the cars as the camera climbs, or a short
+// bar in that colour while the player looks at the bus lines from the
+// district band. Which buses there are, where they stand and which form
+// they take come from cars/buses.ts; this only draws them. Two draw calls
+// at most, one for the buses and one for the bars, never both in one frame.
 
 import { attribute, mix, varying, vec3, vec4 } from "three/tsl";
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, InstancedBufferAttribute, InstancedMesh, MeshBasicNodeMaterial, Object3D, type Material, type PerspectiveCamera, type Scene } from "three/webgpu";
-import { CAR_PART, LIVERY_PART, createCarPaintMaterial } from "./car-meshes";
+import { CAR_PART, LIVERY_PART, createCarPaintMaterial, fadeTo } from "./car-meshes";
 import { BUSES, BUS_COUNTS } from "./config";
 import { pinMetres } from "./map-pins";
 import { hazeLess } from "./sky";
@@ -27,6 +28,8 @@ export type BusForm = "bus" | "bar" | "none";
 export interface BusLayer {
   /** Draws these buses, and no others, in form `form` until the next call. `viewHeight` is the canvas's height in CSS pixels, which the bars are sized by. */
   draw(buses: readonly BusDraw[], form: BusForm, camera: PerspectiveCamera, viewHeight: number): void;
+  /** How much of each bus shows, 0 to 1, as the cars' (`CarLayer.setOpacity`). The bars always show in full. */
+  setOpacity(opacity: number): void;
   /** Draws the plain model, Low's, or the full one. */
   setPlain(on: boolean): void;
   counts(): { buses: number; bars: number };
@@ -76,7 +79,7 @@ function barMaterial(): MeshBasicNodeMaterial {
   return m;
 }
 
-const most = (form: "street" | "district") => Math.max(...Object.values(BUS_COUNTS).map((c) => c[form])) + 1;
+const most = (form: "bus" | "bar") => Math.max(...Object.values(BUS_COUNTS).map((c) => c[form])) + 1;
 
 export function createBusLayer(scene: Scene, look: BusLook): BusLayer {
   const paint = createCarPaintMaterial({ body: look.body, sign: look.sign });
@@ -95,9 +98,9 @@ export function createBusLayer(scene: Scene, look: BusLook): BusLayer {
     scene.add(mesh);
     return mesh;
   };
-  const full = make(busGeometry(look, false), paint, most("street"), "buses");
-  const plain = make(busGeometry(look, true), paint, most("street"), "buses plain");
-  const bar = make(barGeometry(), bars, most("district"), "bus bars");
+  const full = make(busGeometry(look, false), paint, most("bus"), "buses");
+  const plain = make(busGeometry(look, true), paint, most("bus"), "buses plain");
+  const bar = make(barGeometry(), bars, most("bar"), "bus bars");
   // Over the bus lines' ribbons (8.5).
   bar.renderOrder = 8.6;
   const meshes = [full, plain, bar];
@@ -151,6 +154,9 @@ export function createBusLayer(scene: Scene, look: BusLook): BusLayer {
         m.count = shown ? n : 1;
       }
       drawn = { buses: form === "bus" ? n : 0, bars: form === "bar" ? n : 0 };
+    },
+    setOpacity(opacity) {
+      fadeTo(paint, opacity);
     },
     setPlain(on) {
       plainOn = on;

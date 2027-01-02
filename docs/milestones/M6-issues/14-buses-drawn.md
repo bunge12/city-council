@@ -12,7 +12,7 @@ Each bus a line runs is drawn driving its path and stopping at its stops.
 - For each running line in view the client draws as many buses as the line has, spaced evenly round its path by the motion clock. Each moves at the congested speed of the segment it is on, as cars do, and stands at each stop for the dwell
 - Buses keep to the bus lane where the road has one and to the kerb lane otherwise
 - A click on a bus opens a card with its line, the stop it is heading for, and the riders aboard, which is the load of the hop it is on shared between the line's buses. The card can follow the bus
-- In the district band a bus is a short bar in its line's colour. In the city band none is drawn
+- In the district band a bus is a short bar in its line's colour. In the city band none is drawn. Changed in #1144: the bars show only with the transit overlay on or the Lines panel open, and otherwise a bus is drawn as high up as the cars are
 - A cap on buses drawn at each preset in the client's config
 - A line whose path has a segment stamped since the landing draws its buses only on the part before it
 

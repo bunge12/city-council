@@ -3,7 +3,7 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { TRAFFIC_BALANCE, generateTerrain, linePathOf, lineRoundTrip, type SimState } from "@city-council/sim";
-import { busAt, busId, createBuses, pickBus, ridersAboard, standsAt, type Buses, type BusesView } from "../src/cars/buses";
+import { busAt, busForm, busId, createBuses, pickBus, ridersAboard, standsAt, type Buses, type BusesView } from "../src/cars/buses";
 import { keepGaps, type Car } from "../src/cars/traffic-cars";
 import { BUSES, BUS_COUNTS, BUS_STOPS, CARS } from "../src/render/config";
 import { segPath, type RoadNet } from "../src/render/road-geometry";
@@ -193,25 +193,36 @@ describe("the buses of a line", () => {
     }
   });
 
-  it("stands while the game is paused, and draws none above the district band", () => {
+  it("stands while the game is paused", () => {
     const { buses } = start();
     const was = buses.buses().map((b) => ({ ...b }));
     buses.update({ ...VIEW, clock: 1, running: false });
     expect(buses.buses()).toEqual(was);
-    buses.update({ ...VIEW, height: 3200 });
-    expect(buses.buses()).toEqual([]);
+  });
+
+  it("draws them as high up as the cars, and up to the city band while the player looks at the lines", () => {
+    expect([200, 600, CARS.highest - 1, CARS.highest, 2900, 3200].map((h) => busForm(h, false))).toEqual(["bus", "bus", "bus", "none", "none", "none"]);
+    expect([200, 600, CARS.highest, 2900, 3200].map((h) => busForm(h, true))).toEqual(["bus", "bar", "bar", "bar", "none"]);
+    const { buses } = start();
+    const drawnAt = (height: number, linesShown: boolean) => {
+      buses.update({ ...VIEW, height, linesShown });
+      return buses.buses().length;
+    };
+    const all = buses.buses().length;
+    expect(all).toBeGreaterThan(0);
+    expect([drawnAt(CARS.highest - 1, false), drawnAt(CARS.highest, false), drawnAt(CARS.highest, true), drawnAt(3200, true)]).toEqual([all, 0, all, 0]);
   });
 
   it("draws the preset's cap at most, nearest first, and the bus kept past it", () => {
     const many = { ...town, lines: { ...town.lines, buses: town.lines.buses.map((n) => (n > 0 ? 40 : 0)) } } as SimState;
     const { buses, go } = start(many, { preset: "low" });
-    expect(buses.buses()).toHaveLength(BUS_COUNTS.low.street);
+    expect(buses.buses()).toHaveLength(BUS_COUNTS.low.bus);
     const far = (b: { x: number; z: number }) => Math.hypot(b.x - VIEW.x, b.z - VIEW.z);
     const edge = Math.max(...buses.buses().map(far));
     const left = Array.from({ length: 40 }, (_, k) => busId(0, k)).find((id) => buses.bus(id) === null) ?? expect.fail("every bus is drawn");
     buses.keep(left);
     go(0);
-    expect(buses.buses()).toHaveLength(BUS_COUNTS.low.street);
+    expect(buses.buses()).toHaveLength(BUS_COUNTS.low.bus);
     expect(far(buses.bus(left) ?? expect.fail("not kept"))).toBeGreaterThanOrEqual(edge);
   });
 });

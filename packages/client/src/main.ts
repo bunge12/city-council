@@ -203,7 +203,7 @@ import { zoneModesText } from "./ui/mode-share";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { NORTH_AMERICAN } from "./theme/north-american";
-import { createBuses, pickBus, ridersAboard, type Bus, type BusesReport } from "./cars/buses";
+import { busForm, createBuses, pickBus, ridersAboard, type Bus, type BusesReport } from "./cars/buses";
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
 import { WALKER_IDS, WALK_ALL, WALK_TO_STOP, createWalkers, type Walker, type WalkersReport } from "./cars/walkers";
 import { WALKING_SPEED } from "./cars/walk-path";
@@ -3153,7 +3153,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const target = rig.pose.target;
     const open = useBusPanel.getState();
     buses.keep(open.bus?.id ?? null);
-    buses.update({ height: rig.heightAboveGround(), x: target.x, z: target.z, preset: view.lighting().preset, running: (mirror.state?.speed ?? 0) > 0, clock: moved });
+    const ui = useUi.getState();
+    const linesShown = ui.linesOpen || ui.overlay === "transit";
+    const height = rig.heightAboveGround();
+    buses.update({ height, x: target.x, z: target.z, preset: view.lighting().preset, running: (mirror.state?.speed ?? 0) > 0, clock: moved, linesShown });
     if (open.bus) {
       const lines = mirror.state?.lines;
       const { line, made, number } = open.bus;
@@ -3173,7 +3176,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         busMark = cameraMark();
       }
     } else busMark = null;
-    view.setBuses(buses.buses().map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, pitch: b.pitch, colour: lineHex(b.colour) })));
+    view.setBuses(buses.buses().map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, pitch: b.pitch, colour: lineHex(b.colour) })), busForm(height, linesShown));
   };
   /** The person drawn under screen point `p`, or null, unless a building stands between them and the camera. */
   function walkerAtPointer(p: { x: number; y: number }): Walker | null {
@@ -3204,7 +3207,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       // As for the cars below: every bus goes, and the lines are read again.
       console.error("buses:", error);
       buses.reset();
-      view.setBuses([]);
+      view.setBuses([], "none");
     }
     try {
       carsFrame(seconds, moved);

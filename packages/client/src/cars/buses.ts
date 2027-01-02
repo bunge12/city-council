@@ -29,6 +29,7 @@ import { carPath, distanceAt, placeAt, secondsAt, speedAt, type CarPath, type Ca
 import { junctionAt, liveRoadSegment, roadHeightAlong, type Junction, type RoadNet } from "../render/road-geometry";
 import { busOffset } from "../render/road-strips";
 import { zoomBand } from "../camera/zoom-band";
+import type { BusForm } from "../render/bus-meshes";
 import type { Ray } from "../camera/pick";
 import { rayBoxDistance } from "../render/building-pick";
 import type { BusOnWay } from "./give-way";
@@ -56,6 +57,20 @@ export interface BusesView {
   running: boolean;
   /** Seconds the motion clock moved this frame. */
   clock: number;
+  /** Whether the player is looking at the bus lines (`busForm`). Left out, they are not. */
+  linesShown?: boolean;
+}
+
+/**
+ * How a bus shows from `height` metres up. It is part of the traffic, so it
+ * is drawn as a bus as far up as the cars are drawn and goes with them. Only
+ * while the player looks at the bus lines, on the transit overlay or with the
+ * Lines panel open, is it a bar in its line's colour in the district band.
+ */
+export function busForm(height: number, linesShown: boolean): BusForm {
+  const band = zoomBand(height);
+  if (linesShown && band === "district") return "bar";
+  return height < CARS.highest && band !== "city" ? "bus" : "none";
 }
 
 /**
@@ -601,7 +616,8 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       }
       const net = state.roads as RoadNet;
       const band = zoomBand(view.height);
-      const cap = band === "city" ? 0 : BUS_COUNTS[view.preset][band];
+      const form = busForm(view.height, view.linesShown ?? false);
+      const cap = form === "none" ? 0 : BUS_COUNTS[view.preset][form];
       const radius = Math.max(BUSES.viewRadius, view.height * BUSES.radiusPerHeight);
       const r2 = radius * radius;
       /** Each bus that may be near: where it is on its line, and how far off, by its hop's box until its path says. */

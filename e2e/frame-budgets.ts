@@ -88,6 +88,8 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
     if (!pose) throw new Error(`no ${band} band pose`);
     await poseAndSettle(page, pose.position, pose.target);
     expect(await page.evaluate(() => document.body.dataset["zoomBand"])).toBe(band);
+    // The district band is measured at its fullest: with the Lines panel open every bus near shows as a bar.
+    if (band === "district") await page.locator("#lines-toggle").click();
     await page.waitForFunction(() => window.cityCouncil.buses().waiting === 0, null, { timeout: 120_000 });
     if (band === "street" && preset !== "low") {
       // Small, as the rest of the wait is, and with no frame drawn: they come in a few a frame.
@@ -104,6 +106,7 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
       // The mean of the last 3 s of frames: on a slow software adapter some were drawn before the 1080p resize.
       gpu = await page.evaluate(() => window.cityCouncil.gpuTime());
       await attachCanvas(page, testInfo, `scale town, district band, ${preset}, 1080p`);
+      await page.locator("#lines-toggle").click();
     }
   }
   await writeReport(testInfo, `#657 frame budgets on the scale town at 1080p, ${preset}`, `frame-budgets-report-${preset}.json`, { viewport: VIEWPORT_1080P, preset, stops, drawnStops, buses, drawnBuses, drawnWalkers, figures: measured, gpuTime: gpu });
@@ -132,8 +135,8 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
   expect(drawnStops.city).toEqual({ signs: 0, shelters: 0 });
 
   // As many buses as the preset draws: every line through these poses has more near than that.
-  expect(drawnBuses.street.buses).toBe(BUS_COUNTS[preset].street);
-  expect(drawnBuses.district.bars).toBe(BUS_COUNTS[preset].district);
+  expect(drawnBuses.street.buses).toBe(BUS_COUNTS[preset].bus);
+  expect(drawnBuses.district.bars).toBe(BUS_COUNTS[preset].bar);
   expect(drawnBuses.city).toEqual({ buses: 0, bars: 0 });
   // Paused, so everyone stays: the preset's cap in the street band, and no one above it.
   expect(drawnWalkers).toEqual({ street: WALKER_COUNTS[preset].most, district: 0, city: 0 });
