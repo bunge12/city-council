@@ -20,6 +20,7 @@ import {
   mapSize,
   NO_PLACE,
   TERRAIN_BALANCE,
+  RIDE_PAIRS_LIMIT,
   OUTSIDE_DESTINATION,
   isPlan,
   planName,
@@ -205,6 +206,8 @@ import { withNeighbours } from "./render/cell-meshes";
 import { NORTH_AMERICAN } from "./theme/north-american";
 import { createBuses, pickBus, ridersAboard, type Bus, type BusesReport } from "./cars/buses";
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
+import { CYCLIST_IDS, createCyclists, rideMinutes, type Cyclist } from "./cars/cyclists";
+import type { CrowdReport } from "./cars/crowd";
 import { WALKER_IDS, WALK_ALL, WALK_TO_STOP, createWalkers, type Walker, type WalkersReport } from "./cars/walkers";
 import { WALKING_SPEED } from "./cars/walk-path";
 import { stationSite } from "./cars/station-bays";
@@ -214,7 +217,7 @@ import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
 import { chainRole, supplyOf } from "./ui/trade-lines";
-import { goingLabel, walkGoingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
+import { goingLabel, rideGoingLabel, walkGoingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -557,8 +560,9 @@ const trafficCars = createTrafficCars({
   tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
   crossings: () => walkers.crossings(),
 });
-/** The people the last frame drew, once the view is up. */
+/** The people the last frame drew on foot and on bikes, once the view is up. */
 let drawnWalkers: () => number = () => 0;
+let drawnCyclists: () => number = () => 0;
 /** Where a stop is drawn, once the view is up. */
 let stopDrawnAt: View["stopPlace"] = () => null;
 /** The bus station stop `id` belongs to, or null (M6-24). */
@@ -570,10 +574,21 @@ const walkers = createWalkers({
   building: (id) => mirror.building(id),
   zoneWalks: (zones, period, count) => mirror.zoneWalks(zones, period, count),
   ...createStopSpots(() => mirror.state, (id) => stopDrawnAt(id), (id) => stationAt(id)),
-  cars: () => trafficCars.cars(),
+  cars: () => [...trafficCars.cars(), ...cyclists.riders()],
   buses: () => buses.ways(),
   light: (node, seg, ahead) => trafficCars.light(node, seg, ahead),
 });
+// The people on bikes (M6-16): on the trips by bike between the zones round the view, in the same period, among the cars.
+const cyclists = createCyclists(
+  {
+    state: () => mirror.state,
+    terrain: () => shownTerrain,
+    building: (id) => mirror.building(id),
+    pairRides: (pairs, period, count) => mirror.pairRides(pairs, period, count),
+    cars: () => trafficCars.cars(),
+  },
+  RIDE_PAIRS_LIMIT,
+);
 // The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
 trafficCars.setPeriod(useUi.getState().trafficPeriod);
 /** The buses and bars the last frame drew, once the view is up. */
@@ -582,24 +597,31 @@ let drawnBuses: () => { buses: number; bars: number } = () => ({ buses: 0, bars:
 const buses = createBuses({ state: () => mirror.state, terrain: () => shownTerrain, stopAt: (id) => stopDrawnAt(id), stationAt: (id) => stationAt(id) }, NORTH_AMERICAN.bus.length);
 buses.setPeriod(useUi.getState().trafficPeriod);
 walkers.setPeriod(useUi.getState().trafficPeriod);
+cyclists.setPeriod(useUi.getState().trafficPeriod);
 useUi.subscribe((now, before) => {
   if (now.trafficPeriod === before.trafficPeriod) return;
   trafficCars.setPeriod(now.trafficPeriod);
   walkers.setPeriod(now.trafficPeriod);
+  cyclists.setPeriod(now.trafficPeriod);
   buses.setPeriod(now.trafficPeriod);
 });
-/** The cars and the walkers as the car panel sees them (M6-15): one of them is shown, followed and kept at a time, told apart by its id. */
+/** The cars, the walkers and the cyclists as the car panel sees them (M6-15, M6-16): one of them is shown, followed and kept at a time, told apart by its id. */
 const movers = {
-  get: (id: number): Car | Walker | null => (id >= WALKER_IDS ? walkers.walker(id) : trafficCars.car(id)),
-  follow(id: number | null): void {
-    walkers.follow(id !== null && id >= WALKER_IDS ? id : null);
-    trafficCars.follow(id !== null && id < WALKER_IDS ? id : null);
+  kinds: [
+    { from: CYCLIST_IDS, all: cyclists },
+    { from: WALKER_IDS, all: walkers },
+    { from: -Infinity, all: trafficCars },
+  ],
+  get: (id: number): Car | Walker | Cyclist | null => (id >= CYCLIST_IDS ? cyclists.rider(id) : id >= WALKER_IDS ? walkers.walker(id) : trafficCars.car(id)),
+  /** Hands `id` to the kind it is one of, and none to the others. */
+  hand(id: number | null, to: "follow" | "keep"): void {
+    const owner = id === null ? undefined : movers.kinds.find((k) => id >= k.from);
+    for (const k of movers.kinds) k.all[to](k === owner ? id : null);
   },
-  followed: (): number | null => trafficCars.followed() ?? walkers.followed(),
-  keep(id: number | null): void {
-    walkers.keep(id !== null && id >= WALKER_IDS ? id : null);
-    trafficCars.keep(id !== null && id < WALKER_IDS ? id : null);
-  },
+  follow: (id: number | null): void => movers.hand(id, "follow"),
+  keep: (id: number | null): void => movers.hand(id, "keep"),
+  followed: (): number | null => trafficCars.followed() ?? walkers.followed() ?? cyclists.followed(),
+  takeArrived: (): Car | Walker | Cyclist | null => trafficCars.takeArrived() ?? walkers.takeArrived() ?? cyclists.takeArrived(),
 };
 /**
  * For tests: `driveCars` steps the motion clock (render/motion-clock.ts) by
@@ -687,6 +709,15 @@ function walkerCard(w: Walker): CarCard {
   };
   const walk = w.part === WALK_ALL ? "all" : w.part === WALK_TO_STOP ? "toStop" : "fromStop";
   return { id: w.id, pop: w.pop, size: w.size, trip: w.trip, home: w.home, place: w.place, homeDensity: mirror.building(w.home)?.density ?? null, homeName: name(w.home), placeName: name(w.place), going: walkGoingLabel(w.trip, walk), freight: null, walk: { part: walk, minutes: w.path.length / WALKING_SPEED / 60 } };
+}
+
+/** What the car panel shows of someone on a bike (M6-16): the pop and its trip as for its car, and how long the ride takes at the sim's cycling speed. */
+function cyclistCard(c: Cyclist): CarCard {
+  const name = (id: number): string => {
+    const b = mirror.building(id);
+    return b ? buildingLines(b).title : "Gone";
+  };
+  return { id: c.id, pop: c.pop, size: c.size, trip: c.trip, home: c.home, place: c.place, homeDensity: mirror.building(c.home)?.density ?? null, homeName: name(c.home), placeName: name(c.place), going: rideGoingLabel(c.trip), freight: null, ride: { minutes: rideMinutes(c.path.length) } };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
@@ -1317,12 +1348,14 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       buses.reset();
       showBus(null);
       walkers.reset();
+      cyclists.reset();
     }
     else if (update.roadNodes.length > 0 || update.roadSegs.length > 0) view.updateRoads(update.roadNodes, update.roadSegs);
     else return;
     trafficCars.roadsChanged();
     buses.roadsChanged();
     walkers.roadsChanged();
+    cyclists.roadsChanged();
     const roads = view.roadStats();
     if (roads) {
       setViewReadout({
@@ -1900,6 +1933,12 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const walker = pointer ? walkerAtPointer(pointer) : null;
       if (walker) {
         showCar(walkerCard(walker));
+        return;
+      }
+      // Then someone on a bike (M6-16), who is as small beside a car.
+      const cyclist = pointer ? cyclistAtPointer(pointer) : null;
+      if (cyclist) {
+        showCar(cyclistCard(cyclist));
         return;
       }
       // Then a bus, which opens its card (M6-14), before a car: it is drawn over the cars it meets.
@@ -3076,8 +3115,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       // Metres a pixel covers at the car, with the line's width and the chevrons' spacing in steps, so it is built again only now and then.
       const c = view.camera.position;
       const perPixel = pinMetres(Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z), view.camera.fov, canvas.clientHeight, 1);
-      // Someone on foot is far smaller than a car, and the line lies on a sidewalk: half as wide.
-      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel)) * (car.id >= WALKER_IDS ? 0.4 : 1);
+      // Someone on foot is far smaller than a car, and the line lies on a sidewalk: less than half as wide; a bike's is between.
+      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel)) * (car.id >= CYCLIST_IDS ? 0.6 : car.id >= WALKER_IDS ? 0.4 : 1);
       const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
       const width = (1 + ROUTE_LINE.rebuildScale) ** step;
       // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
@@ -3175,25 +3214,35 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     } else busMark = null;
     view.setBuses(buses.buses().map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, pitch: b.pitch, colour: lineHex(b.colour) })));
   };
-  /** The person drawn under screen point `p`, or null, unless a building stands between them and the camera. */
-  function walkerAtPointer(p: { x: number; y: number }): Walker | null {
-    if (view.walkerCount() === 0) return null;
-    const w = walkers.pickAt(p.x, p.y, projectAhead);
-    if (!w) return null;
+  /** Whoever `picked` is drawn under the pointer at `p`, or null where a building stands between them and the camera. */
+  function unhidden<T extends Walker | Cyclist>(p: { x: number; y: number }, picked: T | null): T | null {
+    if (!picked) return null;
     const c = view.camera.position;
-    return behindBuilding(rig.ray(p.x, p.y), Math.hypot(w.at.x - c.x, w.at.y - c.y, w.at.z - c.z)) ? null : w;
+    return behindBuilding(rig.ray(p.x, p.y), Math.hypot(picked.at.x - c.x, picked.at.y - c.y, picked.at.z - c.z)) ? null : picked;
   }
-  /** The walkers' frame (M6-15): moved on, asked for and drawn. */
-  const walkersFrame = (seconds: number, moved: number): void => {
+  /** The person on foot, or on a bike, drawn under screen point `p`, or null. */
+  const walkerAtPointer = (p: { x: number; y: number }): Walker | null => (view.walkerCount() === 0 ? null : unhidden(p, walkers.pickAt(p.x, p.y, projectAhead)));
+  const cyclistAtPointer = (p: { x: number; y: number }): Cyclist | null => (view.cyclistCount() === 0 ? null : unhidden(p, cyclists.pickAt(p.x, p.y, projectAhead)));
+  /** The frame of the people on foot (M6-15) and on bikes (M6-16): moved on, asked for and drawn. */
+  const peopleFrame = (seconds: number, moved: number): void => {
+    const target = rig.pose.target;
+    const now = { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: view.lighting().preset, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen() };
     try {
-      const target = rig.pose.target;
-      walkers.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: view.lighting().preset, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen() });
+      walkers.update(seconds, now);
       view.setWalkers(walkers.draws());
     } catch (error) {
       // As for the cars below: everyone goes, and the view is asked about again.
       console.error("walkers:", error);
       walkers.reset();
       view.setWalkers([]);
+    }
+    try {
+      cyclists.update(seconds, now);
+      view.setCyclists(cyclists.draws());
+    } catch (error) {
+      console.error("cyclists:", error);
+      cyclists.reset();
+      view.setCyclists([]);
     }
   };
   const moveCars = (seconds: number, moved: number): void => {
@@ -3212,6 +3261,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       // The cars are decoration: a fault in them must not stop the frame. Every car goes, and the view is asked about again.
       console.error("cars:", error);
       trafficCars.reset();
+      // The cars' rules read the people on bikes, so the fault may be one of theirs.
+      cyclists.reset();
+      view.setCyclists([]);
       view.setCars([]);
       // After the reset, so the route and pins of a car now gone go with it.
       drawTrip();
@@ -3229,9 +3281,9 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     movers.keep(panel.car && !panel.arrived ? panel.car.id : null);
     const wasFollowed = movers.followed();
     const target = rig.pose.target;
-    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen(), obstacles: buses.obstacles() });
-    walkersFrame(seconds, moved);
-    const arrived = trafficCars.takeArrived() ?? walkers.takeArrived();
+    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen(), obstacles: buses.obstacles(), buses: buses.ways(), riders: cyclists.riders() });
+    peopleFrame(seconds, moved);
+    const arrived = movers.takeArrived();
     // The camera ends where the followed car stopped, unless the player panned it since the last frame.
     if (arrived && arrived.id === wasFollowed && (followMark === null || followKept())) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
@@ -3263,6 +3315,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   stopDrawnAt = (id) => view.stopPlace(id);
   drawnBuses = () => view.busCounts();
   drawnWalkers = () => view.walkerCount();
+  drawnCyclists = () => view.cyclistCount();
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
   /** What traffic, industry and the hum hear (M5-20): the cars every frame, the buildings every `HUM.countEvery` seconds. */
@@ -3789,6 +3842,18 @@ interface WalkersState extends WalkersReport {
   drawn: number;
   walkers: { id: number; pop: number; size: number; trip: number; home: number; place: number; part: number; stop: number; x: number; y: number; z: number; seg: number; heading: number; length: number; done: number; crossings: number }[];
 }
+/** The people on bikes for tests (M6-16), the same of them. */
+interface CyclistsState extends CrowdReport {
+  drawn: number;
+  cyclists: { id: number; pop: number; size: number; trip: number; home: number; place: number; x: number; y: number; z: number; seg: number; heading: number; length: number; done: number; rate: number }[];
+}
+function cyclistsState(): CyclistsState {
+  return {
+    ...cyclists.report(),
+    drawn: drawnCyclists(),
+    cyclists: cyclists.riders().map(({ id, pop, size, trip, home, place, at, path, seconds, rate }) => ({ id, pop, size, trip, home, place, x: at.x, y: at.y, z: at.z, seg: at.seg, heading: at.heading, length: path.length, done: distanceAt(path, seconds), rate })),
+  };
+}
 function walkersState(): WalkersState {
   return {
     ...walkers.report(),
@@ -3875,6 +3940,8 @@ declare global {
       buses: () => BusesState;
       /** The people on the sidewalks and what they stand for (M6-15). Read only. */
       walkers: () => WalkersState;
+      /** The people on bikes and what they stand for (M6-16). Read only. */
+      cyclists: () => CyclistsState;
       /**
        * Stands the motion clock still, at `at` seconds if given (M5.5-01): the cars stand, and once a view has
        * filled from its answer no car comes or goes. The view is still asked about and filled.
@@ -3929,6 +3996,7 @@ window.cityCouncil = {
   cars: carsState,
   buses: () => ({ ...buses.report(), drawn: drawnBuses(), buses: buses.buses() }),
   walkers: walkersState,
+  cyclists: cyclistsState,
   freezeClock: (at) => motionClock?.freeze(at),
   freeClock: () => motionClock?.free(),
   motionClock: () => (motionClock ? { seconds: motionClock.now(), frozen: motionClock.frozen() } : null),
@@ -3936,5 +4004,6 @@ window.cityCouncil = {
   resetCars: () => {
     trafficCars.reset();
     walkers.reset();
+    cyclists.reset();
   },
 };

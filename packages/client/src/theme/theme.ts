@@ -173,8 +173,8 @@ export interface Theme {
   stationYard(typeId: string): StationYard | null;
   /** The bus every line runs (M6-14). */
   bus: BusLook;
-  /** The colours people on the sidewalks are dressed and drawn in (M6-15), as sRGB hex: each takes one of each at random. */
-  people: { tops: readonly number[]; bottoms: readonly number[]; shoes: readonly number[]; skins: readonly number[]; hair: readonly number[] };
+  /** The colours people on the sidewalks (M6-15) and on bikes (M6-16) are dressed and drawn in, as sRGB hex: each takes one of each at random. */
+  people: { tops: readonly number[]; bottoms: readonly number[]; shoes: readonly number[]; skins: readonly number[]; hair: readonly number[]; helmets: readonly number[]; bikes: readonly number[] };
   /**
    * Each of the model's surfaces' finish, at a preset with physically based
    * materials (render/materials.ts, M5.5-05). One material draws every

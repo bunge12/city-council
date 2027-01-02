@@ -23,8 +23,9 @@
 //
 // Exact arithmetic only (CLAUDE.md rule 6): sums, products and divisions.
 
-import { NETWORK_ROAD, LEVEL_BRIDGE, LEVEL_GROUND, LEVEL_VIADUCT, SEG_ALIVE } from "../roads/network";
+import { NETWORK_ROAD, LEVEL_BRIDGE, LEVEL_GROUND, LEVEL_VIADUCT, SEG_ALIVE, type RoadNetwork } from "../roads/network";
 import { ROAD_TYPES, roadTypeIndex } from "../roads/balance";
+import { NO_EDGE, buildRoutingGraph, type RoutingGraph } from "../roads/routing";
 import { roadTypesOf, type HasRoadTypes } from "../roads/types";
 import { PERIODS, TRAFFIC_BALANCE } from "./balance";
 import { TRAFFIC_ZONES } from "./zones";
@@ -147,6 +148,20 @@ export function bikeRides(ways: BikeWays, roads: BikeRoads, out: Float64Array): 
     const hillBack = down > flat ? onCurve(grades, penalties, down) : 0;
     out[2 * seg + 1] = (length / speed) * (1 + (comfortBack[type] ?? 0) + hillBack);
   }
+}
+
+/**
+ * A routing graph of `net` as it is now with the bike's costs (`bikeRides`),
+ * for a client to find the way someone it draws rides (M6-16). The sim's own
+ * ride times come from the travel table. It does not follow later changes.
+ */
+export function buildBikeGraph(net: RoadNetwork): RoutingGraph {
+  const rides = new Float64Array(2 * net.segFlags.length);
+  bikeRides(bikeWaysOf(net), net, rides);
+  return buildRoutingGraph(net, (_, seg, forward) => {
+    const seconds = rides[forward ? 2 * seg : 2 * seg + 1] ?? Infinity;
+    return seconds < Infinity ? seconds : NO_EDGE;
+  });
 }
 
 /** The longest ride, in metres: `longestRideMetres`. */

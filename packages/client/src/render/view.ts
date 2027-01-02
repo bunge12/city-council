@@ -25,6 +25,7 @@ import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createBusLayer, type BusDraw } from "./bus-meshes";
 import { createCarLayer, type CarDraw } from "./car-meshes";
+import { createCyclistLayer, type CyclistDraw } from "./cyclist-meshes";
 import { createWalkerLayer, type WalkerDraw } from "./walker-meshes";
 import { createBuildingLayer, setBlockShade, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
@@ -227,6 +228,9 @@ export interface View {
   setWalkers(walkers: readonly WalkerDraw[]): void;
   /** People drawn in the last frame. */
   walkerCount(): number;
+  /** The people on bikes (M6-16), as the people on foot. */
+  setCyclists(cyclists: readonly CyclistDraw[]): void;
+  cyclistCount(): number;
   /**
    * Counts what the next frame of the animation loop draws (M5.5-01):
    * passes, full-screen passes, render target bytes, draw calls and
@@ -456,6 +460,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   const buses = createBusLayer(scene, NORTH_AMERICAN.bus);
   const walkers = createWalkerLayer(scene, NORTH_AMERICAN.people);
   let walkersShown = 0;
+  const cyclists = createCyclistLayer(scene, NORTH_AMERICAN.people);
+  let cyclistsShown = 0;
   // Drawn below CARS.highest, fading out above CARS.fadeFrom (#547).
   const carsVisible = (): boolean => height < CARS.highest && !underground;
   const carsOpacity = (): number => Math.min(1, Math.max(0, (CARS.highest - height) / (CARS.highest - CARS.fadeFrom)));
@@ -912,6 +918,12 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       walkersShown = walkers.count();
     },
     walkerCount: () => walkers.count(),
+    setCyclists(list) {
+      cyclists.draw(band === "street" && !underground ? list : []);
+      if (cyclists.count() > 0 || cyclistsShown > 0) dirty = true;
+      cyclistsShown = cyclists.count();
+    },
+    cyclistCount: () => cyclists.count(),
     frameFigures() {
       // The next frame of the loop, not one drawn beside it: a shadow map redraws once per frame of the loop, so a frame drawn out of it would leave its pass out.
       return new Promise<FrameFigures>((resolve) => {

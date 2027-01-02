@@ -7,7 +7,10 @@ import { generator } from "../src/cars/pick";
 import { freshJunctionFields, halfLength, holdAtJunctions, junctionControl, keepGaps, lightAt, type Car, type JunctionControl } from "../src/cars/traffic-cars";
 import { WalkFinder, WALKING_SPEED, walkPath, type Side, type WalkEnd } from "../src/cars/walk-path";
 import { carPath, distanceAt, placeAt, secondsAt, type CarPath, type CarPlace, type PathPiece } from "../src/render/car-path";
-import { TRUCK_MODEL, WALKERS } from "../src/render/config";
+import { BIKE_MODEL, CARS, CYCLISTS, TRUCK_MODEL, WALKERS } from "../src/render/config";
+import { bikeOffset } from "../src/cars/ride-path";
+import { riderRules, waysCross } from "../src/cars/riders-give-way";
+import { halfWidth } from "../src/cars/vehicle";
 import { crossingsOf, junctionAt, liveRoadSegment, segPath, trimAt, type Junction, type RoadNet, type SegPath } from "../src/render/road-geometry";
 import { giveMainRoad } from "./main-road-net";
 
@@ -55,6 +58,7 @@ function junctionOf(type: string, arms = 4, mainRoad = false) {
     return inward === nodeAtA ? { seg, from: length, to: 0, speed } : { seg, from: 0, to: length, speed };
   };
   const drive = (from: number, to: number, speed: number, lane: number): CarPath => carPath(net, [piece(from, true, speed), piece(to, false, speed)], ground, lane, { junction });
+  const ride = (from: number, to: number): CarPath => carPath(net, [piece(from, true, 6.75), piece(to, false, 6.75)], ground, 0, { junction, accel: CYCLISTS.accel, brake: CYCLISTS.brake, offsetOf: bikeOffset });
   /** Over arm `arm` at the junction, from `side` of it to the other. */
   const over = (arm: number, side: Side, across: number): CarPath => {
     const seg = segs[arm] ?? -1;
@@ -66,7 +70,7 @@ function junctionOf(type: string, arms = 4, mainRoad = false) {
     expect(path.crossings).toHaveLength(1);
     return path;
   };
-  return { net, node, segs, control, junction, drive, over };
+  return { net, node, segs, control, junction, drive, ride, over };
 }
 
 /** On the ground, as the people are: a car on a road over theirs would not wait. */
@@ -78,9 +82,11 @@ function carOn(id: number, path: CarPath, metres: number, model = 0): Car {
 }
 const keyOf = (c: { from: number; node: number }): number => c.from * 2 + 1;
 
-/** One frame: the cars, then the people, as the page runs them. */
-function frame(cars: Car[], people: readonly OnWalk[], crossings: readonly FootCrossing[], control: JunctionControl | null, clock: number, dt: number): FootCrossing[] {
+/** One frame: the cars and the bikes, then the people, as the page runs them. */
+function frame(driven: Car[], people: readonly OnWalk[], crossings: readonly FootCrossing[], control: JunctionControl | null, clock: number, dt: number, riders: Car[] = [], buses: BusOnWay[] = []): FootCrossing[] {
+  const cars = [...driven, ...riders];
   const stops = holdAtJunctions(cars, dt, clock, () => control);
+  riderRules(driven, riders, stops, buses, dt);
   stopForPeople(cars, stops, crossings, dt);
   keepGaps(cars, dt, stops);
   for (const c of cars) {
@@ -261,5 +267,139 @@ describe("people and cars", () => {
     expect(arrived).toBeGreaterThan(45);
     // A few turns of the lights at the busiest and widest.
     expect(longest).toBeLessThan(100);
+  });
+});
+
+/** How far apart two vehicles' outlines are on the ground along the axis that parts them most, metres: below 0 where they overlap. */
+function apart(a: Pick<Car, "at">, [al, aw]: readonly [number, number], b: { at: CarPlace }, [bl, bw]: readonly [number, number]): number {
+  let most = -Infinity;
+  for (const axis of [a.at.heading, a.at.heading + Math.PI / 2, b.at.heading, b.at.heading + Math.PI / 2]) {
+    const reach = (h: number, l: number, w: number): number => l * Math.abs(Math.cos(h - axis)) + w * Math.abs(Math.sin(h - axis));
+    const between = Math.abs((a.at.x - b.at.x) * Math.cos(axis) + (a.at.z - b.at.z) * Math.sin(axis));
+    most = Math.max(most, between - reach(a.at.heading, al, aw) - reach(b.at.heading, bl, bw));
+  }
+  return most;
+}
+const sizeOf = (c: Car): readonly [number, number] => [halfLength(c.model), halfWidth(c.model)];
+
+describe("bikes among the cars", () => {
+  it.each([
+    ["street", 4, false, 11],
+    ["street", 4, true, 12],
+    ["street", 3, false, 13],
+    ["streetBike", 4, false, 14],
+    ["avenue", 4, false, 15],
+    ["avenueBike", 4, false, 16],
+    ["largeAvenue", 4, false, 17],
+  ] as const)("do not ride through them at a busy junction of %s with %i arms (main road %s), and all get over", (type, arms, mainRoad, seed) => {
+    const j = junctionOf(type, arms, mainRoad);
+    const random = generator(seed);
+    let cars: Car[] = [];
+    let riders: Car[] = [];
+    let buses: (BusOnWay & { at: CarPlace })[] = [];
+    let id = 1;
+    let [over, drove, frames, touching, deepest, longest] = [0, 0, 0, 0, 0, 0];
+    const waits = new Map<number, number>();
+    const dt = 1 / 15;
+    let clock = 0;
+    const way = (): readonly [number, number] => {
+      const from = Math.floor(random() * arms);
+      return [from, (from + 1 + Math.floor(random() * (arms - 1))) % arms];
+    };
+    for (let n = 0; n < 15 * 300; n++) {
+      clock += dt;
+      const clear = (car: Car): boolean => [...cars, ...riders].every((c) => Math.hypot(c.at.x - car.at.x, c.at.z - car.at.z) > halfLength(c.model) + halfLength(car.model) + 4);
+      if (random() < dt * 0.3) {
+        const car = carOn(id++, j.drive(...way(), 10 + random() * 16, random()), 0, random() < 0.15 ? TRUCK_MODEL : Math.floor(random() * CARS.models.length));
+        if (clear(car)) cars.push(car);
+      }
+      if (random() < dt * 0.2) {
+        const bike = carOn(id++, j.ride(...way()), 0, BIKE_MODEL);
+        if (clear(bike)) riders.push(bike);
+      }
+      if (n % 400 === 399) buses.push({ path: j.drive(...way(), 14, 0), seconds: 0, pace: 1, half: 6, at: place() });
+      frame(cars, [], [], j.control, clock, dt, riders, buses);
+      for (const b of buses) placeAt(b.path, (b.seconds += dt), b.at);
+      for (const r of riders) {
+        frames++;
+        if (r.rate < 0.05) waits.set(r.id, (waits.get(r.id) ?? 0) + dt);
+        longest = Math.max(longest, waits.get(r.id) ?? 0);
+        let gap = Infinity;
+        for (const c of cars) gap = Math.min(gap, apart(r, sizeOf(r), c, sizeOf(c)));
+        deepest = Math.min(deepest, gap);
+        // A bus waits for nobody and may run up beside a bike it drives with: a handlebar's end may brush its side, 0.3 m.
+        for (const b of buses) gap = Math.min(gap, apart(r, sizeOf(r), b, [b.half, 1.28]) + 0.3);
+        if (gap < -0.05) touching++;
+      }
+      over += riders.filter((c) => c.seconds >= c.path.duration).length;
+      drove += cars.filter((c) => c.seconds >= c.path.duration).length;
+      riders = riders.filter((c) => c.seconds < c.path.duration);
+      cars = cars.filter((c) => c.seconds < c.path.duration);
+      buses = buses.filter((b) => b.seconds < b.path.duration);
+    }
+    // A corner may clip another's on a turn, and no more.
+    expect(touching / frames).toBeLessThan(0.002);
+    expect(deepest).toBeGreaterThan(-0.5);
+    expect(over).toBeGreaterThan(30);
+    expect(drove).toBeGreaterThan(40);
+    expect(longest).toBeLessThan(60);
+  });
+
+  it("wait for a car's turn across them only where the car cannot wait, and a car waits for a bike going straight", () => {
+    const j = junctionOf("avenueBike");
+    // Both on green from the same road, level with each other: the car turns right across the bike lane.
+    const right = [0, 1, 2, 3].find((to) => to !== 0 && waysCross(j.ride(0, 2), 0, 1e9, j.drive(0, to, 10, 0.99), 0, 1e9));
+    if (right === undefined) throw new Error("no turn crosses the bike's way");
+    const bikePath = j.ride(0, 2);
+    const carPathTo = j.drive(0, right, 10, 0.99);
+    const line = bikePath.crossings[0]?.line ?? 0;
+    const dt = 1 / 30;
+    let waited = 0;
+    for (let back = 4; back < 40; back += 2) {
+      const bike = carOn(1, bikePath, line - 12, BIKE_MODEL);
+      const car = carOn(2, carPathTo, (carPathTo.crossings[0]?.line ?? 0) - back);
+      let held = false;
+      for (let n = 0; n < 30 * 12; n++) {
+        frame([car], [], [], null, n * dt, dt, [bike]);
+        expect(apart(bike, sizeOf(bike), car, sizeOf(car)), `from ${back} m`).toBeGreaterThan(-0.05);
+        held ||= (car.yielded ?? 0) > 0 || car.rate < 0.5;
+      }
+      if (held) waited++;
+      expect(distanceAt(bikePath, bike.seconds)).toBeGreaterThan(bikePath.crossings[0]?.exit ?? 0);
+      expect(distanceAt(carPathTo, car.seconds)).toBeGreaterThan(carPathTo.crossings[0]?.exit ?? 0);
+    }
+    expect(waited).toBeGreaterThan(1);
+  });
+
+  it("are waited for while they stand in the junction, past the longest a car gives way", () => {
+    const j = junctionOf("avenueBike");
+    const bikePath = j.ride(0, 2);
+    for (const to of [1, 3]) {
+      const carPathTo = j.drive(0, to, 10, 0.99);
+      const point = waysCross(bikePath, 0, 1e9, carPathTo, 0, 1e9);
+      if (!point) continue;
+      const bike = carOn(1, bikePath, point.p, BIKE_MODEL);
+      const car = carOn(2, carPathTo, (carPathTo.crossings[0]?.line ?? 0) - 15);
+      const dt = 1 / 30;
+      for (let n = 0; n < 30 * 15; n++) {
+        frame([car], [], [], null, n * dt, dt, [bike]);
+        // Held where it is, as by people on the far zebra.
+        bike.seconds = secondsAt(bikePath, point.p);
+        placeAt(bikePath, bike.seconds, bike.at);
+        expect(apart(bike, sizeOf(bike), car, sizeOf(car)), `after ${n * dt} s`).toBeGreaterThan(-0.05);
+      }
+      return;
+    }
+    throw new Error("no turn crosses the bike's way");
+  });
+
+  it("are passed by a car on a street with no bike lane, and followed by a truck", () => {
+    const j = junctionOf("street", 3);
+    const bike = carOn(1, j.ride(0, 2), 30, BIKE_MODEL);
+    for (const [model, leader] of [[0, -1], [2, -1], [TRUCK_MODEL, 1]] as const) {
+      const behind = carOn(2, j.drive(0, 2, 12, 0), 15, model);
+      keepGaps([behind, bike], 1 / 30);
+      expect(behind.leader, String(model)).toBe(leader);
+    }
   });
 });

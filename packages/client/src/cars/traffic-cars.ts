@@ -83,14 +83,15 @@ import {
   NO_PLACE,
 } from "@city-council/sim";
 import type { ReadonlyDeep } from "../protocol/mirror";
-import { CARS, CAR_COUNTS, LONGEST_CAR_HALF, TRACTOR_TRAILER, TRAILER_MESH, TRUCKS, TRAFFIC_SCALE, TRUCK_MODEL, VEHICLE_MODELS, type Preset } from "../render/config";
+import { CARS, CAR_COUNTS, LONGEST_CAR_HALF, TRACTOR_TRAILER, TRAILER_MESH, TRUCKS, TRAFFIC_SCALE, TRUCK_MODEL, type Preset } from "../render/config";
 import { carPath, distanceAt, pieceSpeed, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type PathPiece } from "../render/car-path";
 import type { CarDraw } from "../render/car-meshes";
 import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
-import { stopForPeople, type FootCrossing } from "./give-way";
+import { stopForPeople, type BusOnWay, type FootCrossing } from "./give-way";
 import { drawnVehicles, generator, pickPairs, pickWeighted } from "./pick";
-import { brakeOf, halfLength, isTruck } from "./vehicle";
+import { riderRules } from "./riders-give-way";
+import { accelOf, brakeOf, halfLength, isTruck, laneTolerance } from "./vehicle";
 
 export { halfLength, isTruck };
 
@@ -127,6 +128,10 @@ export interface CarsView {
   frozen?: boolean;
   /** The buses in view, which the cars keep behind (M6-14). */
   obstacles?: readonly RoadObstacle[];
+  /** The ways those drive, which bikes give way to at a junction. */
+  buses?: readonly BusOnWay[];
+  /** The people on bikes (M6-16): they take their turns at junctions and keep their gaps among the cars. The cars' update sets their `rate`; cars/cyclists.ts moves them by it. */
+  riders?: readonly Car[];
 }
 
 /** A pop's trip a car may stand for, as `tripPopsMany` gave it, or a truck's (M5.7-15). */
@@ -197,6 +202,8 @@ export interface Car extends CarTrip {
   gaveWay: number;
   /** Metres along its path of the crossing it stood at for them. */
   gaveAt: number;
+  /** Real seconds it has stood for a vehicle whose way crosses its own in a junction, where one of them is a bike (M6-16). */
+  yielded?: number;
   /** The queue it came into (`queueKey`), or none for a car that came in along its route (#946). */
   queue?: number;
 }
@@ -993,7 +1000,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
       const dz = o.z - c.at.z;
       const along = dx * hx + dz * hz;
       if (along < ((half[k] ?? 0) + o.half) / 2 || along > CARS.lookAhead) continue;
-      if (Math.abs(dz * hx - dx * hz) > CARS.laneTolerance || Math.abs(o.y - c.at.y) > 3) continue;
+      if (Math.abs(dz * hx - dx * hz) > laneTolerance(c.model, TRUCK_MODEL) || Math.abs(o.y - c.at.y) > 3) continue;
       if (hx * Math.cos(o.heading) + hz * Math.sin(o.heading) < CARS.straightCos) continue;
       const gap = along - (half[k] ?? 0) - o.half;
       const want = gap < CARS.minGap ? 0 : Math.max(0, o.speed + (gap - CARS.minGap - o.speed * CARS.headway) / CARS.relax);
@@ -1016,7 +1023,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
           const along = dx * hx + dz * hz;
           // More than half on top of it, or behind: not a car to wait on.
           if (along < ((half[k] ?? 0) + (half[m] ?? 0)) / 2 || along > CARS.lookAhead || along >= bestAlong) continue;
-          if (Math.abs(dz * hx - dx * hz) > CARS.laneTolerance || Math.abs(o.at.y - c.at.y) > 3) continue;
+          if (Math.abs(dz * hx - dx * hz) > laneTolerance(c.model, o.model) || Math.abs(o.at.y - c.at.y) > 3) continue;
           best = m;
           bestAlong = along;
         }
@@ -1050,7 +1057,7 @@ export function keepGaps(list: readonly Car[], seconds: number, stops?: Float64A
     const f = free[k] ?? 0;
     const t = rate[k] ?? 1;
     const finite = f > 0 && f < Infinity;
-    const up = finite ? ((VEHICLE_MODELS[c.model]?.accel ?? CARS.accel) * seconds) / f : 1;
+    const up = finite ? (accelOf(c.model) * seconds) / f : 1;
     const down = finite ? (brakeOf(c.model) * seconds) / f : 1;
     // Under the least gap it stops at once; otherwise it brakes and speeds up no harder than its model does, a truck more gently than a car.
     if (t <= 0) c.rate = 0;
@@ -1066,6 +1073,8 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   let random = generator(seed);
   let period: number = CARS.period;
   let list: Car[] = [];
+  /** The people on bikes this frame (M6-16), whom cars come in clear of. */
+  let riders: readonly Car[] = [];
   const drawList: CarDraw[] = [];
   const partPlace: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
   let nextId = 1;
@@ -1500,7 +1509,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   function clearInLane(at: CarPlace, half: number): boolean {
     const hx = Math.cos(at.heading);
     const hz = Math.sin(at.heading);
-    if (!clearOfPeople(at.x, at.z, half)) return false;
+    if (!clearOfPeople(at.x, at.z, half) || !clearOfRiders(at, half)) return false;
     for (const c of list) {
       // Two cars keep the queue's own spacing, as before trucks.
       const room = isTruck(c.model) || half > LONGEST_CAR_HALF ? Math.max(CARS.queue.clear, half + halfLength(c.model) + CARS.minGap) : CARS.queue.clear;
@@ -1589,6 +1598,17 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
     return true;
   }
 
+  /** Whether no one on a bike is in the way of a car of half length `half` that comes in at `at`. */
+  function clearOfRiders(at: CarPlace, half: number): boolean {
+    const hx = Math.cos(at.heading);
+    const hz = Math.sin(at.heading);
+    return riders.every((r) => {
+      const dx = r.at.x - at.x;
+      const dz = r.at.z - at.z;
+      return Math.abs(dx * hx + dz * hz) > half + halfLength(r.model) + CARS.minGap || Math.abs(dz * hx - dx * hz) > laneTolerance(r.model, half > LONGEST_CAR_HALF ? TRUCK_MODEL : 0);
+    });
+  }
+
   /** `metres` along `path`, or short of the stop line where a car of half length `half` there would stand over it, on the zebra. */
   function offZebra(path: CarPath, metres: number, half: number): number {
     for (const c of path.crossings) if (metres + half > c.line - CARS.stopShort && metres < c.entry) return Math.max(0, c.line - CARS.stopShort - half);
@@ -1600,7 +1620,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
    * the least gap of a truck there (M5.7-15). `half` is the half length of the one coming in.
    */
   function clearAt(x: number, z: number, half: number): boolean {
-    if (!clearOfPeople(x, z, half)) return false;
+    if (!clearOfPeople(x, z, half) || riders.some((r) => Math.hypot(r.at.x - x, r.at.z - z) < half + halfLength(r.model) + CARS.minGap)) return false;
     for (const c of list) {
       const room = Math.max(CARS.spawnClear, half + halfLength(c.model) + CARS.minGap);
       const dx = c.at.x - x;
@@ -1655,9 +1675,12 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
       const driven = view.running ? moved : 0;
       // Move every car on, on its own clock, taking turns at junctions, at its pace behind the car ahead.
       clock += driven;
-      const stops = holdAtJunctions(list, driven, clock, controlOf);
-      stopForPeople(list, stops, host.crossings?.() ?? [], driven);
-      keepGaps(list, driven, stops, view.obstacles);
+      riders = view.riders ?? [];
+      const all = riders.length > 0 ? [...list, ...riders] : list;
+      const stops = holdAtJunctions(all, driven, clock, controlOf);
+      riderRules(list, riders, stops, view.buses ?? [], driven);
+      stopForPeople(all, stops, host.crossings?.() ?? [], driven);
+      keepGaps(all, driven, stops, view.obstacles);
       const out = radius + CARS.leaveMargin;
       const kept: Car[] = [];
       for (const car of list) {

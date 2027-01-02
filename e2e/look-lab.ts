@@ -57,6 +57,7 @@ declare const window: {
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void; heightAboveGround(): number } }>;
     cars(): CarsReport;
     walkers(): { filled: boolean };
+    cyclists(): { filled: boolean };
     mirror: { state: { traffic: { periodFrom: ArrayLike<number> } } | null };
     resetCars(): void;
     motionClock(): { seconds: number; frozen: boolean } | null;
@@ -206,7 +207,7 @@ export async function carsStand(page: Page): Promise<number> {
 }
 
 /**
- * Waits until the people on the sidewalks (M6-15) have filled the view, where any are drawn: in the street band,
+ * Waits until the people on the sidewalks (M6-15) and on bikes (M6-16) have filled the view, where any are drawn: in the street band,
  * at a preset that draws some, once the city's trips have landed. They are asked for once the camera has stood
  * still for `WALKERS.settleSeconds` of real time and then placed over several frames, whether the motion clock
  * stands or not, so a picture taken before they are all in differs from the next (#1130). Call it after the cars
@@ -220,7 +221,7 @@ export async function walkersStand(page: Page): Promise<void> {
       const periodFrom = window.cityCouncil.mirror.state?.traffic.periodFrom;
       // Nothing walks before the first landing, and nothing is asked for.
       const landed = periodFrom !== undefined && Array.from(periodFrom).some((from) => from >= 0);
-      return !shown || !landed || window.cityCouncil.walkers().filled;
+      return !shown || !landed || (window.cityCouncil.walkers().filled && window.cityCouncil.cyclists().filled);
     },
     drawn,
     { timeout: CARS_FILL_MS },

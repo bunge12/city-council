@@ -219,7 +219,8 @@ interface StreetMeshes {
 
 /** Distance from the camera, in metres. Model matrices are the identity, so local is world. */
 const distance = () => cameraPosition.distance(positionLocal);
-const lift = () => distance().mul(ROADS.lift.perMetre).add(ROADS.lift.base);
+/** Metres a vertex on a road's surface is raised over the height the road is laid at, more the further it is from the camera. What stands on the road takes the same (cyclist-meshes.ts). */
+export const roadLift = () => distance().mul(ROADS.lift.perMetre).add(ROADS.lift.base);
 
 const TEXTURE_WIDTH = TRAFFIC_SCALE.textureWidth;
 
@@ -291,7 +292,7 @@ function surfaceMaterial(traffic: TrafficNodes): LitMaterial {
   m.name = "road surface";
   // The traffic colour is an overlay's, hazed less where it shows (M5.5-03).
   hazeLess(m, trafficCover(traffic));
-  m.positionNode = positionLocal.add(vec3(0, lift(), 0));
+  m.positionNode = positionLocal.add(vec3(0, roadLift(), 0));
   m.polygonOffset = true;
   m.polygonOffsetFactor = -1;
   m.polygonOffsetUnits = -2;
@@ -306,7 +307,7 @@ function sidewalkMaterial(): LitMaterial {
   const look = sidewalkLook(attribute<"vec3">("color", "vec3"));
   m.colorNode = vec4(look.colour, 1);
   setSurface(m, look.roughness);
-  m.positionNode = positionLocal.add(vec3(0, lift(), 0));
+  m.positionNode = positionLocal.add(vec3(0, roadLift(), 0));
   m.polygonOffset = true;
   m.polygonOffsetFactor = -2;
   m.polygonOffsetUnits = -4;
@@ -327,7 +328,7 @@ function markingMaterial(): LitMaterial {
   m.emissiveNode = own.mul(float(1).sub(on));
   setSurface(m, ROAD_LOOK.paint.roughness);
   m.name = "road markings";
-  m.positionNode = positionLocal.add(vec3(0, lift(), 0));
+  m.positionNode = positionLocal.add(vec3(0, roadLift(), 0));
   m.polygonOffset = true;
   m.polygonOffsetFactor = -2;
   m.polygonOffsetUnits = -4;
@@ -338,7 +339,7 @@ function markingMaterial(): LitMaterial {
 function outlineMaterial(): LineBasicNodeMaterial {
   const m = new LineBasicNodeMaterial({ vertexColors: true });
   m.name = "road outlines";
-  m.positionNode = positionLocal.add(vec3(0, lift(), 0));
+  m.positionNode = positionLocal.add(vec3(0, roadLift(), 0));
   return m;
 }
 
@@ -350,7 +351,7 @@ function lineMaterial(traffic: TrafficNodes): MeshBasicNodeMaterial {
   const side = attribute<"vec2">("lineSide", "vec2");
   const half = attribute<"float">("lineHalfWidth", "float");
   const width = max(half, distance().mul(ROADS.cityLines.perMetre));
-  m.positionNode = positionLocal.add(vec3(side.x.mul(width), lift(), side.y.mul(width)));
+  m.positionNode = positionLocal.add(vec3(side.x.mul(width), roadLift(), side.y.mul(width)));
   m.polygonOffset = true;
   m.polygonOffsetFactor = -1;
   m.polygonOffsetUnits = -2;
