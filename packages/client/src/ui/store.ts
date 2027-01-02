@@ -5,7 +5,7 @@
 
 import { emptyDraft, type BuilderDraft } from "./road-builder";
 import { create } from "zustand";
-import type { AreaBudget, BuildingGround, BuildingInfo, JunctionDelay, LandValue, SegmentTrips, TripQueryRefusal } from "@city-council/sim";
+import type { AreaBudget, BikeLane, BuildingGround, BuildingInfo, JunctionDelay, LandValue, SegmentTrips, TripQueryRefusal } from "@city-council/sim";
 import type { StatRange } from "./stat-series";
 import { DEFAULT_PRESET, type Backend } from "../render/config";
 import type { Occupants, Stage } from "./BuildingReadout";
@@ -285,6 +285,8 @@ export interface ViewReadout {
   camHeight: string;
   zoomBand: string;
   cursor: string;
+  /** The trips out of the traffic zone under the cursor by mode, for tuning (M6-19). Worked out only while the panel is open. */
+  zoneModes: string;
   pick: string;
   /** Road meshes drawn, and how many chunks the last road change rebuilt. */
   roads: string;
@@ -308,6 +310,7 @@ export const useViewReadout = create<ViewReadout>(() => ({
   camHeight: "-",
   zoomBand: "-",
   cursor: "-",
+  zoneModes: "-",
   pick: "none",
   roads: "-",
   roadRebuilds: "-",
@@ -796,6 +799,28 @@ export function setBudgetHover(hover: BudgetHover | null): void {
   if (current === hover) return;
   if (current && hover && current.x === hover.x && current.y === hover.y && current.budget === hover.budget) return;
   useBudgetHover.setState({ hover });
+}
+
+/**
+ * What is under the pointer while the cycling overlay is on and no tool is
+ * (M6-16): the bike trips a day from and to its traffic zone, and the road
+ * there with its bike lanes, or null for no road.
+ */
+export interface CyclingHover {
+  x: number;
+  y: number;
+  from: number;
+  to: number;
+  road: { segment: number; type: number; lanes: readonly BikeLane[] } | null;
+}
+
+export const useCyclingHover = create<{ hover: CyclingHover | null }>(() => ({ hover: null }));
+
+export function setCyclingHover(hover: CyclingHover | null): void {
+  const current = useCyclingHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.from === hover.from && current.to === hover.to && current.road === hover.road) return;
+  useCyclingHover.setState({ hover });
 }
 
 /** A block's area label on screen: CSS pixels over the canvas. */

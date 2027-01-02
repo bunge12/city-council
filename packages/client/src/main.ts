@@ -1,5 +1,6 @@
 import {
   AssignedRoutes,
+  trafficZoneAt,
   LINE_IN_USE,
   isLine,
   linePathOf,
@@ -60,6 +61,7 @@ import {
 } from "@city-council/sim";
 import { Vector3 } from "three/webgpu";
 import { SimMirror, type MirrorUpdate } from "./protocol/mirror";
+import { bikeLanesOf } from "./protocol/bike-trips";
 import { headingDirection } from "./protocol/traffic-load";
 import { LOCAL_PLAYER_ID } from "./protocol/player";
 import { ClockClient } from "./protocol/clock";
@@ -137,6 +139,7 @@ import type { Occupants, Stage } from "./ui/BuildingReadout";
 import {
   setBlockLabels,
   setBudgetHover,
+  setCyclingHover,
   setBuildingHover,
   useBuildingHover,
   setBulldozeHover,
@@ -181,13 +184,15 @@ import {
   type CarCard,
   type CarProgress,
   type RiderCard,
+  type CyclingHover,
   type StopRoad,
 } from "./ui/store";
-import { colouringOf, overlayAfterTool, showsCells } from "./ui/overlays";
+import { colouringOf, coloursRoads, overlayAfterTool, showsCells } from "./ui/overlays";
 import { busiestPairs, squareAt, summariseTrips, zoneCorners, type TripPlace } from "./ui/traffic-trips";
 import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
+import { zoneModesText } from "./ui/mode-share";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { NORTH_AMERICAN } from "./theme/north-american";
@@ -1417,6 +1422,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     values: (shapes) => mirror.landValuesOfShapes(shapes),
     // Each cell's block's or open ground's net income a year, from the figures last worked out (issue M4-18).
     budget: (chunk, shapes) => mirror.budgetBytesOfShapes(chunk, shapes),
+    // Each cell's traffic zone's bike trips a day, as the last landing left them (M6-16).
+    cycling: (shapes) => mirror.cyclingBytesOfShapes(shapes),
   });
   // Buildings come from the mirror alone too: a snapshot draws them all,
   // nearest the camera first, and a delta the chunks it changed.
@@ -1486,6 +1493,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   let centreKey = "";
   /** The assignment land value's congestion and noise were last drawn from, its start tick, to see when one lands (M5-17). */
   let trafficFrom = -1;
+  /** The bike trips the cycling overlay's cells were last drawn from, to see when a landing replaces them (M6-16). */
+  let bikesDrawn: unknown = null;
   /**
    * The game day the budget overlay's figures were last worked out on, or
    * -1 for not since it was turned on (issue M4-18). They move as people
@@ -1512,7 +1521,10 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     // A landing that left the morning peak alone moves neither: land value reads the morning peak alone.
     const from = mirror.state?.traffic.from ?? -1;
     const morning = from !== trafficFrom && from >= 0 && mirror.state?.traffic.periodFrom[MORNING_PEAK] === from;
-    const moved = centre !== centreKey || morning;
+    const bikes = mirror.state?.bikeTrips ?? null;
+    const rode = bikes !== bikesDrawn && useUi.getState().overlay === "cycling";
+    bikesDrawn = bikes;
+    const moved = centre !== centreKey || morning || rode;
     centreKey = centre;
     trafficFrom = from;
     if (update.kind === "snapshot") {
@@ -1552,7 +1564,12 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     budgetDay = -1;
     refreshBudgets(true);
     view.setCellColouring(colouringOf(now.overlay));
-    view.setTrafficOverlay(now.overlay === "traffic");
+    // The two overlays that colour roads share the roads' texels, so the one coming on writes its own.
+    if (now.overlay === "cycling" || before.overlay === "cycling") {
+      trafficSeen = null;
+      showRoadColours();
+    }
+    view.setTrafficOverlay(coloursRoads(now.overlay));
     setCellsVisible(showsCells(now.overlay));
   });
   // The traffic colour on the roads (issue #482): each segment's step of the
@@ -1578,8 +1595,20 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     // And what the overlay's average took to take in the landing (M5.7-02), before the colours were written.
     document.body.dataset["trafficAverageMs"] = mirror.trafficAverageMs.toFixed(1);
   };
+  // The cycling overlay's colours on the roads that have bike lanes (M6-16), in the same texels.
+  const showBikeLanes = () => {
+    const written = mirror.bikeLaneColours(trafficScratch);
+    if (!written) return;
+    trafficScratch = written.colours;
+    view.setTraffic(written.colours, written.segments);
+  };
+  /** Writes the roads' colours for the overlay on: the bike lanes for cycling, and the traffic for any other, so it is there when its overlay comes on. */
+  const showRoadColours = () => {
+    if (useUi.getState().overlay === "cycling") showBikeLanes();
+    else showTraffic();
+  };
   useUi.subscribe((now, before) => {
-    if (now.trafficPeriod !== before.trafficPeriod) showTraffic();
+    if (now.trafficPeriod !== before.trafficPeriod) showRoadColours();
   });
   // Buildings under construction draw at the tick on screen (issue 136): the
   // mirror's, run on between deltas at the city's speed. `?noconstruction`
@@ -1599,7 +1628,8 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     const shown = showMap();
     showRoads(update);
     showStops();
-    showTraffic();
+    // The bike lanes change only with the roads.
+    if (useUi.getState().overlay !== "cycling" || update.kind === "snapshot" || update.roadSegs.length > 0) showRoadColours();
     showCells(update);
     showBuildings(update);
     if (shown) markReady(shown);
@@ -1628,7 +1658,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       const snapshot: MirrorUpdate = { kind: "snapshot" };
       showRoads(snapshot);
       showStops();
-      showTraffic();
+      showRoadColours();
       showCells(snapshot);
       showBuildings(snapshot);
       whole = true;
@@ -1654,7 +1684,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     drawFirst();
   }
   setCellsVisible(showsCells(useUi.getState().overlay));
-  view.setTrafficOverlay(useUi.getState().overlay === "traffic");
+  view.setTrafficOverlay(coloursRoads(useUi.getState().overlay));
   return view;
 });
 viewReady.catch((error: unknown) => {
@@ -2529,14 +2559,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     return budgetHere;
   };
   let budgetFiguresSeen: unknown = null;
-  // The road under the pointer while the traffic overlay is on and no tool is (issue #482), picked again when the pointer or the camera moves or the roads change.
+  // The road under the pointer while an overlay that colours roads is on and no tool is (issue #482, M6-16), picked again when the pointer or the camera moves or the roads change.
   let trafficKey = "";
   let trafficSegUnder = -1;
-  const trafficUnder = (): number => {
+  const overlayRoadUnder = (): number => {
     const ui = useUi.getState();
     const pointer = controls.pointer();
     const p = view.camera.position;
-    const key = ui.overlay === "traffic" && ui.tool === null && pointer ? `${pointer.x},${pointer.y},${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${worldVersion},${ui.underground}` : "";
+    const key = coloursRoads(ui.overlay) && ui.tool === null && pointer ? `${pointer.x},${pointer.y},${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${worldVersion},${ui.underground}` : "";
     if (key !== trafficKey) {
       trafficKey = key;
       const seg = key === "" || !pointer ? -1 : segmentAt(pointer);
@@ -2544,6 +2574,27 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       trafficSegUnder = seg >= 0 && mirror.state && isRoadSegment(mirror.state.roads, seg) ? seg : -1;
     }
     return trafficSegUnder;
+  };
+  const trafficUnder = (): number => (useUi.getState().overlay === "traffic" ? overlayRoadUnder() : -1);
+  // The traffic zone and the road under the pointer while the cycling overlay is on (M6-16), or null over a zone nobody
+  // rides from or to with no road there, where the building under the pointer speaks as usual.
+  let cyclingRoad: CyclingHover["road"] = null;
+  let cyclingRoadKey = "";
+  const cyclingUnder = (cursor: { x: number; z: number } | null): Omit<CyclingHover, "x" | "y"> | null => {
+    const ui = useUi.getState();
+    const state = mirror.state;
+    const trips = ui.overlay === "cycling" && ui.tool === null && cursor && state ? mirror.zoneBikeTrips() : null;
+    if (!trips || !cursor || !state) return null;
+    const seg = overlayRoadUnder();
+    const key = `${seg},${worldVersion}`;
+    if (key !== cyclingRoadKey) {
+      cyclingRoadKey = key;
+      cyclingRoad = seg >= 0 ? { segment: seg, type: state.roads.segType[seg] ?? 0, lanes: bikeLanesOf(state, seg) } : null;
+    }
+    const zone = trafficZoneAt(cursor.x, cursor.z);
+    const from = trips.from[zone] ?? 0;
+    const to = trips.to[zone] ?? 0;
+    return from > 0 || to > 0 || cyclingRoad ? { from, to, road: cyclingRoad } : null;
   };
   // The traffic panel's question (issue #482): which pairs of zones cross its
   // segment in the period shown, asked of the sim worker, which has the pops.
@@ -3487,7 +3538,10 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         ? { x: pointerNow.x, y: pointerNow.y, line: ribbonNow.line, name: lineNames.names[ribbonNow.line] ?? "", colour: lineNames.colour[ribbonNow.line] ?? 0, hop: ribbonNow.hop, perHour: ribbonNow.perHour, period: useUi.getState().trafficPeriod }
         : null,
     );
-    const under = land || budgetNow || trafficSeg >= 0 || transitNow ? null : buildingUnder(cursor);
+    // And while the cycling overlay is on, the zone and the road under it (M6-16).
+    const cyclingNow = cyclingUnder(cursor);
+    setCyclingHover(cyclingNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, ...cyclingNow } : null);
+    const under = land || budgetNow || trafficSeg >= 0 || transitNow || cyclingNow ? null : buildingUnder(cursor);
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;
     const plansNow = mirror.state?.plans;
@@ -3505,13 +3559,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
             : toolNow === "bulldoze"
               ? razeNow !== null
               : toolNow !== null;
-    const planItem = toolSpeaks || land || budgetNow || trafficSeg >= 0 || transitNow || !pointerNow ? null : planItemReadoutUnder(cursor);
+    const planItem = toolSpeaks || land || budgetNow || trafficSeg >= 0 || transitNow || cyclingNow || !pointerNow ? null : planItemReadoutUnder(cursor);
     const removesUnder = planItem?.kind === "removeBuilding" && under !== null && plansNow?.itemRef[planItem.item * ITEM_REF] === under.id;
     const planShown = planItem && (under === null || removesUnder) ? planItem : null;
     setPlanItemHover(planShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, readout: planShown } : null);
     document.body.dataset["planItemHover"] = planShown ? String(planShown.item) : "";
     // A bus stop's readout wins over all of them where its sign or shelter is under the pointer (M6-05).
-    const stopOver = discNow >= 0 ? discNow : land || budgetNow || trafficSeg >= 0 || planShown || ribbonNow ? -1 : stopUnder(pointerNow);
+    const stopOver = discNow >= 0 ? discNow : land || budgetNow || trafficSeg >= 0 || planShown || ribbonNow || cyclingNow ? -1 : stopUnder(pointerNow);
     const stopSeg = stopOver >= 0 ? (mirror.state?.stops.seg[stopOver] ?? -1) : -1;
     const stopOverRoad = stopRoad(stopSeg);
     const stopUse = stopOverRoad && mirror.state ? transitUse.stop(mirror.state, stopOver) : null;
@@ -3598,6 +3652,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       camHeight: `${rig.heightAboveGround().toFixed(0)} m`,
       zoomBand: band,
       cursor: cursor ? metres(cursor) : "-",
+      zoneModes: ui.debugOpen && cursor && mirror.state ? zoneModesText(mirror.state.traffic.modeTrips, cursor.x, cursor.z) : "-",
     });
   });
   return hooks;

@@ -359,6 +359,8 @@ export function DebugPanel() {
         <dd id="cam-band">{view.zoomBand}</dd>
         <dt>Cursor</dt>
         <dd id="cursor-world">{view.cursor}</dd>
+        <dt>Trips by mode</dt>
+        <dd id="zone-modes">{view.zoneModes}</dd>
         <dt>Clicked</dt>
         <dd id="pick-world">{view.pick}</dd>
         <dt>Route</dt>
