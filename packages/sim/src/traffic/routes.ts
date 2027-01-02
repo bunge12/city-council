@@ -57,9 +57,10 @@ import { assignmentInput, junctionDelays, junctionTypeCodes, mainRoadEdges, pair
 import { roadTypeOf } from "../roads/types";
 import { FORWARD, ROUTED_PASSES, TRAFFIC_DIRECTIONS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, carsWorth, isRoadSegment, passWeightOf, trafficIndex, trafficRoutedTime, type TrafficState } from "./traffic";
 import { MODES, MODE_DRIVING, SHARE_UNITS, splitPair, type ModeSplitter } from "./modes";
-import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, modeSplitterFor, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
+import { CAR_UNITS, OUTSIDE_DESTINATION, SHIFT_WORK, householdsOf, modeSplitterFor, tripZonesOf, tripsInput, tripsOf, type ClassTrips, type TripTable } from "./trips";
 import { NO_ZONE, TRAFFIC_ZONES, buildTrafficZones, type TrafficZones } from "./zones";
 import { BusSearch, busNetworkOf } from "../transit/bus-trips";
+import { lineExtraWaits } from "../transit/crowding";
 
 const P = TRAFFIC_PERIODS;
 const ROUTE_STEP = TRAFFIC_BALANCE.assignment.routeStepSeconds.value;
@@ -77,7 +78,7 @@ function whole(v: unknown): v is number {
 }
 
 /** Null when `period` is a period's index, or what is wrong with it. */
-function checkPeriod(period: unknown): string | null {
+export function checkPeriod(period: unknown): string | null {
   return whole(period) && period >= 0 && period < P ? null : `the period must be a whole number from 0 to ${P - 1}`;
 }
 
@@ -408,7 +409,6 @@ export const LOAD_MATERIALS = 1;
 
 /** By building type: 1 for a commercial or mixed building, which shoppers go to (trips.ts). */
 const SHOP = Uint8Array.from(BUILDING_TYPES, (t) => (t.zone === "commercial" || t.zone === "mixed" ? 1 : 0));
-const DENSITY = Uint8Array.from(BUILDING_TYPES, (t) => t.density);
 /**
  * By building type and load, the buildings that ship it and those that take
  * it (M5.7-15, PRD "The chain"): raw materials leave a materials plant for a
@@ -449,7 +449,7 @@ function mix(h: number): number {
 }
 
 /** A number in (0, 1] from `a`, `b`, the tick and a salt alone: the same on every host, and nothing drawn from the sim's generator. */
-function draw(a: number, b: number, tick: number, salt: number): number {
+export function draw(a: number, b: number, tick: number, salt: number): number {
   let h = mix((a ^ Math.imul(salt, 0x9e3779b9)) >>> 0);
   h = mix((h ^ b) >>> 0);
   h = mix((h ^ tick) >>> 0);
@@ -574,10 +574,13 @@ function checkCount(count: unknown): string | null {
  * The bus search on the lines as they last landed (M6-09), for a question
  * that builds its own trip table: the stops and buses as they are now, so
  * the table splits as the job's did while the lines stay as it found them.
+ * A full line's extra wait (M6-10) is the one it has now, which the landing
+ * worked out from the job's riders: on a full line the question answers the
+ * next job's split, not the one that landed.
  * Null where no line runs.
  */
-function landedBusSearch(state: SimState, zones: TrafficZones): BusSearch | null {
-  const net = busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses }, state.linePaths, zones);
+export function landedBusSearch(state: SimState, zones: TrafficZones): BusSearch | null {
+  const net = busNetworkOf({ stopX: state.stops.x, stopZ: state.stops.z, stopFlags: state.stops.flags, lineBuses: state.lines.buses, lineExtraWait: lineExtraWaits(state.lines, state.lineCrowds) }, state.linePaths, zones);
   return net ? new BusSearch(net) : null;
 }
 
@@ -591,7 +594,6 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
   const outShare = [B.periods.share.commuteOut[periodName] * perCommute, B.periods.share.industryCommuteOut[periodName] * perCommute];
   const homeShare = [B.periods.share.commuteHome[periodName] * perCommute, B.periods.share.industryCommuteHome[periodName] * perCommute];
   const shoppingRate = [B.trips.shoppingPerHousehold.values.low, B.trips.shoppingPerHousehold.values.medium, B.trips.shoppingPerHousehold.values.high];
-  const perHousehold = B.trips.peoplePerHousehold.value;
   const buildingType = state.buildings.type;
   const tick = state.tick;
   const most = OUTSIDE_DESTINATION + state.connections.length;
@@ -680,8 +682,7 @@ function pickPops(state: SimState, zoneOf: Int32Array, table: TripTable, splitte
       }
       const shopping = shoppingPairs.get(hz);
       if (shopping) {
-        const s = size[p] ?? 0;
-        const households = (DENSITY[buildingType[h] ?? 0] ?? 1) <= 1 || s <= perHousehold ? 1 : s / perHousehold;
+        const households = householdsOf(size[p] ?? 0, buildingType[h] ?? 0);
         const rate = households * (shoppingRate[wealth[p] ?? 0] ?? 0);
         for (const k of shopping) {
           splitPair(splitter, hz, destinations[k] ?? 0, wealth[p] ?? 0, modeShares, busTo(hz, destinations[k] ?? 0));

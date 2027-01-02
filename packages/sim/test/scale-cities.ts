@@ -20,6 +20,7 @@ import { loadScaleCity } from "./scale-fixture";
 import { isFactory, isPlant } from "../src/buildings/balance";
 import { buildingJobs } from "../src/buildings/jobs";
 import { TRAFFIC_BALANCE } from "../src/traffic/balance";
+import { isLine } from "../src/transit/lines";
 
 /** M3-20: "a population within 5 percent of its target". */
 const WITHIN = 0.05;
@@ -65,6 +66,17 @@ export function checkCity(city: GeneratedScaleCity, residents: ScaleCityResident
   }
   expect(taken).toBeGreaterThan(0);
   expect(Math.abs(made - taken) / taken, `plants make ${made} a day, factories take ${taken}`).toBeLessThan(0.05);
+  // A bus network along the avenues (M6-09): every line made, each with its buses.
+  expect(city.totals.stops).toBeGreaterThan(300);
+  expect(city.totals.lines).toBeGreaterThan(40);
+  let lines = 0;
+  for (let id = 0; id < state.lines.flags.length; id++) {
+    if (!isLine(state.lines, id)) continue;
+    lines++;
+    expect(state.lines.buses[id]).toBe(6);
+    expect(state.lines.count[id]).toBeGreaterThanOrEqual(2);
+  }
+  expect(lines).toBe(city.totals.lines);
   // Generated paused and unpaused again, so it runs once opened.
   expect(state.speed).toBe(1);
 }

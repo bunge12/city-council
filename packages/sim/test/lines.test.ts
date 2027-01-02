@@ -169,10 +169,12 @@ describe("CreateLine (#1058)", () => {
   });
 
   it("refuses a 65th line", () => {
-    const { state, stops } = stopsOnAStreet(2);
-    for (let i = 0; i < LINES_BALANCE.max; i++) ok(state, command("CreateLine", { stops }));
+    const { state, stops } = stopsOnAStreet(4);
+    // A kerb stop takes four lines (M6-23), so the 64 are written in, past the cap a city saved with may hold.
+    const rows = Array.from({ length: LINES_BALANCE.max }, (_, id) => ({ id, name: `L${id}`, colour: 0, buses: 1, made: id, stops: stops.slice(0, 2) }));
+    state.lines = withLines(state.lines, rows);
     expect(lineCount(state.lines)).toBe(LINES_BALANCE.max);
-    expect(refused(state, command("CreateLine", { stops }))).toMatch(new RegExp(`${LINES_BALANCE.max} lines`));
+    expect(refused(state, command("CreateLine", { stops: stops.slice(2) }))).toMatch(new RegExp(`${LINES_BALANCE.max} lines`));
   });
 
   it("refuses when the treasury cannot pay for the first bus", () => {
@@ -183,17 +185,19 @@ describe("CreateLine (#1058)", () => {
   });
 
   it("gives new lines different colours until all 12 are used, then the least used, lowest first", () => {
-    const { state, stops } = stopsOnAStreet(2);
+    // Five pairs of stops, each line on the next pair, so no stop has more than the four lines a kerb stop takes (M6-23).
+    const { state, stops } = stopsOnAStreet(10);
+    const pair = (i: number): number[] => stops.slice((i % 5) * 2, (i % 5) * 2 + 2);
     const colours: number[] = [];
     for (let i = 0; i < LINES_BALANCE.colours + 2; i++) {
-      const line = makeLine(state, stops, `L${i}`);
+      const line = makeLine(state, pair(i), `L${i}`);
       colours.push(state.lines.colour[line] ?? -1);
     }
     expect(colours.slice(0, LINES_BALANCE.colours)).toEqual(Array.from({ length: LINES_BALANCE.colours }, (_, c) => c));
     expect(colours.slice(LINES_BALANCE.colours)).toEqual([0, 1]);
     // Line 2 recoloured 5 leaves colour 2 unused, so the next line takes it.
     ok(state, command("SetLineColour", { line: 2, colour: 5 }));
-    const next = makeLine(state, stops, "next");
+    const next = makeLine(state, pair(LINES_BALANCE.colours + 2), "next");
     expect(state.lines.colour[next]).toBe(2);
   });
 });

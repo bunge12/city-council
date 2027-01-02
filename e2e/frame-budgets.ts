@@ -1,8 +1,8 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
-import { attachCanvas, openTown, poseAndSettle, scaleCity, townWithStops, writeReport } from "./building-lod-helpers";
-import { frames, settle } from "./helpers";
+import { WAIT_VIEWPORT, attachCanvas, crowd, openTown, poseAndSettle, scaleCity, townWithStops, writeReport } from "./building-lod-helpers";
+import { frames, holdDrawing, settle } from "./helpers";
 import { perfFigures } from "./measure";
-import { BUS_COUNTS } from "../packages/client/src/render/config";
+import { BUS_COUNTS, WALKER_COUNTS } from "../packages/client/src/render/config";
 import budgets from "../packages/client/src/render/frame-budgets.json" with { type: "json" };
 
 // M5.5-04 (#657): what a frame asks of the GPU at each graphics preset, held
@@ -39,6 +39,7 @@ declare const window: {
   cityCouncil: {
     view: Promise<{ setPreset(preset: string): Promise<void>; frameFigures(): Promise<Figures>; pipeline(): { on: boolean }; stopCounts(): { signs: number; shelters: number } }>;
     buses(): { waiting: number; drawn: { buses: number; bars: number } };
+    walkers(): { filled: boolean; drawn: number };
     gpuTime(): GpuTime | null;
   };
 };
@@ -70,11 +71,14 @@ async function figuresAt1080p(page: Page): Promise<Figures> {
 export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Preset): Promise<void> {
   const { bands } = scaleCity();
   // With the most bus stops a city holds, nearest the poses first (M6-05), and buses on every line through them (M6-14).
-  const { bytes, stops, buses } = townWithStops();
+  const { bytes, stops, buses, buildings } = townWithStops();
   await openTown(page, bytes);
+  // And as many people on the sidewalks as the preset draws (M6-15).
+  await crowd(page, buildings);
   const measured = {} as Record<Band, Figures>;
   const drawnBuses = {} as Record<Band, { buses: number; bars: number }>;
   const drawnStops = {} as Record<Band, { signs: number; shelters: number }>;
+  const drawnWalkers = {} as Record<Band, number>;
   await page.evaluate(async (p) => (await window.cityCouncil.view).setPreset(p), preset);
   await settle(page, { timeout: 300_000 });
   expect(await page.evaluate(async () => (await window.cityCouncil.view).pipeline().on)).toBe(preset !== "low");
@@ -85,7 +89,15 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
     await poseAndSettle(page, pose.position, pose.target);
     expect(await page.evaluate(() => document.body.dataset["zoomBand"])).toBe(band);
     await page.waitForFunction(() => window.cityCouncil.buses().waiting === 0, null, { timeout: 120_000 });
+    if (band === "street" && preset !== "low") {
+      // Small, as the rest of the wait is, and with no frame drawn: they come in a few a frame.
+      await page.setViewportSize(WAIT_VIEWPORT);
+      await holdDrawing(page, true);
+      await page.waitForFunction(() => window.cityCouncil.walkers().filled, null, { timeout: 120_000 });
+      await holdDrawing(page, false);
+    }
     measured[band] = await figuresAt1080p(page);
+    drawnWalkers[band] = await page.evaluate(() => window.cityCouncil.walkers().drawn);
     drawnBuses[band] = await page.evaluate(() => window.cityCouncil.buses().drawn);
     drawnStops[band] = await page.evaluate(async () => (await window.cityCouncil.view).stopCounts());
     if (band === "district") {
@@ -94,7 +106,7 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
       await attachCanvas(page, testInfo, `scale town, district band, ${preset}, 1080p`);
     }
   }
-  await writeReport(testInfo, `#657 frame budgets on the scale town at 1080p, ${preset}`, `frame-budgets-report-${preset}.json`, { viewport: VIEWPORT_1080P, preset, stops, drawnStops, buses, drawnBuses, figures: measured, gpuTime: gpu });
+  await writeReport(testInfo, `#657 frame budgets on the scale town at 1080p, ${preset}`, `frame-budgets-report-${preset}.json`, { viewport: VIEWPORT_1080P, preset, stops, drawnStops, buses, drawnBuses, drawnWalkers, figures: measured, gpuTime: gpu });
 
   const district = measured.district;
   const figures: Record<string, number | null> = {
@@ -123,6 +135,8 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
   expect(drawnBuses.street.buses).toBe(BUS_COUNTS[preset].street);
   expect(drawnBuses.district.bars).toBe(BUS_COUNTS[preset].district);
   expect(drawnBuses.city).toEqual({ buses: 0, bars: 0 });
+  // Paused, so everyone stays: the preset's cap in the street band, and no one above it.
+  expect(drawnWalkers).toEqual({ street: WALKER_COUNTS[preset].most, district: 0, city: 0 });
 
   // The budgets, after the report is written. Passes and memory are the same in every band; each is held in all three.
   const budget = presetBudgets[preset];

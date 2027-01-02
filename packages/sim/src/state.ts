@@ -23,12 +23,13 @@ import { createStops, type StopState } from "./transit/stops";
 import { createLines, type LineState } from "./transit/lines";
 import { createLinePaths, type LinePathState } from "./transit/line-paths";
 import { createBusTrips, type BusTripState } from "./transit/bus-trips";
+import { createLineCrowds, type LineCrowdState } from "./transit/crowding";
 
 /**
  * Shape version of SimState. Any change to the shape bumps this and ships a
  * migration with a test (CLAUDE.md rule 11).
  */
-export const SNAPSHOT_VERSION = 66;
+export const SNAPSHOT_VERSION = 68;
 
 /** The two kinds of industrial building (M5.7-05): a materials plant and a factory. */
 export type IndustryKind = "plant" | "factory";
@@ -258,6 +259,12 @@ export interface SimState {
    * only by the assignment's landing. Replaced, never changed in place.
    */
   busTrips: BusTripState;
+  /**
+   * Each line's crowding and the extra wait a full line gains
+   * (transit/crowding.ts, M6-10). Written only by the assignment's landing.
+   * Replaced, never changed in place.
+   */
+  lineCrowds: LineCrowdState;
 }
 
 /**
@@ -344,6 +351,8 @@ export function createBareState(seed: number): SimState {
     linePaths: createLinePaths(),
     // Last, where the version 65 migration puts them.
     busTrips: createBusTrips(),
+    // Last, where the version 66 migration puts them.
+    lineCrowds: createLineCrowds(),
   };
 }
 

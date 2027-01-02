@@ -2563,7 +2563,7 @@ People on foot appear at street zoom. Like the cars, each stands for a real pop 
 
 - **Who walks.** Pops on a walking trip, and transit riders on the walk between a building and their stop.
 - **Where.** Along the sidewalks of every road that is not a highway. Off-street paths join in M7 and park cells in M8.
-- **How many.** A share of the real number, set by the graphics preset. A pop of 80 people shows as a few figures.
+- **How many.** A share of the people on the trips, set by the graphics preset. A pop of 80 people shows as a few figures.
 - **Clicking one.** The same panel as a car: its home, where it is going and how long the trip takes. The camera can follow it onto a bus and off again.
 
 The figures are simple generated shapes with varied colours, drawn as instances. Pedestrians are not simulated. They do not queue, crowd a sidewalk or delay cars at a crossing in v1.
@@ -2647,9 +2647,40 @@ The bus joined the split in #1063.
 - **The network.** The job builds it from the paths it found: each line's hops in the order a bus drives them, round and round, so a rider can ride from any stop a line serves to any other. Riding a hop costs its morning ride time at the riding weight. Boarding costs half the line's wait at the waiting weight; changing to another line costs that line's whole wait, at a stop both call at or after a walk to a stop within `modes.bus.transferMetres`, 200 m. No station is needed. A trip rides at most `modes.bus.mostChanges` plus one lines, three.
 - **The search** runs once for each traffic zone with a stop within `modes.bus.accessMetres`, 400 m in a straight line, of its centre, in rounds, one a line ridden. It is a scan of the lines, not a search of the roads. A destination zone takes the stop and round that reach it for least, the walk from the stop included. A walk is the straight line times the detour factor at walking speed and weight, as walking's is.
 - **In the split** the bus is offered to every pair the search reaches, beside driving and walking, at its cost plus `modes.bus.fare`, one fare a trip however many changes, turned into seconds by the band's value of time. The fare is one in-game dollar until M6-12 puts the player's fare in state. Every line runs both ways, so a zone reaches another by bus exactly when it is reached from it, and a commute's bus is offered on its way out alone.
-- **Riders.** Each pair's people by bus go on every hop of each line they ride, by period, and on the stops where they board, change and leave, in whole thousandths of a person as the trip table holds them, so the hops and stops add up to the table exactly. A rider changing lines counts at the stop of the line they change onto. A line takes every rider until capacity comes in M6-10.
+- **Riders.** Each pair's people by bus go on every hop of each line they ride, by period, and on the stops where they board, change and leave, in whole thousandths of a person as the trip table holds them, so the hops and stops add up to the table exactly. A rider changing lines counts at the stop of the line they change onto. A line takes every rider, past its capacity too; a full line waits longer on the next pass (M6-10, below).
 - **In state.** The line paths gain the riders on each hop by period and each line's riders a day. `busTrips`, last in state, holds each stop's people boarding, leaving and changing by period, and the pairs by bus, sparse by origin, each with its people and the stops it boards first and leaves last (snapshot version 66, protocol version 61). The trips by mode and the statistics count the bus.
+- **The scale cities' network.** `generateScaleCity` places a stop about every 400 m along each avenue line at least 3 km long, one in every 700 m each way, and cuts them into lines of nine stops with six buses, each sharing its first stop with the line before. The three cities share their roads, so each gets the same 406 stops and 56 lines. After two landings 2.6% of the 50,000 city's trips go by bus, 1.7% of the 200,000's and 3.2% of the 500,000's.
 - **What it does in the commute town.** With bus lanes on its jammed avenue and a line down it, most commuters leave their cars within days and the avenue's morning cars fall by a third or more. The same line in a town zoned at density 1, whose avenue is empty, takes under a tenth of the riders. Parking at dense offices, ten minutes and more at its weight, is most of a car trip's cost there, so a line that serves both ends wins big. M6-21 sets the levels.
+
+#### A full line as built
+
+Capacity came in #1064.
+
+- **Capacity.** A hop's capacity in a period is the buses that pass a stop in it, the period's hours over the line's wait, times `modes.bus.capacity`, 70 riders. The buses pass at the same wait all day, so the hop and period where riders over capacity are most are those with the most riders an hour: the line's load.
+- **Blended as the roads are.** After each landing a line blends the pass's load into what it had, at the share the road volumes are blended at: a half for three passes, then halving down to a twenty-fifth. The line counts its own passes, from its last change of buses or stops. The issue asked for the extra wait to be blended. The load is blended instead, as a road blends its cars and works its time out from them, so a line given more buses has room for its riders at once and drops its extra wait at the next landing, where a blended wait took weeks to fall the last part of the way.
+- **Crowding and the extra wait.** A line's crowding is its load over the riders its buses carry an hour, at the buses it runs now. Over 1, it waits its wait times a factor from `modes.bus.crowding` more, at every boarding, the first and a change, on the next pass: no more at 1, one more wait at 1.5, two and a half at twice and forty past ten times. Nobody is left at the stop and no trip fails. The busiest period sets one extra wait for the whole day, because the split is made once a day, so a line full only in the morning peak costs its midday riders the same.
+- **In state.** `lineCrowds`, last in state, holds each line's load, crowding, extra wait, buses and passes counted (snapshot version 67, protocol version 62). A line changed while the job ran keeps what it had.
+- **What it does in the commute town.** Four buses down the jammed avenue carry about a tenth of the riders who want them. The first landing gives the line an extra wait of over three hours; the riders halve and swing for a few days, then settle at about half, with the line still about five times full, because a car there costs more than three hours of waiting at its weight. Forty buses there clear the extra wait at the next landing and every rider comes back. On the quiet avenue with buses of five seats the line settles just over its capacity, its riders moving by under a twentieth a day. The scale cities' lines run at under a twentieth of their capacity. M6-21 sets the levels.
+
+#### Bus stations as built
+
+Bus stations came in #1079. Placing and drawing them is M6-24.
+
+- **A station is a building.** Each kind is in `busStations` in economy.json, beside the landmarks: a small station for 6 lines on a 4 by 4 lot and a large one for 12 on a 6 by 6 lot, each with a price, a floor space and an upkeep share, all placeholders. A station is a landmark's row in the building arrays with a station flag beside the landmark's, so everything that passes over a landmark passes over it. Unlike a landmark, a city may hold any number, and no unlock opens them. Its upkeep goes on the building upkeep line, and clearing it costs a landmark's clearing.
+- **Its stop.** `PlaceBusStation` puts it on a free lot beside a ground road of kind road, as a landmark is placed, with a stop of its own on that road at the middle of the lot's front. The stop is a row in the stops table, flagged as a station's and naming the building, so every line command and the job treat it as a stop. It may stand within 100 m of a kerb stop. `RemoveStop` refuses it; `BulldozeBusStation` or the bulldozer clears the station and its stop together, out of every line through it.
+- **It goes with its road, and does not come back.** Removing the road under a station removes the building with its lot, and its stop with it, as any building goes. Buildings never come back, so that change cannot be undone, which is not what the M6-23 issue asked: it asked for an undo that put the station back. Taken on 31 December 2026 to keep the rule; an undo for stations can be added later.
+- **The cap.** A kerb stop takes at most `stops.mostLines`, four, and a station its kind's lines. `CreateLine` and `SetLineStops` refuse a stop that has them all. A line keeps a stop it has, so a city saved with more lines at a stop keeps them.
+- **In the job.** A station is one stop, so changing lines inside one costs the next line's wait and no walk. People walk to a station from `modes.bus.stationAccessMetres`, 600 m, where a kerb stop draws from 400 m. A bus dwells and turns at a station's stop as at a kerb stop: the line paths already leave a terminus either way.
+- **In state.** The stops gain the building of each station's stop (snapshot version 68, protocol version 63).
+
+#### Pedestrians as built
+
+- **The question.** `zoneWalks` (protocol version 64) takes up to 64 traffic zones, a period and a count, and answers with that many picks of the people on foot on trips with an end in those zones: a commute there or back, a trip to the shops, or either of those by bus with the stops it boards at first and leaves at last. Each pick stands for the same number of people, so a zone is picked from in proportion to its trips. It reads the city as it is, writes nothing and draws no number from the sim's generator. It works out the split for the pairs asked about alone, since the whole trip table takes about 300 ms on the 500,000 city. Finding the bus from each home zone is most of what it costs, and people come to work in a busy zone from up to 800 of them. So it reads the commuters of the 75 home zones nearest in full, and of the rest an even sample of 75, counted up to all. Those on foot come from near and are right to about 1% each time. Those by bus are right on average, and one answer's total is typically 9 to 13% out, which moves how many people are drawn by a few. An answer takes 61 to 85 ms at the median on the 500,000 city, inside the 100 ms tick, and the slowest of 13 took up to 157 ms on the development container.
+- **The way.** The client finds it on its copy of the roads (`cars/walk-path.ts`): along one side of a road, round a junction's corner to the next road's near side, and over a road at a junction of three or more roads only, on the zebra where there is one. Round a dead end's end needs no crossing. No one walks beside a highway, a ramp or a tunnel, crosses a highway, or goes over to a roundabout's island. On a road with no sidewalk they walk 0.8 m past its edge. They pass between a bus shelter and the kerb.
+- **How many.** The people of a trip who are out walking at once are few: a village of 600 has one or two. So each preset draws that many several times over, 12 at Balanced and 24 at High, but never more than are on the trip in the period, no more than three of one pop, and at most 200 and 400 in view. Low draws none. They are drawn in the street band, within 350 m of the point the camera looks at, and wait for the first landing as the cars do.
+- **Where they are.** A new view fills with people anywhere along their ways. When the camera moves on a little, the people still in view stay and only the ground new to it fills. After that each comes out of a building or away from a stop in view, or in at the view's edge, as another arrives. Many walks start and end on a street of shops, so it is the busier: 50 seen there to 13 on a quiet street of houses in the test town.
+- **The figure** is 140 triangles in two poses, legs apart and legs together, in the theme's colours, two draw calls for everyone.
+- **Clicking one** opens the car's panel titled Pedestrian, with a row for how long the walk takes at the sim's walking speed. Follow, the route line and the pins work as for a car. A bus rider's walk ends at the stop, where the figure goes; following them onto the bus is M6-18.
 
 #### What the M6 spec decided and proposes
 
@@ -2667,7 +2698,7 @@ The bus joined the split in #1063.
 - **A line's path is found in the job** and lands with the traffic figures, so a new line carries riders from the next landing.
 - **A pop's commute stays its drive** for job matching, the residential bar and satisfaction. Shop sales count customers by every mode.
 - **Buses are open from the start**, with no milestone to unlock them, and a bus adds nothing to a road's volume.
-- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
+- **The assignment job's budget is the main risk.** It closed M5.7 near its 1,200 ms. The bus in the split (#1063) took the longest path about 14% higher on the scale city of 500,000 with 56 lines, and the project owner raised the budget to 1,350 ms, leaving the Low class about 1.8 times the development container's time where it had 2. Each issue that adds a search measures first, and the longer window under "Deeper traffic" is the fallback, taken only with the project owner's say.
 
 #### Issues
 
@@ -2679,13 +2710,13 @@ The bus joined the split in #1063.
 - [x] The line tool and the line panel
 - [ ] Mode choice in the trip table, with walking as the first new mode
 - [x] A line's path, its ride times and its wait, from the job
-- [ ] The bus in the split: the search over stops, riders by line and by stop
-- [ ] Capacity: a full line adds waiting
+- [x] The bus in the split: the search over stops, riders by line and by stop
+- [x] Capacity: a full line adds waiting
 - [ ] Cycling in the split, with riders by segment
 - [ ] Fares, operating cost and the fare control
 - [ ] Land value near a served stop
 - [ ] Buses drawn on their lines
-- [ ] Pedestrians at street zoom
+- [x] Pedestrians at street zoom
 - [ ] The cycling overlay and cyclists drawn
 - [ ] The transit overlay and the readouts of a stop and a line
 - [ ] Following a rider onto a bus and off
@@ -2693,7 +2724,7 @@ The bus joined the split in #1063.
 - [ ] Sound: buses and street life
 - [ ] Balance runs, sources, and M5's traffic checks done again
 - [ ] Walkthrough
-- [ ] Bus stations for 6 and 12 lines, and the cap on a kerb stop (M6-23, added on 30 December 2026)
+- [x] Bus stations for 6 and 12 lines, and the cap on a kerb stop (M6-23, added on 30 December 2026)
 - [ ] Bus stations placed, drawn and bulldozed (M6-24)
 - [x] A main road at a junction, which the other roads yield to (M6-25, added on 30 December 2026)
 

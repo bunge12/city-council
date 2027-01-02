@@ -21,6 +21,7 @@ import { createStops } from "./transit/stops";
 import { createLines } from "./transit/lines";
 import { LINE_OUTPUT_KEYS, createLinePaths, noLineOutput } from "./transit/line-paths";
 import { BUS_OUTPUT_KEYS, busOutputOf, createBusTrips } from "./transit/bus-trips";
+import { createLineCrowds } from "./transit/crowding";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -423,7 +424,25 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // in flight, whose output a save stores, found none: its lines land with
   // no riders and its trips by bus are none.
   65: (old) => ({ ...withoutKeys(old, ["busTrips"]), version: 66, jobs: jobsWithBusOutput(old["jobs"]), linePaths: linePathsWithRiders(old["linePaths"]), busTrips: createBusTrips() }),
+  // Version 67 (M6-10, #1064) fills a line: each line's crowding and the
+  // extra wait a full line gains, last. A city saved before has no full
+  // line until its first landing, and its jobs in flight need nothing: the
+  // landing works the crowding out from the riders their output holds.
+  66: (old) => ({ ...withoutKeys(old, ["lineCrowds"]), version: 67, lineCrowds: createLineCrowds() }),
+  // Version 68 (M6-23, #1079) adds bus stations: each stop names the
+  // building of the station it belongs to, NONE for a kerb stop. A city
+  // saved before holds none, so every stop it has is a kerb stop. A building
+  // row may now be a bus station, which no saved city holds.
+  67: (old) => ({ ...old, version: 68, stops: stopsWithBuildings(old["stops"]) }),
 };
+
+/** Version 67 stops, each a kerb stop with no building (M6-23). */
+function stopsWithBuildings(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const stops = value as { flags?: unknown };
+  const n = stops.flags instanceof Uint8Array ? stops.flags.length : 0;
+  return { ...withoutKeys(value, ["building"]), building: new Int32Array(n).fill(-1) };
+}
 
 /** Version 65 line figures with no riders on any hop or line (M6-09). */
 function linePathsWithRiders(value: unknown): unknown {

@@ -70,9 +70,11 @@ import { checkTravelBasis, checkTravelLast, checkTravelRebuild } from "./travel-
 import { checkUndoHistory, heldIds, type UndoRecord } from "./undo";
 import { checkCells } from "./zoning/cells";
 import { checkStops, heldStopIds, type StopState } from "./transit/stops";
+import { checkStations } from "./transit/stations";
 import { checkLines } from "./transit/lines";
 import { checkLinePaths } from "./transit/line-paths";
 import { checkBusTrips } from "./transit/bus-trips";
+import { checkLineCrowds } from "./transit/crowding";
 
 /** Newest version of the byte layout above this build reads. Bump on any change to it. */
 export const SNAPSHOT_FORMAT_VERSION = 3;
@@ -798,7 +800,7 @@ function missingRoadType(roads: RoadNetwork, plans: PlanState, undo: readonly Un
 
 /** Checks the decoded state has the current shape, so a bad save fails here and not later in play. */
 function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, header: SnapshotHeader): void {
-  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph, lastIndustry, stops, lines, linePaths, busTrips } = state;
+  const { tick, seed, rng, speed, pending, log, logOffset, roads, undo, connections, balance, cells, cellsReadyAt, cellReads, buildings, pops, centre, stats, travelReadyAt, demand, redevelopedToday, travelLast, budget, logSpent, expropriations, milestones, plans, jobs, traffic, travelBasis, travelStart, travelDirty, travelGraph, lastIndustry, stops, lines, linePaths, busTrips, lineCrowds } = state;
   if (!Number.isSafeInteger(tick) || (tick as number) < 0) throw corrupt("its tick is not a whole number");
   if (!isUint32(seed)) throw corrupt("its seed is not a 32-bit integer");
   if (tick !== header.tick || seed !== header.seed) throw corrupt("its header does not match its contents");
@@ -863,12 +865,16 @@ function checkState(state: Record<string, unknown>, pagedLog: unknown[] | null, 
   if (rebuildProblem !== null) throw corrupt(`its travel rebuild is malformed: ${rebuildProblem}`);
   const stopProblem = checkStops(stops, roads as RoadNetwork, heldStopIds({ undo: undo as UndoRecord[] }));
   if (stopProblem !== null) throw corrupt(`its bus stops are malformed: ${stopProblem}`);
+  const stationProblem = checkStations(stops as StopState, buildings as BuildingState);
+  if (stationProblem !== null) throw corrupt(`its bus stations are malformed: ${stationProblem}`);
   const lineProblem = checkLines(lines, stops as StopState);
   if (lineProblem !== null) throw corrupt(`its bus lines are malformed: ${lineProblem}`);
   const pathProblem = checkLinePaths(linePaths);
   if (pathProblem !== null) throw corrupt(`its bus lines' paths are malformed: ${pathProblem}`);
   const busProblem = checkBusTrips(busTrips);
   if (busProblem !== null) throw corrupt(`its trips by bus are malformed: ${busProblem}`);
+  const crowdProblem = checkLineCrowds(lineCrowds);
+  if (crowdProblem !== null) throw corrupt(`its bus lines' crowding is malformed: ${crowdProblem}`);
 }
 
 /**

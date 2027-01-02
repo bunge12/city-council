@@ -10,12 +10,15 @@
 //   between in the order a bus drives them. Riding a hop costs its morning
 //   ride time at the riding weight.
 // - Boarding a line costs half its wait at the waiting weight, the first
+//   time, and a full line's extra wait (crowding.ts, M6-10) whole, every
 //   time. Changing onto another costs the next line's whole wait, at a stop
 //   both lines call at, or after a walk at the walking weight to a stop
-//   within `modes.bus.transferMetres`. No station is needed. A trip rides
+//   within `modes.bus.transferMetres`. No station is needed; a bus station
+//   (M6-23) is one stop, so changing inside it costs no walk. A trip rides
 //   at most `mostChanges` + 1 lines.
 // - A traffic zone reaches the stops within `modes.bus.accessMetres` of its
-//   centre, on foot, in a straight line times the detour factor at walking
+//   centre, and the bus stations within `modes.bus.stationAccessMetres`
+//   (M6-23), on foot, in a straight line times the detour factor at walking
 //   speed and weight, at either end of the trip.
 //
 // The search (`BusSearch`) runs from one origin zone at a time, in rounds,
@@ -49,7 +52,7 @@ import { MORNING_PEAK, TRAFFIC_PERIODS } from "../traffic/traffic";
 import { TRAFFIC_ZONES, type TrafficZones } from "../traffic/zones";
 import type { JobData } from "../jobs/jobs";
 import type { LinePathState, LinesInput } from "./line-paths";
-import { STOP_IN_USE } from "./stops";
+import { STOP_IN_USE, STOP_STATION } from "./stops";
 
 const P = TRAFFIC_PERIODS;
 const ZONES = TRAFFIC_ZONES;
@@ -79,6 +82,8 @@ export interface BusNetwork {
   hopLine: Int32Array;
   hopStop: Int32Array;
   hopSeconds: Float64Array;
+  /** The stops some line calls at, ascending: the only ones a search reaches. */
+  served: Int32Array;
   /** By stop: the lines that call there, ascending. */
   stopLines: Rows;
   /** By stop: the stops within a walk to change lines, ascending, with the walk. */
@@ -122,7 +127,7 @@ function walkSeconds(metres: number): number {
  * zones. A line with no hop, or no bus, runs nowhere. Null where no line
  * runs, so a city with no bus pays nothing.
  */
-export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFlags" | "lineBuses">, paths: LinePathState, zones: TrafficZones): BusNetwork | null {
+export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFlags" | "lineBuses" | "lineExtraWait">, paths: LinePathState, zones: TrafficZones): BusNetwork | null {
   const M = modes();
   const W = M.perceivedWeight.values;
   const lines = paths.from.length;
@@ -157,10 +162,12 @@ export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFl
     for (let h = first; h < first + count; h++) trip += paths.hopTime[h * P + MORNING_PEAK] ?? 0;
     // The wait as the line panel reads it (`lineWait`), in whole seconds.
     const wait = Math.floor(trip / buses + 0.5);
+    // A full line's riders wait more at every boarding (M6-10, crowding.ts). An input from before version 67 has none.
+    const extra = line < (input.lineExtraWait?.length ?? 0) ? (input.lineExtraWait[line] ?? 0) : 0;
     hopFirst[line] = first;
     hopCount[line] = count;
-    halfWait[line] = (W.waiting * wait) / 2;
-    fullWait[line] = W.waiting * wait;
+    halfWait[line] = W.waiting * (wait / 2 + extra);
+    fullWait[line] = W.waiting * (wait + extra);
     for (let k = 0; k < count; k++) {
       const h = first + k;
       const stop = starts[k] ?? NONE;
@@ -177,7 +184,8 @@ export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFl
   const served: number[] = [];
   for (let s = 0; s < stops; s++) if (linesAt[s] !== undefined) served.push(s);
   const transferMetres = M.bus.transferMetres.value;
-  const accessMetres = M.bus.accessMetres.value;
+  const kerbMetres = M.bus.accessMetres.value;
+  const stationMetres = M.bus.stationAccessMetres.value;
   const walks: [number, number][][] = [];
   for (const a of served) {
     for (const b of served) {
@@ -196,6 +204,8 @@ export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFl
     const cx = zones.centreX[z] ?? 0;
     const cz = zones.centreZ[z] ?? 0;
     for (const s of served) {
+      // People walk further to a bus station than to a kerb stop (M6-23).
+      const accessMetres = ((input.stopFlags[s] ?? 0) & STOP_STATION) !== 0 ? stationMetres : kerbMetres;
       const dx = (input.stopX[s] ?? 0) - cx;
       const dz = (input.stopZ[s] ?? 0) - cz;
       if (dx > accessMetres || dx < -accessMetres || dz > accessMetres || dz < -accessMetres) continue;
@@ -215,6 +225,7 @@ export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFl
     hopLine,
     hopStop,
     hopSeconds,
+    served: Int32Array.from(served),
     stopLines: rowsOf(stops, linesAt),
     transfers: rowsOf(stops, walks),
     zoneStops: rowsOf(ZONES, zoneLists),
@@ -294,35 +305,34 @@ export class BusSearch {
     const S = net.stops;
     const { ready, readyFrom, arrive, arriveBoard, arriveLast, touchedSlots } = this;
     const access = net.zoneStops;
-    let marked: number[] = [];
+    const served = net.served;
+    const lineCount = net.hopFirst.length;
     for (let k = access.first[o] ?? 0; k < (access.first[o + 1] ?? 0); k++) {
       const s = access.id[k] ?? 0;
       ready[s] = access.seconds[k] ?? 0;
       readyFrom[s] = NONE;
       touchedSlots.push(s);
-      marked.push(s);
     }
-    if (marked.length === 0) return;
-    const reached: number[] = [];
-    const lines: number[] = [];
-    for (let k = 1; k <= this.rounds && marked.length > 0; k++) {
-      // The lines through a stop the last round reached, ascending.
-      this.mark++;
-      lines.length = 0;
-      for (const s of marked) {
-        for (let i = net.stopLines.first[s] ?? 0; i < (net.stopLines.first[s + 1] ?? 0); i++) {
-          const line = net.stopLines.id[i] ?? 0;
-          if (this.lineMark[line] === this.mark) continue;
-          this.lineMark[line] = this.mark;
-          lines.push(line);
-        }
-      }
-      lines.sort((a, b) => a - b);
+    if ((access.first[o] ?? 0) === (access.first[o + 1] ?? 0)) return;
+    // Each round scans the served stops in ascending order where a sort would order them: the same order, without the sort.
+    let rounds = 0;
+    for (let k = 1; k <= this.rounds; k++) {
       const before = (k - 1) * S;
       const here = k * S;
+      // The lines through a stop the last round reached, ascending.
+      this.mark++;
+      let any = false;
+      for (let j = 0; j < served.length; j++) {
+        const s = served[j] ?? 0;
+        if ((ready[before + s] ?? Infinity) === Infinity) continue;
+        any = true;
+        for (let i = net.stopLines.first[s] ?? 0; i < (net.stopLines.first[s + 1] ?? 0); i++) this.lineMark[net.stopLines.id[i] ?? 0] = this.mark;
+      }
+      if (!any) break;
+      rounds = k;
       const wait = k === 1 ? net.halfWait : net.fullWait;
-      const arrived: number[] = [];
-      for (const line of lines) {
+      for (let line = 0; line < lineCount; line++) {
+        if (this.lineMark[line] !== this.mark) continue;
         const first = net.hopFirst[line] ?? 0;
         const count = net.hopCount[line] ?? 0;
         const boardCost = wait[line] ?? 0;
@@ -338,7 +348,11 @@ export class BusSearch {
             board = h;
             ridden = 0;
           }
-          if (onboard === Infinity) continue;
+          // On the second lap a stop boards no cheaper than it did on the first: with no bus to ride on, the line is done.
+          if (onboard === Infinity) {
+            if (i >= count) break;
+            continue;
+          }
           // Never more than once round: `legHops` lists a leg's hops up to one circle.
           if (ridden === count) {
             onboard = Infinity;
@@ -350,50 +364,53 @@ export class BusSearch {
           const at = here + (net.hopStop[first + ((i + 1) % count)] ?? 0);
           if (onboard < (arrive[at] ?? Infinity)) {
             if ((arrive[at] ?? Infinity) === Infinity && (ready[at] ?? Infinity) === Infinity) touchedSlots.push(at);
-            if ((arrive[at] ?? Infinity) === Infinity) arrived.push(at - here);
             arrive[at] = onboard;
             arriveBoard[at] = board;
             arriveLast[at] = h;
           }
         }
       }
-      arrived.sort((a, b) => a - b);
-      for (const s of arrived) reached.push(s + here);
       if (k === this.rounds) break;
       // Ready for the next line: where the bus left them, then a walk to a stop near.
-      const next: number[] = [];
-      for (const s of arrived) {
-        ready[here + s] = arrive[here + s] ?? Infinity;
-        readyFrom[here + s] = s;
-        next.push(s);
-      }
-      for (const s of arrived) {
+      for (let j = 0; j < served.length; j++) {
+        const s = served[j] ?? 0;
         const base = arrive[here + s] ?? Infinity;
+        if (base === Infinity) continue;
+        ready[here + s] = base;
+        readyFrom[here + s] = s;
+      }
+      for (let j = 0; j < served.length; j++) {
+        const s = served[j] ?? 0;
+        const base = arrive[here + s] ?? Infinity;
+        if (base === Infinity) continue;
         for (let i = net.transfers.first[s] ?? 0; i < (net.transfers.first[s + 1] ?? 0); i++) {
           const t = net.transfers.id[i] ?? 0;
           const c = base + (net.transfers.seconds[i] ?? 0);
           const at = here + t;
           if (c < (ready[at] ?? Infinity)) {
-            if ((ready[at] ?? Infinity) === Infinity) {
-              if ((arrive[at] ?? Infinity) === Infinity) touchedSlots.push(at);
-              next.push(t);
-            }
+            if ((ready[at] ?? Infinity) === Infinity && (arrive[at] ?? Infinity) === Infinity) touchedSlots.push(at);
             ready[at] = c;
             readyFrom[at] = s;
           }
         }
       }
-      next.sort((a, b) => a - b);
-      marked = next;
     }
     // Each destination by the stop and round that reach it for least, the walk from the stop included; the lower stop, then round, on a tie.
-    reached.sort((a, b) => (a % S) - (b % S) || a - b);
+    // A stop's walks are the same whatever the round, so only its least arrival, the lowest round on a tie, can win a zone.
     const { cost, destStop, destRound, touchedZones } = this;
     const egress = net.stopZones;
-    for (const at of reached) {
-      const s = at % S;
-      const k = (at - s) / S;
-      const base = arrive[at] ?? Infinity;
+    for (let j = 0; j < served.length; j++) {
+      const s = served[j] ?? 0;
+      let base = Infinity;
+      let round = 0;
+      for (let k = 1; k <= rounds; k++) {
+        const c = arrive[k * S + s] ?? Infinity;
+        if (c < base) {
+          base = c;
+          round = k;
+        }
+      }
+      if (base === Infinity) continue;
       for (let i = egress.first[s] ?? 0; i < (egress.first[s + 1] ?? 0); i++) {
         const z = egress.id[i] ?? 0;
         if (z === o) continue;
@@ -402,10 +419,20 @@ export class BusSearch {
           if ((cost[z] ?? Infinity) === Infinity) touchedZones.push(z);
           cost[z] = c;
           destStop[z] = s;
-          destRound[z] = k;
+          destRound[z] = round;
         }
       }
     }
+  }
+
+  /** The zones the last search reached and their costs, `[zone, seconds, ...]`, to read back with `secondsTo` later (`keptCosts`). */
+  costsReached(): Float64Array {
+    const out = new Float64Array(2 * this.touchedZones.length);
+    this.touchedZones.forEach((z, i) => {
+      out[2 * i] = z;
+      out[2 * i + 1] = this.cost[z] ?? Infinity;
+    });
+    return out;
   }
 
   /** The least perceived seconds by bus from the last search's origin to zone `d`, Infinity where no bus reaches it. */
@@ -508,21 +535,23 @@ export function busRidersOf(search: BusSearch, tables: readonly ClassRows[], hop
   const cursor = new Int32Array(tables.length);
   for (let o = 0; o < ZONES; o++) {
     first[o] = to.length;
-    tables.forEach((t, i) => (cursor[i] = t.first[o] ?? 0));
+    for (let i = 0; i < tables.length; i++) cursor[i] = tables[i]?.first[o] ?? 0;
     // Merge the tables' rows by destination, ascending.
     for (;;) {
       let d = Infinity;
-      tables.forEach((t, i) => {
+      for (let i = 0; i < tables.length; i++) {
+        const t = tables[i] as ClassRows;
         if ((cursor[i] ?? 0) < (t.first[o + 1] ?? 0)) d = Math.min(d, t.to[cursor[i] ?? 0] ?? Infinity);
-      });
+      }
       if (d === Infinity) break;
       byPeriod.fill(0);
-      tables.forEach((t, i) => {
+      for (let i = 0; i < tables.length; i++) {
+        const t = tables[i] as ClassRows;
         const k = cursor[i] ?? 0;
-        if (k >= (t.first[o + 1] ?? 0) || t.to[k] !== d) return;
+        if (k >= (t.first[o + 1] ?? 0) || t.to[k] !== d) continue;
         for (let p = 0; p < P; p++) byPeriod[p] = (byPeriod[p] ?? 0) + (t.cars[k * P + p] ?? 0);
         cursor[i] = k + 1;
-      });
+      }
       let day = 0;
       for (let p = 0; p < P; p++) day += byPeriod[p] ?? 0;
       if (day <= 0) continue;

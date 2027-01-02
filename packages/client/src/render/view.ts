@@ -25,6 +25,7 @@ import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import { createBusLayer, type BusDraw } from "./bus-meshes";
 import { createCarLayer, type CarDraw } from "./car-meshes";
+import { createWalkerLayer, type WalkerDraw } from "./walker-meshes";
 import { createBuildingLayer, setBlockShade, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
 import { createCellLayer, type CellLayer, type CellSource, type CellStats } from "./cell-meshes";
 import type { CellColouring } from "./cell-geometry";
@@ -219,6 +220,10 @@ export interface View {
   setBuses(buses: readonly BusDraw[]): void;
   /** Buses and bars drawn in the last frame. */
   busCounts(): { buses: number; bars: number };
+  /** The people on the sidewalks (M6-15), in the street band and not in the underground view. Who they are and where comes from outside the renderer. */
+  setWalkers(walkers: readonly WalkerDraw[]): void;
+  /** People drawn in the last frame. */
+  walkerCount(): number;
   /**
    * Counts what the next frame of the animation loop draws (M5.5-01):
    * passes, full-screen passes, render target bytes, draw calls and
@@ -446,6 +451,8 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   const cars = createCarLayer(scene, NORTH_AMERICAN.carPaints);
   let carsShown = 0;
   const buses = createBusLayer(scene, NORTH_AMERICAN.bus);
+  const walkers = createWalkerLayer(scene, NORTH_AMERICAN.people);
+  let walkersShown = 0;
   // Drawn below CARS.highest, fading out above CARS.fadeFrom (#547).
   const carsVisible = (): boolean => height < CARS.highest && !underground;
   const carsOpacity = (): number => Math.min(1, Math.max(0, (CARS.highest - height) / (CARS.highest - CARS.fadeFrom)));
@@ -894,6 +901,13 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       buses.draw(list, underground || band === "city" ? "none" : band === "street" ? "bus" : "bar", camera, canvas.clientHeight);
     },
     busCounts: () => buses.counts(),
+    setWalkers(list) {
+      walkers.draw(band === "street" && !underground ? list : []);
+      // As the cars.
+      if (walkers.count() > 0 || walkersShown > 0) dirty = true;
+      walkersShown = walkers.count();
+    },
+    walkerCount: () => walkers.count(),
     frameFigures() {
       // The next frame of the loop, not one drawn beside it: a shadow map redraws once per frame of the loop, so a frame drawn out of it would leave its pass out.
       return new Promise<FrameFigures>((resolve) => {
