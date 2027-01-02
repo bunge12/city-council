@@ -12,6 +12,7 @@
 
 import {
   BadgeDollarSign,
+  Bike,
   Briefcase,
   Brush,
   Building,
@@ -85,6 +86,7 @@ export const OVERLAY_ICONS: Record<string, LucideIcon> = {
   budget: BadgeDollarSign,
   traffic: CarFront,
   transit: BusFront,
+  cycling: Bike,
 };
 
 export const ICONS = {

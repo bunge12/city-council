@@ -17,7 +17,7 @@
 // cells of one colour along a road.
 
 import { CELL_OPEN, DENSITY_NONE, LAND_VALUE_MAX, ZONE_NONE, ZONING_BALANCE, type ChunkCellShapes } from "@city-council/sim";
-import { BUDGET_SCALE, CELLS, LAND_VALUE_SCALE, type BudgetStop, type LandValueStop } from "./config";
+import { BUDGET_SCALE, CELLS, CYCLING_SCALE, LAND_VALUE_SCALE, type BudgetStop, type CyclingStop, type LandValueStop } from "./config";
 
 /** Typed arrays for one chunk's cells, ready for a BufferGeometry. Empty when no cell is drawn. */
 export interface CellArrays {
@@ -296,13 +296,19 @@ export function buildCityCells(
 
 /**
  * What the overlay colours cells by: what each is zoned for (M2-06), what
- * its land is worth (M3-18), or the net income a year of the block or open
- * ground it is in (M4-18). The cells and their quads are the same for
+ * its land is worth (M3-18), the net income a year of the block or open
+ * ground it is in (M4-18), or the bike trips of its traffic zone (M6-16). The cells and their quads are the same for
  * zoning and land value; only the colour each quad carries changes. The
- * budget colouring draws the cells under buildings too, so a built-up
- * block still shows its colour round its buildings.
+ * budget and cycling colourings draw the cells under buildings too
+ * (`drawsUnderBuildings`), so a built-up block still shows its colour round
+ * its buildings.
  */
-export type CellColouring = "zoning" | "landValue" | "budget";
+export type CellColouring = "zoning" | "landValue" | "budget" | "cycling";
+
+/** Whether `colouring` draws the cells under buildings too. */
+export function drawsUnderBuildings(colouring: CellColouring): boolean {
+  return colouring === "budget" || colouring === "cycling";
+}
 
 /** Steps on each arm of the budget scale: a cell's budget byte runs from 0, the largest loss, through `BUDGET_STEPS`, break-even, to twice it. */
 export const BUDGET_STEPS = 100;
@@ -345,6 +351,45 @@ const BUDGET_RGB = (() => {
 /** The r, g, b offset of budget byte `v` in `BUDGET_RGB`. */
 function budgetRgb(v: number): number {
   return Math.min(2 * BUDGET_STEPS, Math.max(0, Math.round(v))) * 3;
+}
+
+/** The cycling byte of the last stop on the cycling scale; 0 is a zone with no bike trips, and 1 to this run along the scale. */
+export const CYCLING_STEPS = 100;
+
+/** Where `trips` bike trips a day sit on the cycling scale, from 0, its first stop or fewer, to 1, its last or more, by their log. */
+export function cyclingPlace(trips: number, stops: readonly CyclingStop[] = CYCLING_SCALE.stops): number {
+  const least = stops[0]?.trips ?? 1;
+  const most = stops[stops.length - 1]?.trips ?? 1;
+  if (trips <= least) return 0;
+  return Math.min(1, Math.log(trips / least) / Math.log(most / least));
+}
+
+/** The cycling byte of a zone with `trips` bike trips a day, as the overlay's cells carry it. */
+export function cyclingByte(trips: number): number {
+  return trips > 0 ? 1 + Math.round(cyclingPlace(trips) * (CYCLING_STEPS - 1)) : 0;
+}
+
+/** The colour at place `at` on the cycling scale, as sRGB hex, mixed in a straight line between the stops either side. */
+export function cyclingColour(at: number): number {
+  return mixStops(
+    at,
+    CYCLING_SCALE.stops.map((s) => ({ value: cyclingPlace(s.trips), colour: s.colour })),
+  );
+}
+
+/** The cycling scale as r, g, b bytes, one entry per cycling byte, the grey of no trips first. */
+const CYCLING_RGB = (() => {
+  const out = new Uint8Array((CYCLING_STEPS + 1) * 3);
+  for (let v = 0; v <= CYCLING_STEPS; v++) {
+    const hex = v === 0 ? CYCLING_SCALE.none : cyclingColour((v - 1) / (CYCLING_STEPS - 1));
+    out.set([(hex >> 16) & 255, (hex >> 8) & 255, hex & 255], v * 3);
+  }
+  return out;
+})();
+
+/** The r, g, b offset of cycling byte `v` in `CYCLING_RGB`. */
+function cyclingRgb(v: number): number {
+  return Math.min(CYCLING_STEPS, Math.max(0, Math.round(v))) * 3;
 }
 
 /** The land value overlay's scale as r, g, b bytes, one entry per whole value from 0 to `LAND_VALUE_MAX`. */
@@ -398,8 +443,8 @@ function valueRgb(value: number): number {
  * and `cells` as `buildCellChunk` made them. By zoning, a cell takes its
  * zone's shade, filled, or the unzoned outline; by land value, every cell
  * is filled with the colour of `values[k]`, its value by the order of
- * `shapes`; by budget, likewise with `values[k]` its budget byte
- * (`budgetByte`). Returns the mean value of the cells drawn, or 0 for none, for
+ * `shapes`; by budget or cycling, likewise with `values[k]` its budget byte
+ * (`budgetByte`) or cycling byte (`cyclingByte`). Returns the mean value of the cells drawn, or 0 for none, for
  * the city band (`paintCity`).
  */
 export function paintCells(
@@ -428,6 +473,10 @@ export function paintCells(
       p = budgetRgb(values?.[k] ?? BUDGET_STEPS);
       filled = true;
       rgb = BUDGET_RGB;
+    } else if (colouring === "cycling") {
+      p = cyclingRgb(values?.[k] ?? 0);
+      filled = true;
+      rgb = CYCLING_RGB;
     } else {
       const slot = shapes.slots[k] ?? 0;
       const z = zone[slot] ?? ZONE_NONE;
@@ -451,8 +500,8 @@ export function paintCells(
  * Colours a chunk's city band runs again, in place: `run` as
  * `buildCityCells` made it. By zoning, each run takes its first cell's
  * zone shade; by land value, every run in the chunk takes the colour of
- * `mean`, one colour per chunk (M3-18); by budget, its first cell's budget
- * byte in `values` (M4-18).
+ * `mean`, one colour per chunk (M3-18); by budget or cycling, its first
+ * cell's byte in `values` (M4-18, M6-16).
  */
 export function paintCity(
   run: CityCellArrays,
@@ -474,6 +523,9 @@ export function paintCity(
       // Each run takes its first cell's budget byte: a run lies along one side of one road, so in one block.
       p = budgetRgb(values?.[run.firsts[r] ?? 0] ?? BUDGET_STEPS);
       rgb = BUDGET_RGB;
+    } else if (colouring === "cycling") {
+      p = cyclingRgb(values?.[run.firsts[r] ?? 0] ?? 0);
+      rgb = CYCLING_RGB;
     } else {
       const slot = shapes.slots[run.firsts[r] ?? 0] ?? 0;
       p = ((zone[slot] ?? 1) - 1) * densities * 3 + ((density[slot] ?? 1) - 1) * 3;
