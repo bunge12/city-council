@@ -431,10 +431,10 @@ export const BUS_SOUND = {
   fadeIn: 0.05,
   /** The brakes let go of their air, then the doors open. */
   hiss: {
-    tones: [{ wave: "sine", from: 120, to: 80, at: 0.95, length: 0.1, peak: 0.25 }],
+    tones: [{ wave: "sine", from: 120, to: 80, at: 1.25, length: 0.1, peak: 0.25 }],
     noise: [
-      { at: 0, length: 0.38, peak: 0.34, cutoff: 3800, q: 0.9 },
-      { at: 0.6, length: 0.3, peak: 0.16, cutoff: 2600, q: 1.4 },
+      { at: 0, length: 0.8, peak: 0.34, cutoff: 3800, q: 0.9 },
+      { at: 0.9, length: 0.6, peak: 0.18, cutoff: 2600, q: 1.4 },
     ],
   },
   /** The most hisses at once, and the fewest seconds between two, however many buses pull up. */
@@ -454,7 +454,7 @@ export const STREET_LIFE = {
   level: 0.6,
   fullPeople: 60,
   panSpread: 0.5,
-  gain: 0.6,
+  gain: 0.85,
   seed: 1076,
   /** The sound coming back off the buildings. */
   echoes: [
