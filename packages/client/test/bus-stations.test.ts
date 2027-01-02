@@ -4,6 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildingInfo, generateTerrain, linePathOf, type SimState } from "@city-council/sim";
 import { busId, createBuses, type Bus, type BusesView } from "../src/cars/buses";
+import { busesTouch } from "../src/cars/bus-spacing";
 import { assignBays, callId, stationSite, type StationSite } from "../src/cars/station-bays";
 import { placeLot, type Placement } from "../src/render/building-place";
 import { CARS } from "../src/render/config";
@@ -50,7 +51,7 @@ function inYard(stop: number, x: number, z: number): { x: number; z: number; pla
 
 /** Every frame of a line's first bus over `seconds`. */
 function follow(line: number, seconds: number): Bus[] {
-  const buses = createBuses({ state: () => town, terrain: () => terrain, stopAt: () => null, stationAt: (id) => siteOf(town, id) }, LENGTH);
+  const buses = createBuses({ state: () => town, terrain: () => terrain, stopAt: () => null, stationAt: (id) => siteOf(town, id) }, LENGTH, NORTH_AMERICAN.bus.width);
   for (let k = 0; k < 200; k++) buses.update(VIEW);
   const out: Bus[] = [];
   for (let t = 0; t < seconds; t += FRAME) {
@@ -174,7 +175,7 @@ describe("buses at a station", () => {
         send("CreateLine", { stops: [1, kerb, station] });
       },
     });
-    const buses = createBuses({ state: () => close, terrain: () => terrain, stopAt: () => null, stationAt: (id) => siteOf(close, id) }, LENGTH);
+    const buses = createBuses({ state: () => close, terrain: () => terrain, stopAt: () => null, stationAt: (id) => siteOf(close, id) }, LENGTH, NORTH_AMERICAN.bus.width);
     for (let k = 0; k < 200; k++) buses.update(VIEW);
     const was = new Map<number, Bus>();
     let worst = 0;
@@ -189,6 +190,36 @@ describe("buses at a station", () => {
     }
     expect(was.size).toBe(2);
     expect(worst).toBeLessThan(1.3);
+  });
+
+  it("keep clear of each other on the lots, at the bends and where lines turn round, and come and go the whole time (#1136)", () => {
+    const busy = busTown({
+      buses: [3, 3],
+      before(state, send) {
+        const [small, large] = [placeStation(state, send, "busStation6", X1 + 120, Z0 + 20), placeStation(state, send, "busStation12", X0 + 120, Z2 - 20)];
+        send("CreateLine", { stops: [0, small] });
+        send("CreateLine", { stops: [3, large] });
+        send("CreateLine", { stops: [large, 1, small] });
+        for (const line of [2, 3, 4]) send("SetLineBuses", { line, buses: 3 });
+      },
+    });
+    const size = { length: LENGTH, width: NORTH_AMERICAN.bus.width };
+    const buses = createBuses({ state: () => busy, terrain: () => terrain, stopAt: () => null, stationAt: (id) => siteOf(busy, id) }, size.length, size.width);
+    for (let k = 0; k < 200; k++) buses.update(VIEW);
+    const stood = new Map<number, number>();
+    const calls = new Map<number, number>();
+    for (let t = 0; t < 300; t += 0.1) {
+      buses.update({ ...VIEW, clock: 0.1 });
+      const list = buses.buses();
+      list.forEach((a, i) => {
+        for (const b of list.slice(0, i)) expect(busesTouch(a, b, size, -0.1), `${a.id} and ${b.id} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}, ${t.toFixed(1)} s`).toBe(false);
+        if (a.standing && !stood.has(a.id)) calls.set(a.id, (calls.get(a.id) ?? 0) + 1);
+        if (a.standing) stood.set(a.id, t);
+        else stood.delete(a.id);
+      });
+    }
+    expect(calls.size).toBe(15);
+    expect(Math.min(...calls.values())).toBeGreaterThan(1);
   });
 
   it("is no station for a stop at the kerb, and its door is on its own side of the road", () => {

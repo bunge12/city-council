@@ -24,7 +24,7 @@ beforeAll(() => {
 });
 
 function start(state: SimState = town, view: Partial<BusesView> = {}): { buses: Buses; go: (seconds: number) => void } {
-  const buses = createBuses({ state: () => state, terrain: () => terrain, stopAt: () => null }, LENGTH);
+  const buses = createBuses({ state: () => state, terrain: () => terrain, stopAt: () => null }, LENGTH, NORTH_AMERICAN.bus.width);
   const go = (seconds: number): void => buses.update({ ...VIEW, ...view, clock: seconds });
   // Paths are laid out within a few milliseconds of each frame.
   for (let k = 0; k < 200; k++) go(0);
@@ -122,7 +122,7 @@ describe("the buses of a line", () => {
 
   it("stays where it is when a landing changes the times or a bus is added, and evens out again as it drives", () => {
     let state = town;
-    const buses = createBuses({ state: () => state, terrain: () => terrain, stopAt: () => null }, LENGTH);
+    const buses = createBuses({ state: () => state, terrain: () => terrain, stopAt: () => null }, LENGTH, NORTH_AMERICAN.bus.width);
     const go = (clock: number) => buses.update({ ...VIEW, clock });
     for (let k = 0; k < 200; k++) go(0);
     for (let k = 0; k < 100; k++) go(FRAME);
@@ -170,7 +170,7 @@ describe("the buses of a line", () => {
 
   it("keeps every bus where it is, on its road, when a road is changed under the line or elsewhere", () => {
     let state = town;
-    const buses = createBuses({ state: () => state, terrain: () => terrain, stopAt: () => null }, LENGTH);
+    const buses = createBuses({ state: () => state, terrain: () => terrain, stopAt: () => null }, LENGTH, NORTH_AMERICAN.bus.width);
     const go = (clock: number) => buses.update({ ...VIEW, clock });
     for (let k = 0; k < 200; k++) go(0);
     const row = linePathOf(town, 0) ?? expect.fail("no path");

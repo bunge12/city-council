@@ -579,7 +579,13 @@ trafficCars.setPeriod(useUi.getState().trafficPeriod);
 /** The buses and bars the last frame drew, once the view is up. */
 let drawnBuses: () => { buses: number; bars: number } = () => ({ buses: 0, bars: 0 });
 // The buses on screen (M6-14): each line's, on the path its last landing gave it, in the same period. They send nothing either.
-const buses = createBuses({ state: () => mirror.state, terrain: () => shownTerrain, stopAt: (id) => stopDrawnAt(id), stationAt: (id) => stationAt(id) }, NORTH_AMERICAN.bus.length);
+const buses = createBuses({
+  state: () => mirror.state,
+  terrain: () => shownTerrain,
+  stopAt: (id) => stopDrawnAt(id),
+  stationAt: (id) => stationAt(id),
+  road: { cars: () => trafficCars.cars(), light: (node, seg, ahead) => trafficCars.light(node, seg, ahead), control: (node) => trafficCars.control(node), crossings: () => walkers.crossings() },
+}, NORTH_AMERICAN.bus.length, NORTH_AMERICAN.bus.width);
 buses.setPeriod(useUi.getState().trafficPeriod);
 walkers.setPeriod(useUi.getState().trafficPeriod);
 useUi.subscribe((now, before) => {
@@ -3229,7 +3235,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     movers.keep(panel.car && !panel.arrived ? panel.car.id : null);
     const wasFollowed = movers.followed();
     const target = rig.pose.target;
-    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen(), obstacles: buses.obstacles() });
+    trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen(), obstacles: buses.obstacles(), busJunctions: buses.junctions() });
     walkersFrame(seconds, moved);
     const arrived = trafficCars.takeArrived() ?? walkers.takeArrived();
     // The camera ends where the followed car stopped, unless the player panned it since the last frame.
