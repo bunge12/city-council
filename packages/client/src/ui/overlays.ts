@@ -5,12 +5,13 @@
 // player sees the cells a road would bring beside the ones already there,
 // and the landmark tool, so the cells a lot would take show (M4-17).
 // Only one overlay shows at a time. The traffic overlay (issue #482) colours
-// the roads, not the cells, so the cell meshes hide while it shows.
+// the roads, not the cells, so the cell meshes hide while it shows, and the
+// transit overlay (M6-17) draws the bus lines over them.
 
 import type { CellColouring } from "../render/cell-geometry";
 
 /** Every overlay: zoning, which comes with the zone, road and grid tools, and those in `OVERLAYS`. */
-export type OverlayId = "zoning" | "landValue" | "budget" | "traffic";
+export type OverlayId = "zoning" | "landValue" | "budget" | "traffic" | "transit";
 
 export interface OverlayEntry {
   id: Exclude<OverlayId, "zoning">;
@@ -46,6 +47,15 @@ export const OVERLAYS: readonly OverlayEntry[] = [
     code: "Digit7",
     key: "7",
     title: "Traffic (7): colour every road by how full it is in the period picked, and click one to see where its traffic comes from and goes to",
+    colouring: null,
+  },
+  {
+    id: "transit",
+    label: "Transit",
+    // Beside the stop tool's period and the line tool's comma.
+    code: "Slash",
+    key: "/",
+    title: "Transit (/): draw every bus line as wide as its riders in the period picked, with a disc on each stop for the people using it, and click one to read it",
     colouring: null,
   },
 ];

@@ -2602,7 +2602,7 @@ State and commands came in #1057. The tool, the drawing and the bulldozer came i
 - **Drawn.** A blue sign with a bus on it, and from Balanced up a shelter with a blue roof beside it, on the sidewalk to the right of the road as it was drawn. A two-way road has a matching sign on the other side. They show in the street and district bands, at a little over life size because the camera is never nearer than 60 m. All stops are two instanced meshes, one for signs and one for shelters.
 - **Where the pieces stand.** Each side slides up to 12 m along the road from the stop's own point to clear junctions, crossings, drives and street lights. Street trees and hydrants keep clear of them. This is only drawing: the stop's point in state does not move.
 - **The ground a stop serves.** With the stop tool on, the ground within 400 m of every stop is tinted blue with a line round the outside, and the ghost's own circle is drawn over it. With no tool on, a stop under the pointer shows its circle. Asked for by the project owner on 30 December 2026. The 400 m is a straight line, a quarter mile, the usual planning figure. Since M6-09 it is the sim's own `modes.bus.accessMetres`, the reach the bus search walks to a stop, and the circle takes its size from that.
-- **Reading one.** With no tool on, the pointer over a stop says the road it serves and its lines. Riders join in M6-17.
+- **Reading one.** With no tool on, the pointer over a stop says the road it serves, its lines, and how many people get on and off there a day (M6-17).
 
 #### A main road at a junction
 
@@ -2662,6 +2662,16 @@ Capacity came in #1064.
 - **Crowding and the extra wait.** A line's crowding is its load over the riders its buses carry an hour, at the buses it runs now. Over 1, it waits its wait times a factor from `modes.bus.crowding` more, at every boarding, the first and a change, on the next pass: no more at 1, one more wait at 1.5, two and a half at twice and forty past ten times. Nobody is left at the stop and no trip fails. The busiest period sets one extra wait for the whole day, because the split is made once a day, so a line full only in the morning peak costs its midday riders the same.
 - **In state.** `lineCrowds`, last in state, holds each line's load, crowding, extra wait, buses and passes counted (snapshot version 67, protocol version 62). A line changed while the job ran keeps what it had.
 - **What it does in the commute town.** Four buses down the jammed avenue carry about a tenth of the riders who want them. The first landing gives the line an extra wait of over three hours; the riders halve and swing for a few days, then settle at about half, with the line still about five times full, because a car there costs more than three hours of waiting at its weight. Forty buses there clear the extra wait at the next landing and every rider comes back. On the quiet avenue with buses of five seats the line settles just over its capacity, its riders moving by under a twentieth a day. The scale cities' lines run at under a twentieth of their capacity. M6-21 sets the levels.
+
+#### The transit overlay as built
+
+The overlay and the readouts came in #1071.
+
+- **Lines by their riders.** The slash key, beside the stop and line tools' keys, or Transit under Info views, draws every bus line along the path the sim landed for it, in its colour, out on one side of the road and back on the other. A hop's ribbon is as wide as the people riding it an hour in the period picked, by the square root, from 2.5 pixels with nobody to 18 at 5,000 an hour. It is an hour and not the whole period, so a six-hour midday does not look busier than a three-hour peak. The period picker is the traffic overlay's. Lines on one road lie side by side, always in the same order. Nothing narrows them, so a road that many busy lines share is drawn much wider than it is. The pointer on a line reads its riders an hour there.
+- **Stops by the people using them.** Each stop is a white disc whose area follows the people using it in a day, whatever period is picked: those getting on a first bus, those getting off a last one, and those changing lines there.
+- **A stop's panel.** A click on a disc opens it: the people getting on, getting off and changing in each period and all day, and each line that calls with its wait, and how much longer the wait is while the line is full. A click on one of its lines, or on a ribbon, opens that line in the line panel.
+- **The line panel** gives each line its riders a day and its fullest hop's riders an hour against what its buses carry. Over that it is marked "Full", with the extra wait and the note that the busiest period sets it for the whole day. The load is the sim's blended one, so it can differ from the ribbon's figure, which is the last landing's. How full a line is follows a bus bought or taken off at once, as its wait does. The riders change at the next landing.
+- **Between landings.** A line made or changed since the last landing has no ribbon and no figures until the next one, and a stop has none while no line with figures calls there.
 
 #### Bus stations as built
 
@@ -2729,7 +2739,7 @@ M6-12 (#1066) put the fare in state and the buses in the budget.
 - [ ] Buses drawn on their lines
 - [x] Pedestrians at street zoom
 - [ ] The cycling overlay and cyclists drawn
-- [ ] The transit overlay and the readouts of a stop and a line
+- [x] The transit overlay and the readouts of a stop and a line
 - [ ] Following a rider onto a bus and off
 - [ ] Mode share in the statistics panel
 - [ ] Sound: buses and street life

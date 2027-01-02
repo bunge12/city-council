@@ -2230,6 +2230,22 @@ export const BOTTLENECK_LOOK = { colour: 0xff4fd8, widthPx: 7, gapPx: 1, lift: 0
  */
 export const LINE_LOOK = { widthPx: 5, draftPx: 6, gapPx: 1, lift: 0.7, opacity: 0.92, step: 25, catchPx: 18, catchMetres: 20 } as const;
 
+/**
+ * The transit overlay (M6-17). A hop's ribbon runs from `minPx` wide with
+ * nobody on it to `maxPx` at `fullAt` riders an hour, by the square root, so
+ * both a quiet line and one that needs forty buses can be read; `gapPx`
+ * stands between the centre line and the first line on a road, and between
+ * one line and the next. A stop's disc runs from `minPx` to `maxPx` in
+ * radius at `fullAt` people a day the same way, so its area follows them. The legend
+ * draws `samples` of each. A click or the pointer takes what is within
+ * `catchPx` of it. Presentation only.
+ */
+export const TRANSIT_LOOK = {
+  ribbon: { minPx: 2.5, maxPx: 18, fullAt: 5000, gapPx: 1, lift: 0.65, step: 25, samples: [100, 1000, 5000] },
+  disc: { minPx: 3.5, maxPx: 17, fullAt: 20_000, rimPx: 1.5, fill: 0xffffff, rim: 0x1c2733, lift: 0.8, sides: 28, samples: [100, 2000, 20_000] },
+  catchPx: 4,
+} as const;
+
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {
   at: number;
