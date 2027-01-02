@@ -80,7 +80,7 @@ function spillStripes(): string {
  * The period picker (issue #482): the four periods of a game day, one
  * button each, the period shown pressed. The choice is the viewer's alone.
  */
-function PeriodPicker() {
+export function PeriodPicker() {
   const period = useUi((s) => s.trafficPeriod);
   return (
     <div className="period-picker" role="group" aria-label="Period">

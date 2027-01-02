@@ -28,7 +28,7 @@ import { CARS, GIVE_WAY, WALKERS, WALKER_COUNTS, type Preset } from "../render/c
 import { junctionAt, liveRoadSegment, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import type { WalkerDraw } from "../render/walker-meshes";
 import type { ReadonlyDeep } from "../protocol/mirror";
-import { walkOn, type FootCrossing } from "./give-way";
+import { walkOn, type BusOnWay, type FootCrossing } from "./give-way";
 import { generator } from "./pick";
 import { frontageOf, periodSeconds, segShape, type Car } from "./traffic-cars";
 import { WALKING_SPEED, WalkFinder, roughlyAt, walkPath, walkable, type Narrow, type WalkEnd, type WalkRoute } from "./walk-path";
@@ -59,6 +59,8 @@ export interface WalkersHost {
   stopsOn(seg: number): readonly StopSpot[];
   /** The cars on screen, which people give way to (#1119). None if left out. */
   cars?(): readonly Car[];
+  /** The ways of the buses on screen, which wait for nobody. */
+  buses?(): readonly BusOnWay[];
   /** The light a road has at a junction `ahead` seconds from now, or null where there are none. */
   light?(node: number, seg: number, ahead: number): "green" | "amber" | "red" | null;
 }
@@ -503,7 +505,7 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       // Until the new view is asked about, the last one's people are kept, in case the camera goes back to it.
       const near = (w: Walker, at: { x: number; z: number } | null): boolean => at !== null && Math.hypot(w.at.x - at.x, w.at.z - at.z) <= out;
       const shown = most > 0 && zoomBand(view.height) === "street";
-      if (view.running && moved > 0) crossings = walkOn(list, moved, { cars: host.cars?.() ?? [], light: host.light, keyOf: crossingKey });
+      if (view.running && moved > 0) crossings = walkOn(list, moved, { cars: host.cars?.() ?? [], buses: host.buses?.() ?? [], light: host.light, keyOf: crossingKey });
       list = list.filter((w) => {
         placeAt(w.path, w.seconds, w.at);
         if (w.seconds >= w.path.duration) {

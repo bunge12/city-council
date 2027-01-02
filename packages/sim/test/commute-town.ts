@@ -10,7 +10,6 @@
 // people the room holds, and job matching runs over whole days of slices,
 // as the scale cities are filled (scale.ts). Then the city runs as any does.
 
-import { expect } from "vitest";
 import { TIME_BALANCE, createState, step, submit, type SimState } from "../src/index";
 import { growOne } from "../src/buildings/grower";
 import { buildingCount } from "../src/buildings/buildings";
@@ -47,7 +46,7 @@ export function send(state: SimState, type: string, payload: unknown): void {
   if (!result.ok) throw new Error(`${type} refused: ${result.reason}`);
   step(state);
   while (state.pending.length > 0) step(state);
-  expect(state.log.at(-1)?.seq, `${type} should apply`).toBe(command.seq);
+  if (state.log.at(-1)?.seq !== command.seq) throw new Error(`${type} did not apply`);
 }
 
 function grid(state: SimState, x: number, z: number, along: number, across: number): void {
@@ -92,7 +91,7 @@ export function commuteTown(density = 3): SimState {
   while (!cellsSettled(state)) step(state);
   // Zone numbers: 1 residential, 2 commercial, 3 office.
   for (const z of [1, 3, 2]) while (growOne(state, z) >= 0);
-  expect(buildingCount(state.buildings)).toBeGreaterThan(50);
+  if (buildingCount(state.buildings) <= 50) throw new Error("the commute town did not fill");
   state.centre = { ...findCentre(state), due: nextMonth(state.tick) };
   state.pops.owed = 1_000_000;
   arrive(state);

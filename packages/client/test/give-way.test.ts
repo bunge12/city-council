@@ -2,7 +2,7 @@
 // walks through a car, and neither side waits for good.
 import { beforeAll, describe, expect, it } from "vitest";
 import { createBareState, creditMilestones, fundCity, generateTerrain, heightAt, step, submit, type SimState, type Terrain } from "@city-council/sim";
-import { stopForPeople, walkOn, type FootCrossing, type OnWalk } from "../src/cars/give-way";
+import { stopForPeople, walkOn, type BusOnWay, type FootCrossing, type OnWalk } from "../src/cars/give-way";
 import { generator } from "../src/cars/pick";
 import { freshJunctionFields, halfLength, holdAtJunctions, junctionControl, keepGaps, lightAt, type Car, type JunctionControl } from "../src/cars/traffic-cars";
 import { WalkFinder, WALKING_SPEED, walkPath, type Side, type WalkEnd } from "../src/cars/walk-path";
@@ -160,6 +160,48 @@ describe("people and cars", () => {
         expect(went, `${speed} m/s from ${back} m`).toBeGreaterThan(0);
         expect(went, `${speed} m/s from ${back} m`).toBeLessThan(20);
       }
+    }
+  });
+
+  it("leave a bus's lane to it, straight on and turning, since it waits for nobody", () => {
+    for (const type of ["street", "avenue", "largeAvenue"]) {
+      const j = junctionOf(type);
+      const random = generator(9);
+      const half = 6;
+      let buses: BusOnWay[] = [];
+      let people: OnWalk[] = [];
+      const at = place();
+      const bus = place();
+      let [crossed, closest] = [0, Infinity];
+      const dt = 1 / 15;
+      for (let n = 0; n < 15 * 240; n++) {
+        if (n % 120 === 0) {
+          const from = Math.floor(random() * 4);
+          buses.push({ path: j.drive(from, (from + 1 + Math.floor(random() * 3)) % 4, 12 + random() * 8, 0), seconds: 0, pace: 1, half });
+        }
+        if (random() < dt) {
+          const path = j.over(Math.floor(random() * 4), random() < 0.5 ? 1 : -1, random());
+          people.push({ id: n, path, seconds: secondsAt(path, (path.crossings[0]?.entry ?? 0) - 15), pace: 0.85 + random() * 0.3, waiting: -1, stands: false });
+        }
+        for (const b of buses) b.seconds += dt;
+        buses = buses.filter((b) => b.seconds < b.path.duration);
+        walkOn(people, dt, { cars: [], buses, keyOf });
+        for (const p of people) {
+          const c = p.path.crossings[0];
+          const d = distanceAt(p.path, p.seconds);
+          if (!c || d < c.entry || d > c.exit) continue;
+          placeAt(p.path, p.seconds, at);
+          for (const b of buses) {
+            placeAt(b.path, b.seconds, bus);
+            const [dx, dz] = [at.x - bus.x, at.z - bus.z];
+            closest = Math.min(closest, Math.max(Math.abs(dx * Math.cos(bus.heading) + dz * Math.sin(bus.heading)) - half, Math.abs(dz * Math.cos(bus.heading) - dx * Math.sin(bus.heading)) - 1.3));
+          }
+        }
+        crossed += people.filter((p) => distanceAt(p.path, p.seconds) > (p.path.crossings[0]?.exit ?? 0) + 2).length;
+        people = people.filter((p) => distanceAt(p.path, p.seconds) <= (p.path.crossings[0]?.exit ?? 0) + 2);
+      }
+      expect(closest, type).toBeGreaterThan(0);
+      expect(crossed, type).toBeGreaterThan(120);
     }
   });
 

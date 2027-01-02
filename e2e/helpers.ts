@@ -490,7 +490,7 @@ export async function settingsButton(page: Page, name: "City" | "Log" | "Debug")
  * Overlay `id`'s button, with the list under Info views open so it can be
  * clicked (#669): a pick shuts the list again.
  */
-export async function overlayButton(page: Page, id: "landValue" | "budget" | "traffic"): Promise<Locator> {
+export async function overlayButton(page: Page, id: "landValue" | "budget" | "traffic" | "transit"): Promise<Locator> {
   const info = page.locator("#info-views");
   if ((await info.getAttribute("aria-expanded")) !== "true") await info.click();
   return page.locator(`#overlay-${id}`);

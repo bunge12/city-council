@@ -13,6 +13,8 @@
 //   At a junction with lights they also wait until the road they cross has
 //   red, for long enough to get over.
 // - Someone part way over stops short of a lane a car is driving through.
+// - A bus waits for nobody (cars/buses.ts), so people let it by: no one steps
+//   out who would meet it in its lane, whatever the light shows.
 
 import { distanceAt, placeAt, secondsAt, speedAt, type CarPath, type CarPlace, type Crossing } from "../render/car-path";
 import { CARS, GIVE_WAY, WALKERS } from "../render/config";
@@ -40,6 +42,21 @@ export interface FootCrossing {
   asking: boolean;
 }
 
+/** A bus's way: its path, how far along it the bus is in the path's seconds, how many of those it drives in a real one, and half its length. */
+export interface BusOnWay {
+  path: CarPath;
+  seconds: number;
+  pace: number;
+  half: number;
+}
+
+/** When a bus is on a crossing: real seconds from now until its front reaches the line and its back leaves it, and where along the line. */
+interface BusMeeting {
+  from: number;
+  to: number;
+  p: number;
+}
+
 /** Where a car's path runs over a crossing. */
 interface Meeting {
   /** Metres from the car's front to the crossing's line, below 0 once the front is over it. */
@@ -51,6 +68,9 @@ interface Meeting {
   /** Metres along the car's path of the line. */
   at: number;
 }
+
+/** Metres a second people are drawn walking at, before their own pace. */
+const PACE = WALKING_SPEED * WALKERS.timeScale;
 
 /** A car with what the rules ask of it again and again, worked out once a frame. */
 interface Moving {
@@ -175,6 +195,30 @@ function meetingsOn(c: FootCrossing, traffic: Traffic): (Moving & Meeting)[] {
   return out;
 }
 
+/** The buses still to pass over `c` on their way to their next stops. */
+function busesOver(c: FootCrossing, buses: readonly BusOnWay[]): BusMeeting[] {
+  const out: BusMeeting[] = [];
+  for (const { path, seconds, pace, half } of buses) {
+    const d = distanceAt(path, seconds);
+    const m = lineMet(path, c, d - half - GIVE_WAY.clear, d + half + GIVE_WAY.busAhead);
+    if (!m) continue;
+    const after = (metres: number): number => (secondsAt(path, metres) - seconds) / pace;
+    // One that stops with its back over the line stands there.
+    out.push({ from: after(m.at - half - GIVE_WAY.clear), to: m.at + half > path.length ? Infinity : after(m.at + half + GIVE_WAY.clear), p: m.p });
+  }
+  return out;
+}
+
+/** Whether nobody who steps out now would be in a bus's lane as it passes, however fast they walk. */
+function busesLet(near: readonly BusMeeting[], length: number, dir: 1 | -1): boolean {
+  return near.every((m) => {
+    const lane = dir > 0 ? m.p : length - m.p;
+    const enters = (lane - GIVE_WAY.lane) / (PACE * (1 + WALKERS.paceSpread));
+    const leaves = (lane + GIVE_WAY.lane + GIVE_WAY.spacing * GIVE_WAY.deep) / (PACE * (1 - WALKERS.paceSpread));
+    return m.from > leaves + GIVE_WAY.busRoom || m.to < enters;
+  });
+}
+
 /** Metres a car needs to stop for someone who steps out now, without braking as hard as it can, and for the frame it takes to see them. */
 function roomFor({ v, stopping }: Moving): number {
   return stopping / GIVE_WAY.gentle + v * (CARS.mostSecondsPerFrame + 0.1) + (v > 0.3 ? 1 : 0) + GIVE_WAY.clear;
@@ -187,12 +231,19 @@ function mayStep(near: readonly (Moving & Meeting)[], traffic: Traffic): boolean
 
 /**
  * How far someone at `q`, walking `dir`, may go on toward `next`: up to the
- * lane of a car on the crossing or too near to stop, if they are not in it yet.
+ * lane of a car on the crossing or too near to stop, or of a bus about to
+ * pass, if they are not in it yet.
  */
-function goOn(near: readonly (Moving & Meeting)[], q: number, dir: 1 | -1, next: number): number {
+function goOn(near: readonly (Moving & Meeting)[], buses: readonly BusMeeting[], q: number, dir: 1 | -1, next: number): number {
   let to = next;
   for (const m of near) {
     if (m.nose >= m.stopping + GIVE_WAY.clear) continue;
+    const edge = m.p - dir * GIVE_WAY.lane;
+    if ((edge - q) * dir >= 0 && (to - edge) * dir > 0) to = edge;
+  }
+  for (const m of buses) {
+    // Time to get through its lane before it comes, or it has gone by.
+    if (m.to <= 0 || m.from > (2 * GIVE_WAY.lane) / (PACE * (1 - WALKERS.paceSpread)) + GIVE_WAY.busRoom) continue;
     const edge = m.p - dir * GIVE_WAY.lane;
     if ((edge - q) * dir >= 0 && (to - edge) * dir > 0) to = edge;
   }
@@ -221,6 +272,7 @@ export interface OnWalk {
 
 export interface Around {
   cars: readonly Car[];
+  buses?: readonly BusOnWay[];
   /** The light road `seg` has at `node`, `ahead` real seconds from now, or null where there are none that change. */
   light?: ((node: number, seg: number, ahead: number) => "green" | "amber" | "red" | null) | undefined;
   /** One number for each road and end crossed, whichever way it is walked. */
@@ -232,9 +284,8 @@ export interface Around {
  * and giving way to the cars as they cross. Returns the roads being crossed
  * or waited at, which the cars stop for on their next frame.
  */
-export function walkOn(list: readonly OnWalk[], moved: number, { cars, light, keyOf }: Around): Map<number, FootCrossing> {
+export function walkOn(list: readonly OnWalk[], moved: number, { cars, buses = [], light, keyOf }: Around): Map<number, FootCrossing> {
   const traffic = trafficOf(cars);
-  const metresPerSecond = WALKING_SPEED * WALKERS.timeScale;
   const spot: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
   const now = new Map<number, FootCrossing>();
   /** Whether the cars and the light let someone step out, by crossing and the way it is walked. */
@@ -246,6 +297,12 @@ export function walkOn(list: readonly OnWalk[], moved: number, { cars, light, ke
     let near = meetings.get(line);
     if (!near) meetings.set(line, (near = meetingsOn(line, traffic)));
     return near;
+  };
+  const passing = new Map<FootCrossing, BusMeeting[]>();
+  const busesAt = (line: FootCrossing): BusMeeting[] => {
+    let over = passing.get(line);
+    if (!over) passing.set(line, (over = busesOver(line, buses)));
+    return over;
   };
   const around = list.map((w) => {
     const d = distanceAt(w.path, w.seconds);
@@ -268,7 +325,7 @@ export function walkOn(list: readonly OnWalk[], moved: number, { cars, light, ke
   });
   list.forEach((w, i) => {
     const a = around[i];
-    const step = moved * w.pace * metresPerSecond;
+    const step = moved * w.pace * PACE;
     w.stands = false;
     if (!a) {
       w.waiting = -1;
@@ -281,7 +338,7 @@ export function walkOn(list: readonly OnWalk[], moved: number, { cars, light, ke
     if (d >= c.entry) {
       w.waiting = -1;
       const q1 = q(Math.min(to, c.exit));
-      const go = goOn(nearOf(line), q(d), dir, q1);
+      const go = goOn(nearOf(line), busesAt(line), q(d), dir, q1);
       if (go !== q1) {
         to = c.entry + (dir > 0 ? go : line.length - go);
         w.stands = to - d < step / 2;
@@ -298,9 +355,9 @@ export function walkOn(list: readonly OnWalk[], moved: number, { cars, light, ke
       if (to >= kerb - place * GIVE_WAY.spacing) {
         let may = lets.get(way);
         if (!may) {
-          const takes = line.length / (metresPerSecond * (1 - WALKERS.paceSpread));
+          const takes = line.length / (PACE * (1 - WALKERS.paceSpread));
           const onRed = lightLets((s) => light?.(c.node, c.from, s) ?? null, takes);
-          may = { light: onRed, cars: onRed && mayStep(nearOf(line), traffic) };
+          may = { light: onRed, cars: onRed && busesLet(busesAt(line), line.length, dir) && mayStep(nearOf(line), traffic) };
           lets.set(way, may);
         }
         if (may.light && may.cars) w.waiting = -1;

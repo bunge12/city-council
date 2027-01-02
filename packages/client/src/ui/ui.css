@@ -3047,6 +3047,122 @@ kbd {
   color: var(--bad);
 }
 
+/* The people a line carries, and what its riders wait while it is full (M6-17). */
+.line-use,
+.line-crowd {
+  grid-column: 2;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+
+.line-crowd {
+  color: var(--warn-ink);
+}
+
+.line-full {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-weight: var(--weight-strong);
+}
+
+/* The transit overlay (M6-17). */
+.transit-legend h3 {
+  margin: 8px 0 2px;
+  font-size: var(--text-sm);
+}
+
+.transit-samples {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.transit-samples li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ribbon-sample {
+  width: 22px;
+  background: var(--ink);
+}
+
+.disc-sample {
+  box-sizing: border-box;
+  border-style: solid;
+  border-radius: 50%;
+}
+
+.transit-readout .what {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stop-readout .riders,
+.transit-readout .detail {
+  font-variant-numeric: tabular-nums;
+}
+
+#ui .stop-panel .figures th,
+#ui .stop-panel .figures td {
+  text-align: right;
+}
+
+#ui .stop-panel .figures tbody th {
+  text-align: left;
+}
+
+.stop-panel .figures .shown td,
+.stop-panel .figures .total td {
+  font-weight: var(--weight-strong);
+}
+
+.stop-panel .figures .total th,
+.stop-panel .figures .total td {
+  border-top: 1px solid var(--line);
+}
+
+.stop-lines {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stop-lines li {
+  align-items: center;
+  margin-top: 4px;
+}
+
+#ui .stop-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stop-wait {
+  color: var(--ink-soft);
+  text-align: right;
+}
+
+.stop-wait .line-full {
+  margin-left: 6px;
+}
+
 .line-detail {
   padding: 4px 4px 10px;
 }
@@ -3198,4 +3314,11 @@ kbd {
 
 .line-tool-readout .detail {
   color: var(--ink-soft);
+}
+
+/* The bus card (M6-14): its line's colour beside the line's name. */
+#bus-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
