@@ -146,6 +146,22 @@ export function taxRateOfSlider(value: number): number {
   return rate === 0 ? 0 : rate;
 }
 
+/** The step of the fare slider, cents: a quarter, which the default and the top of the range in economy.json lie on. */
+export const FARE_STEP = 25;
+
+/** The fare slider: its range from economy.json, whole cents, and what it does. */
+export const FARE_SLIDER = {
+  label: "Bus fare",
+  min: 0,
+  max: ECONOMY.transit.maxFareCents,
+  note: "What a rider pays for a trip, however many buses it takes. Higher takes more from each rider and sends some back to their cars, those with the least money first.",
+} as const;
+
+/** A fare in cents as the panels write it: 250 as "$2.50", and 0 as "Free". */
+export function formatFare(cents: number): string {
+  return cents === 0 ? "Free" : `$${(cents / 100).toFixed(2)}`;
+}
+
 const TAX_NOTES: Record<EconomySlider, string> = {
   residential: "A yearly share of each home's value, mixed buildings' homes too. Higher pulls residential demand and residents' satisfaction down.",
   commercial: "A share of shops' sales, mixed buildings' shops too. Higher pulls commercial demand down.",
