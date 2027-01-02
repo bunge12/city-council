@@ -71,4 +71,25 @@ describe("the ground bus stops serve", () => {
     const spread = Array.from({ length: 1024 }, (_, k) => ({ x: (k % 32) * 256, z: Math.floor(k / 32) * 256 }));
     expect(buildStopAreas(stopAreas(spread, R), () => 0).fill.length / 3).toBeLessThan(120_000);
   });
+
+  it("reaches further round a bus station (M6-24), and parts from a stop's where the two circles cross", () => {
+    const far = 600;
+    const [alone] = stopAreas([{ x: 0, z: 0, station: true }], R, undefined, far);
+    expect(alone?.corners.every((c) => Math.abs(Math.hypot(c.x, c.z) - far) < 1e-6)).toBe(true);
+    const d = 700;
+    const pair = stopAreas([{ x: 0, z: 0, station: true }, { x: d, z: 0 }], R, undefined, far);
+    const line = (d * d + far * far - R * R) / (2 * d);
+    expect(pair[0]?.corners.every((c) => c.x <= line + 1e-6)).toBe(true);
+    expect(pair[1]?.corners.every((c) => c.x >= line - 1e-6)).toBe(true);
+    // A stop well inside a station's reach keeps only the ground past the line, and is drawn on its own side of it.
+    const near = stopAreas([{ x: 0, z: 0, station: true }, { x: 150, z: 0 }], R, undefined, far);
+    expect(near).toHaveLength(1);
+    const beside = stopAreas([{ x: 0, z: 0, station: true }, { x: 260, z: 0 }], R, undefined, far);
+    const cut = (260 * 260 + far * far - R * R) / 520;
+    expect(beside).toHaveLength(2);
+    const drawn = buildStopAreas(beside.slice(1), () => 0);
+    for (const k of drawn.fill) expect(drawn.positions[k * 3]).toBeGreaterThanOrEqual(cut - 1e-3);
+    // At one point the station has it, whichever came first.
+    expect(stopAreas([{ x: 5, z: 5 }, { x: 5, z: 5, station: true }], R, undefined, far).map(size)[0]).toBeGreaterThan(CIRCLE * 2);
+  });
 });

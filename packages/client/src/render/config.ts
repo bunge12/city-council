@@ -1668,6 +1668,8 @@ export const BUSES = {
   radiusPerHeight: 3,
   /** Most milliseconds a frame lays out paths for, past its first. */
   layoutBudgetMs: 3,
+  /** On a bus station's lot (M6-24): real metres a second it drives at, and metres from a corner it starts and ends its turn. */
+  yard: { speed: 8, round: 6.5 },
   /** The bar a bus is in the district band: its length, width and dark edge in CSS pixels, never shorter than a bus. */
   bar: { long: 15, wide: 6, edge: 1.5, edgeColour: 0x14191f, lift: 1 },
   /** The pointer picks a bus this share of its distance from the camera past its own size, and a bar within `pickPixels`. */
@@ -2319,6 +2321,15 @@ export const TRANSIT_LOOK = {
   catchPx: 4,
 } as const;
 
+/**
+ * Each way to travel's colour, as sRGB hex, wherever a picture or a graph
+ * tells them apart (M6-19): the statistics panel's graph, and the cycling
+ * overlay's hue (M6-16). The bus is red and the bike green, as their lanes
+ * are (`ROADS.strips`). Checked with the dataviz validator on the panel's
+ * dark surface, every pair against every other.
+ */
+export const MODE_COLOURS = { driving: 0x3987e5, bus: 0xd1443a, cycling: 0x35b07c, walking: 0xc79410 } as const;
+
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {
   at: number;
@@ -2347,6 +2358,36 @@ export const BUDGET_SCALE = {
     { at: 0.5, colour: 0x4b8ee6 },
     { at: 1, colour: 0x1a4f9c },
   ] as readonly BudgetStop[],
+} as const;
+
+/** One stop on the cycling overlay's scale: the colour, as sRGB hex, of a zone with `trips` bike trips a day. */
+export interface CyclingStop {
+  trips: number;
+  colour: number;
+}
+
+/**
+ * The cycling overlay's colours (M6-16). `stops` is one sequential scale,
+ * green as the bike lanes are, light for a traffic zone with one bike trip
+ * a day and dark for one with 10,000 or more, placed by the log of the
+ * trips: half the zones of a scale city have under 20 and the busiest about
+ * 1,000. A zone nobody rides from or to takes `none`, a grey. The roads
+ * with a bike lane are drawn over it in `lanes`, two steps of blue, the
+ * protected lane darker, and every other road keeps its own colour, so the
+ * lane network shows where it stops. Checked with the dataviz skill's
+ * palette validator: each ramp keeps one hue and darkens at every step, and
+ * the blues are apart from the green for colour-blind players. Presentation only, so not balance data.
+ */
+export const CYCLING_SCALE = {
+  none: 0xdedede,
+  stops: [
+    { trips: 1, colour: 0xc9eed9 },
+    { trips: 10, colour: 0x8fd9b3 },
+    { trips: 100, colour: 0x35b07c },
+    { trips: 1_000, colour: 0x1c7a55 },
+    { trips: 10_000, colour: 0x0c4a34 },
+  ] as readonly CyclingStop[],
+  lanes: { painted: 0x8fb3ff, protected: 0x2446c8 },
 } as const;
 
 /**
@@ -2460,6 +2501,8 @@ export const BUILDINGS = {
    * civic when every building is a block of its zone's colour.
    */
   landmarkFlat: 0xc0583f,
+  /** The bus stations' (M6-24), the blue of a bus stop's sign. */
+  stationFlat: 0x1b5fae,
 } as const;
 
 /**

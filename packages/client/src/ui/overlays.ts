@@ -3,15 +3,16 @@
 // Zoning is an overlay too, but it is not in the list: the zone tool turns
 // it on and off with itself, and so do the road and grid tools, so the
 // player sees the cells a road would bring beside the ones already there,
-// and the landmark tool, so the cells a lot would take show (M4-17).
+// and the landmark and bus station tools, so the cells a lot would take show (M4-17, M6-24).
 // Only one overlay shows at a time. The traffic overlay (issue #482) colours
 // the roads, not the cells, so the cell meshes hide while it shows, and the
-// transit overlay (M6-17) draws the bus lines over them.
+// transit overlay (M6-17) draws the bus lines over them. The cycling overlay
+// (M6-16) colours the cells by zone and the roads that have bike lanes.
 
 import type { CellColouring } from "../render/cell-geometry";
 
 /** Every overlay: zoning, which comes with the zone, road and grid tools, and those in `OVERLAYS`. */
-export type OverlayId = "zoning" | "landValue" | "budget" | "traffic" | "transit";
+export type OverlayId = "zoning" | "landValue" | "budget" | "traffic" | "transit" | "cycling";
 
 export interface OverlayEntry {
   id: Exclude<OverlayId, "zoning">;
@@ -58,6 +59,15 @@ export const OVERLAYS: readonly OverlayEntry[] = [
     title: "Transit (/): draw every bus line as wide as its riders in the period picked, with a disc on each stop for the people using it, and click one to read it",
     colouring: null,
   },
+  {
+    id: "cycling",
+    label: "Cycling",
+    // Over the stop tool's period and transit's slash.
+    code: "Semicolon",
+    key: ";",
+    title: "Cycling (;): colour each 250 m square by its bike trips a day and light up the roads that have bike lanes, and point at one to read it",
+    colouring: "cycling",
+  },
 ];
 
 /** What the cell meshes are coloured by while `overlay` shows. */
@@ -70,8 +80,13 @@ export function showsCells(overlay: OverlayId | null): boolean {
   return overlay !== null && OVERLAYS.find((o) => o.id === overlay)?.colouring !== null;
 }
 
+/** Whether `overlay` colours roads: traffic by how full they are, cycling by their bike lanes. */
+export function coloursRoads(overlay: OverlayId | null): boolean {
+  return overlay === "traffic" || overlay === "cycling";
+}
+
 /** The tools that bring the zoning overlay with them. */
-const ZONING_TOOLS: readonly (string | null)[] = ["zone", "road", "grid", "landmark"];
+const ZONING_TOOLS: readonly (string | null)[] = ["zone", "road", "grid", "landmark", "station"];
 
 /** Whether tool `tool` brings the zoning overlay with it. */
 export function bringsZoning(tool: string | null): boolean {

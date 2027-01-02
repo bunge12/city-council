@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { YEAR_COUNTS, historyOf, sampleCount, type SimState } from "../packages/sim/src/index";
+import { MODES, MODE_SERIES, YEAR_COUNTS, historyOf, sampleCount, type SimState } from "../packages/sim/src/index";
 import { axisNumber } from "../packages/client/src/ui/stat-series";
 import { openCity } from "./helpers";
 import { STATS_CITY_YEARS, statsCity } from "./stats-fixtures";
@@ -10,6 +10,8 @@ import { STATS_CITY_YEARS, statsCity } from "./stats-fixtures";
 // city file. The panel opens from the top bar and with P, graphs population
 // at each range, lists the year's births, deaths, arrivals and departures
 // as the sim counted them, and switches the graph to unemployment and back.
+// M6-19: it also graphs how people travel, four lines that add up to every
+// trip.
 
 declare const window: {
   cityCouncil: { mirror: { state: { tick: number } | null } };
@@ -128,6 +130,46 @@ test("the statistics panel graphs fifty years of population, lists the year's pe
     await expect(graph).toHaveAttribute("data-series", "population");
     await expect(page.locator("#stats-series-title")).toHaveText("Population");
     await expect(page.locator("#stats-back")).toHaveCount(0);
+  });
+
+  await test.step("how people travel goes on the graph as four lines that add up to all trips, from the first month that counted any (M6-19)", async () => {
+    const shares = MODE_SERIES.map((name) => historyOf(state.stats, name));
+    const counted = Array.from({ length: samples }, (_, k) => shares.some((s) => (s[k] ?? 0) > 0));
+    const months = counted.filter(Boolean).length;
+    // The first sample is taken before anyone has moved in, so the lines start after it.
+    expect(counted[0]).toBe(false);
+    expect(months).toBeGreaterThan(STATS_CITY_YEARS * 11);
+
+    await page.locator("#stat-trips-walking").click();
+    await expect(graph).toHaveAttribute("data-series", "modeShare");
+    await expect(page.locator("#stats-series-title")).toHaveText("How people travel");
+    await expect(graph).toHaveAttribute("data-counted", String(months));
+
+    // Each line's heights, back in thousandths: the plot is 138 units high from 10 down.
+    const lines: number[][] = [];
+    for (const mode of MODES) {
+      const d = (await page.locator(`#stats-line-${mode}`).getAttribute("d")) ?? "";
+      lines.push([...d.matchAll(/[ML][\d.]+,([\d.]+)/g)].map((m) => ((148 - Number(m[1])) / 138) * 1000));
+    }
+    for (const line of lines) expect(line).toHaveLength(months);
+    for (let k = 0; k < months; k++) {
+      const sum = lines.reduce((all, line) => all + (line[k] ?? 0), 0);
+      // A height is written to a tenth of a unit, under half a thousandth out, and each share is rounded to one.
+      expect(Math.abs(sum - 1000), `month ${k} of those counted`).toBeLessThan(4);
+    }
+
+    // The figures under the graph: the last landing's trips by mode, and their sum.
+    const trips = MODES.map((_, m) => state.traffic.modeTrips.reduce((sum, v, i) => (i % MODES.length === m ? sum + v : sum), 0) / 1000);
+    const whole = (v: number) => Math.round(v).toLocaleString("en-US");
+    for (const [m, mode] of MODES.entries()) {
+      await expect(page.locator(`#stat-trips-${mode}`)).toHaveText(`${whole(trips[m] ?? 0)} trips a day`);
+      await expect(page.locator(`#stat-trips-${mode}`)).toHaveAttribute("aria-pressed", "true");
+    }
+    await expect(page.locator("#stats-trips-all")).toHaveText(`${whole(trips.reduce((a, b) => a + b, 0))} a day`);
+    await expect(page.locator("#stats-bus-riders")).toHaveText("0 a day");
+    await attach(page, testInfo, "how people travel, 100 years");
+    await page.locator("#stats-back").click();
+    await expect(graph).toHaveAttribute("data-series", "population");
   });
 
   await test.step("the copy held still: the city was saved paused", async () => {

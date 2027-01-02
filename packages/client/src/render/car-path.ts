@@ -93,6 +93,25 @@ export function lanesOneWay(net: RoadNet, seg: number): number {
   return Math.max(1, drivingOffsets(roadTypeOf(net, seg), true).length);
 }
 
+/** A point of a way off the road, metres. */
+export interface OffRoadPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** A way off the road at one end of a path: out of a bus station's bay or into one (M6-24). */
+export interface OffRoad {
+  /** Metres from node A of the path's first or last segment where the way meets the lane. */
+  at: number;
+  /** Its corners past the lane, in the order away from the road. The last is where the path starts or ends. */
+  way: readonly OffRoadPoint[];
+  /** Real metres a second it is driven at, at most. */
+  speed: number;
+  /** Metres from a corner its curve starts and ends, at most. */
+  round: number;
+}
+
 /** How a car's path is laid out, past its pieces and lane. */
 export interface CarPathOptions {
   /** The junction at a node, or null. A path is cut back from a node it turns at by the junction's trim. */
@@ -103,6 +122,9 @@ export interface CarPathOptions {
   brake?: number;
   /** How far right of a road's centre line it keeps, facing the way it drives, in place of the lane `lane` picks: a bus's (M6-14). */
   offsetOf?: (type: RoadType, forward: boolean) => number;
+  /** The way the path comes onto its first road by, and the one it leaves its last road by. */
+  leave?: OffRoad | null;
+  enter?: OffRoad | null;
 }
 
 /** One piece of a path as laid out: the stretch of its segment driven, its lane and its speed. */
@@ -528,6 +550,70 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     }
     // The end of the road before the turn is reached at the turn's speed.
     limit[last] = Math.min(limit[last] ?? Infinity, speed);
+  }
+
+  /** The points of way `w` off leg `l` at (`x`, `y`, `z`), the path's first or last point on its road, going away from it: `dir` 1 for the way driven on from there, -1 for the one driven before it. */
+  function offRoad(w: OffRoad, l: Leg, x: number, y: number, z: number, dir: 1 | -1): { x: number; y: number; z: number; speed: number }[] {
+    const fr = l.f.frame(w.at);
+    const side = l.forward ? l.offset : -l.offset;
+    const lane = { x: fr.x + fr.nx * side, y: l.height(w.at) + CARS.lift, z: fr.z + fr.nz * side };
+    const on = legDirection(l, w.at);
+    const corners: OffRoadPoint[] = [{ x, y, z }];
+    // A road too short to reach the corner in its lane: the way starts from where the path stands.
+    if (((lane.x - x) * on.x + (lane.z - z) * on.z) * dir > 0.5) corners.push(lane);
+    corners.push(...w.way);
+    /** Whether the way turns at corner `i`: not at its ends, nor at a point it only passes, whose stretch the next turn has whole. */
+    const turns = (i: number): boolean => {
+      const [p, q, r] = [corners[i - 1], corners[i], corners[i + 1]];
+      if (!p || !q || !r) return false;
+      const [a, b] = [Math.hypot(q.x - p.x, q.z - p.z), Math.hypot(r.x - q.x, r.z - q.z)];
+      return (q.x - p.x) * (r.x - q.x) + (q.z - p.z) * (r.z - q.z) <= CARS.straightCos * a * b;
+    };
+    const out: { x: number; y: number; z: number; speed: number }[] = [];
+    for (let i = 1; i < corners.length; i++) {
+      const [p, q, r] = [corners[i - 1] as OffRoadPoint, corners[i] as OffRoadPoint, corners[i + 1]];
+      if (!r) {
+        out.push({ ...q, speed: w.speed });
+        break;
+      }
+      const [a, b] = [Math.hypot(q.x - p.x, q.z - p.z), Math.hypot(r.x - q.x, r.z - q.z)];
+      if (a < 1e-6 || b < 1e-6) continue;
+      if (!turns(i)) {
+        out.push({ ...q, speed: w.speed });
+        continue;
+      }
+      // A stretch between two turns is half each one's.
+      const t = Math.min(w.round, turns(i - 1) ? a / 2 : a, turns(i + 1) ? b / 2 : b);
+      const speed = Math.min(w.speed, Math.sqrt(CARS.turnGrip * t) * CARS.carTimeScale);
+      const steps = Math.max(3, Math.ceil((2 * t) / CARS.turnStep));
+      for (let k = 0; k <= steps; k++) {
+        const u = k / steps;
+        const [e, f, g] = [(1 - u) * (1 - u), 2 * u * (1 - u), u * u];
+        // From `t` before the corner to `t` past it, drawn in to the corner between.
+        const [u0, u1] = [1 - t / a, t / b];
+        const mix = (m: number, c: number, o: number): number => e * (m + (c - m) * u0) + f * c + g * (c + (o - c) * u1);
+        out.push({ x: mix(p.x, q.x, r.x), y: mix(p.y, q.y, r.y), z: mix(p.z, q.z, r.z), speed });
+      }
+    }
+    return out;
+  }
+
+  const [first, final] = [legs[0], legs[legs.length - 1]];
+  if (options.leave && first && xs.length > 0) {
+    const points = offRoad(options.leave, first, xs[0] ?? 0, ys[0] ?? 0, zs[0] ?? 0, -1).reverse();
+    xs.unshift(...points.map((p) => p.x));
+    ys.unshift(...points.map((p) => p.y));
+    zs.unshift(...points.map((p) => p.z));
+    segs.unshift(...points.map(() => first.seg));
+    limit.unshift(...points.map((p) => p.speed));
+    for (const m of marks) {
+      m.entry += points.length;
+      m.exit += points.length;
+    }
+  }
+  if (options.enter && final && xs.length > 0) {
+    const last = xs.length - 1;
+    for (const p of offRoad(options.enter, final, xs[last] ?? 0, ys[last] ?? 0, zs[last] ?? 0, 1)) push(p.x, p.y, p.z, final.seg, p.speed);
   }
 
   const n = xs.length;

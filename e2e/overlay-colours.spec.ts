@@ -4,6 +4,7 @@ import { generateTerrain, heightAt } from "../packages/sim/src/index";
 import { canvasShot, frames, openCity, openSettings, overlayButton } from "./helpers";
 import { decodePng, type Image } from "./png";
 import { SEED, TOWERS_Z, trafficTownFile } from "./traffic-town";
+import { cyclingTownFile } from "./cycling-town";
 import { GATE, transitTownFile } from "./transit-town";
 
 // Issue M5.5-04 (#657): at Balanced the frame goes through ambient
@@ -24,7 +25,8 @@ import { GATE, transitTownFile } from "./transit-town";
 //
 // The transit overlay (M6-17) is counted on a town of its own, with two bus
 // lines, on WebGL 2 and on WebGPU: its lines are drawn in the colours the
-// line panel gives them, at Balanced, where the grade is.
+// line panel gives them, at Balanced, where the grade is. So is the cycling
+// overlay (M6-16), on a town whose avenue has bike lanes.
 
 type Rgb = readonly [number, number, number];
 type Vec3 = readonly [number, number, number];
@@ -97,13 +99,13 @@ function legendPixels(image: Image, legend: { swatches: Rgb[]; bar: Rgb[] }): nu
   return n;
 }
 
-/** The colours the open legend shows: each swatch's, and the land value bar's stops. */
+/** The colours the open legend shows: each swatch's, and the land value or cycling bar's stops. */
 async function legendColours(page: Page): Promise<{ swatches: Rgb[]; bar: Rgb[] }> {
   const raw = await page.evaluate(() => {
     const swatches: string[] = [];
     const found = document.querySelectorAll(".zone-legend .swatch");
     for (let i = 0; i < found.length; i++) swatches.push(getComputedStyle(found[i]).backgroundColor);
-    const scale = document.querySelector("#land-value-legend .scale");
+    const scale = document.querySelector("#land-value-legend .scale, #cycling-legend .scale");
     return { swatches, bar: scale ? getComputedStyle(scale).backgroundImage : "" };
   });
   const bar = [...raw.bar.matchAll(/rgb\(\d+,\s*\d+,\s*\d+\)/g)].map((m) => rgbOf(m[0]));
@@ -115,7 +117,7 @@ async function look(page: Page, x: number, z: number, height: number): Promise<v
   const g = ground(x, z);
   const back = height > 3000 ? 0.15 : 0.6;
   await page.evaluate(async ([p, t]) => (await window.cityCouncil.camera).rig.setPose(p, t), [[x, g + height, z + height * back], [x, g, z]] as const);
-  await page.waitForFunction(() => document.body.dataset["buildingsPending"] === "0" && (!["zoning", "landValue"].includes(document.body.dataset["overlay"] ?? "") || document.body.dataset["cellsPending"] === "0"), null, { timeout: 120_000 });
+  await page.waitForFunction(() => document.body.dataset["buildingsPending"] === "0" && (!["zoning", "landValue", "cycling"].includes(document.body.dataset["overlay"] ?? "") || document.body.dataset["cellsPending"] === "0"), null, { timeout: 120_000 });
   await frames(page, 4);
 }
 
@@ -250,3 +252,49 @@ for (const backend of ["webgl2", "webgpu"] as const) {
     }
   });
 }
+
+for (const backend of ["webgl2", "webgpu"] as const) {
+  test(`at Balanced, the cycling overlay shows its legend's colours on the zones and on the road with bike lanes (${backend})`, async ({ page }, testInfo) => {
+    const drawn = await openCity(page, cyclingTownFile({ lanes: true }).bytes, { query: `${backend === "webgl2" ? "webgl&" : ""}heldclock&preset=balanced`, name: "Cycling town", presetSettled: true, timeout: 120_000 });
+    test.skip(backend === "webgpu" && drawn !== "webgpu" && !process.env["CI"], "no WebGPU adapter on this machine");
+    expect(drawn).toBe(backend);
+    await page.mouse.move(5, 400);
+    // The homes' south edge and the avenue: zones with riders and, further down, zones with none. Then the whole avenue
+    // from the city band, where a road is a line in the overlay's own colour; nearer, the road surface is lit.
+    const views = [
+      { height: 900, z: 1750 },
+      { height: 3200, z: 2500 },
+    ] as const;
+    const off: Image[] = [];
+    for (const v of views) {
+      await look(page, GATE.x, v.z, v.height);
+      off.push(decodePng(await canvasShot(page)));
+    }
+    await page.locator("#view").focus();
+    await page.keyboard.press("Semicolon");
+    await expect.poll(() => page.evaluate(() => document.body.dataset["overlay"])).toBe("cycling");
+    const on: Image[] = [];
+    for (const v of views) {
+      await look(page, GATE.x, v.z, v.height);
+      const shot = await canvasShot(page);
+      await attach(testInfo, `cycling, ${v.height} m up, balanced, ${backend}`, shot);
+      on.push(decodePng(shot));
+    }
+    const { swatches, bar } = await legendColours(page);
+    const [none, , lane] = swatches;
+    if (!none || !lane || swatches.length !== 3) throw new Error(`the legend has ${swatches.length} swatches, not no trips, painted and protected`);
+    const counted = (view: number, legend: { swatches: Rgb[]; bar: Rgb[] }) => legendPixels(on[view] as Image, legend) - legendPixels(off[view] as Image, legend);
+    const counts = {
+      "zones with trips": counted(0, { swatches: [], bar }),
+      "zones with none": counted(0, { swatches: [none], bar: [] }),
+      "the protected lane": counted(1, { swatches: [lane], bar: [] }),
+    };
+    console.log(`${backend}: ${JSON.stringify(counts)}`);
+    expect(counts["zones with trips"], "zones with trips").toBeGreaterThan(CYCLING_LEAST.zones);
+    expect(counts["zones with none"], "zones with none").toBeGreaterThan(CYCLING_LEAST.zones);
+    expect(counts["the protected lane"], "the protected lane").toBeGreaterThan(CYCLING_LEAST.lane);
+  });
+}
+
+/** The fewest pixels in the cycling legend's colours: of the zones, in the district band, and of the avenue's line in the city band. The development container put 16,900, 13,400 and 570 there on WebGL 2. */
+const CYCLING_LEAST = { zones: 5_000, lane: 200 } as const;

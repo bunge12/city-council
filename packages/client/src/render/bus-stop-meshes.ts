@@ -8,7 +8,7 @@
 // moving the camera does no work here and never redraws a shadow map.
 
 import { BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, InstancedMesh, Mesh, MeshBasicNodeMaterial, Object3D, type Material, type Scene } from "three/webgpu";
-import { NONE, isStop, type StopState, type Terrain } from "@city-council/sim";
+import { NONE, isStationStop, isStop, type StopState, type Terrain } from "@city-council/sim";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
 import type { Extent } from "./building-lod";
@@ -167,7 +167,7 @@ export interface BusStopLayer {
   flush(): number[];
   /** The lines of ground the stops in `chunk` keep clear of street props, `MOUTH_STRIDE` floats each (street-props.ts), or null. */
   clear(chunk: number): Float32Array | null;
-  /** Stop `id` as drawn, or null: not a stop, or its road is gone. */
+  /** Stop `id` as drawn, or null: not a stop, its road is gone, or a bus station's, which its building draws (M6-24). */
   place(id: number): StopPlace | null;
   /** Where a stop at `along` on segment `seg` would be drawn, for the tool's ghost. */
   placeAt(net: RoadNet, seg: number, along: number): StopPlace | null;
@@ -216,7 +216,7 @@ export function createBusStopLayer(terrain: Terrain, parent: Object3D, mouths: (
   let net: RoadNet | null = null;
   let stops: StopState | null = null;
   /** Each stop drawn by id: its row as it was when it was placed, and where. */
-  const placed = new Map<number, { seg: number; along: number; chunk: number; place: StopPlace | null }>();
+  const placed = new Map<number, { seg: number; along: number; chunk: number; station: boolean; place: StopPlace | null }>();
   /** The stops in each chunk, and their lines of clear ground. */
   let byChunk = new Map<number, Float32Array>();
   /** Chunks whose stops are to be placed again, or null for all of them. */
@@ -273,9 +273,11 @@ export function createBusStopLayer(terrain: Terrain, parent: Object3D, mouths: (
         const along = stops.along[id] ?? 0;
         const chunk = chunkAt(stops.x[id] ?? 0, stops.z[id] ?? 0);
         const was = placed.get(id);
-        if (was && was.seg === seg && was.along === along && was.chunk === chunk && dirty !== null && !dirty.has(chunk)) continue;
-        const place = placeStopPieces(net, terrain, seg, along, nearMouths(chunk, known));
-        placed.set(id, { seg, along, chunk, place });
+        const station = isStationStop(stops, id);
+        if (was && was.station === station && was.seg === seg && was.along === along && was.chunk === chunk && dirty !== null && !dirty.has(chunk)) continue;
+        // A station's stop is its building (M6-24): nothing stands at the kerb.
+        const place = station ? null : placeStopPieces(net, terrain, seg, along, nearMouths(chunk, known));
+        placed.set(id, { seg, along, chunk, station, place });
         if (was && was.chunk === chunk && samePlace(was.place, place)) continue;
         moved.add(chunk);
         if (was) moved.add(was.chunk);
