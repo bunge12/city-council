@@ -646,6 +646,18 @@ export function createCarPaintMaterial(livery?: { body: number; sign: number }):
   return m;
 }
 
+/** Shows `m` at `opacity`, 0 to 1, blended only while it is below 1. */
+export function fadeTo(m: LitMaterial, opacity: number): void {
+  const a = Math.min(1, Math.max(0, opacity));
+  if (a === m.opacity) return;
+  const fading = a < 1;
+  if (fading !== m.transparent) {
+    m.transparent = fading;
+    m.needsUpdate = true;
+  }
+  m.opacity = a;
+}
+
 /** Writes paint `p` of `paints` into `out` at instance `k` of a `carPaint` attribute: linear RGB, and 1 for metallic. */
 export function writePaint(out: Float32Array, k: number, paints: readonly CarPaint[], p: number, scratch: Color): void {
   const paint = paints[p] ?? paints[0];
@@ -733,16 +745,7 @@ export function createCarLayer(scene: Scene, paints: readonly CarPaint[]): CarLa
       for (const mesh of paintOn ? flat : painted) mesh.count = 1;
     },
     setOpacity(opacity) {
-      const a = Math.min(1, Math.max(0, opacity));
-      for (const m of [material, paintMaterial]) {
-        if (a === m.opacity) continue;
-        const fading = a < 1;
-        if (fading !== m.transparent) {
-          m.transparent = fading;
-          m.needsUpdate = true;
-        }
-        m.opacity = a;
-      }
+      for (const m of [material, paintMaterial]) fadeTo(m, opacity);
     },
     setPaint(on) {
       paintOn = on;

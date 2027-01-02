@@ -1628,12 +1628,12 @@ export const TRAILER_MESH = VEHICLE_MODELS.length;
 /** Half the length of the longest car, metres: how much room a car about to come in is given before its model is drawn. */
 export const LONGEST_CAR_HALF = Math.max(...CARS.models.map((m) => m.length)) / 2;
 
-/** The most buses drawn at each preset (M6-14): `street`, as buses in the street band, and `district`, as bars above it. Nearest the point looked at first. */
+/** The most buses drawn at each preset (M6-14), by how they show (`busForm` in cars/buses.ts): as buses among the traffic, and as bars while the player looks at the bus lines. Nearest the point looked at first. */
 export const BUS_COUNTS = {
-  low: { street: 24, district: 150 },
-  balanced: { street: 60, district: 400 },
-  high: { street: 120, district: 800 },
-} as const satisfies Record<Preset, { street: number; district: number }>;
+  low: { bus: 24, bar: 150 },
+  balanced: { bus: 60, bar: 400 },
+  high: { bus: 120, bar: 800 },
+} as const satisfies Record<Preset, { bus: number; bar: number }>;
 
 /**
  * The buses on screen (M6-14, cars/buses.ts). They run on the cars' clock, at
@@ -1661,7 +1661,7 @@ export const BUSES = {
   layoutBudgetMs: 3,
   /** On a bus station's lot (M6-24): real metres a second it drives at, and metres from a corner it starts and ends its turn. */
   yard: { speed: 8, round: 6.5 },
-  /** The bar a bus is in the district band: its length, width and dark edge in CSS pixels, never shorter than a bus. */
+  /** The bar a bus is in the district band while the player looks at the bus lines: its length, width and dark edge in CSS pixels, never shorter than a bus. */
   bar: { long: 15, wide: 6, edge: 1.5, edgeColour: 0x14191f, lift: 1 },
   /** The pointer picks a bus this share of its distance from the camera past its own size, and a bar within `pickPixels`. */
   pickGrow: 0.006,

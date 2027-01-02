@@ -3253,12 +3253,14 @@ What gets drawn depends on how far out the camera is. Three bands, with a short 
 | Band | Camera height, to tune | Buildings | Cars, buses and trains | Roads and traffic |
 | --- | --- | --- | --- | --- |
 | Street | Under about 500 m | Full meshes with facades | Drawn and moving, with pedestrians | Lane markings and street detail |
-| District | About 500 m to 3 km | Simplified models merged per chunk, boxes beyond 2 km | Cars up to 900 m, fading out from 700 m (#547). Trains and trams. | Road surfaces. Traffic shows as colour on the road with the traffic overlay on. |
+| District | About 500 m to 3 km | Simplified models merged per chunk, boxes beyond 2 km | Cars and buses up to 900 m, fading out from 700 m (#547). Trains and trams. | Road surfaces. Traffic shows as colour on the road with the traffic overlay on. |
 | City | Above about 3 km | Flat blocks coloured by zone and density | None | Arterials, highways and rail lines only, as coloured lines |
 
 Camera height is measured from the ground directly below the camera. The thresholds live in `packages/client/src/camera/config.ts`.
 
 Cars vanish early on purpose. Above about 900 m a car is a pixel or two, and the traffic overlay's colour on the road tells the player more than dots would. #547 raised the limit from the street band's 500 m, so that from low district height the busy roads still read as lines of cars without zooming right in.
+
+Buses are part of the traffic. A bus is drawn as a bus up to the height the cars are, and fades out with them. M6-14 first turned every bus into a short bar in its line's colour above 500 m, which made the buses stand out over everything else. Since #1144 the bars show only while the player looks at the bus lines, with the transit overlay on or the Lines panel open. Then they replace the buses from 500 m to 3 km up.
 
 The bands also cap the work. At street level only a few chunks are in view, so full detail is affordable. At city level everything is in view, so the far layers merge chunks into bigger meshes: buildings and zoning cells are one mesh per 4 × 4 chunks there (#133).
 

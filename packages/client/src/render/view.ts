@@ -23,7 +23,7 @@ import { heightAt, type StopState, type Terrain } from "@city-council/sim";
 import { BUILDINGS, BUILDING_PARTS, BUS_STOPS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
-import { createBusLayer, type BusDraw } from "./bus-meshes";
+import { createBusLayer, type BusDraw, type BusForm } from "./bus-meshes";
 import { createCarLayer, type CarDraw } from "./car-meshes";
 import { createWalkerLayer, type WalkerDraw } from "./walker-meshes";
 import { createBuildingLayer, setBlockShade, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
@@ -219,8 +219,8 @@ export interface View {
   setCars(cars: readonly CarDraw[]): void;
   /** Cars drawn in the last frame. */
   carCount(): number;
-  /** The buses on screen (M6-14, cars/buses.ts): buses in the street band, bars in the district band, and none above it or in the underground view. */
-  setBuses(buses: readonly BusDraw[]): void;
+  /** The buses on screen (M6-14, cars/buses.ts) and how they show (`busForm`), fading as the cars do. None in the underground view. */
+  setBuses(buses: readonly BusDraw[], form: BusForm): void;
   /** Buses and bars drawn in the last frame. */
   busCounts(): { buses: number; bars: number };
   /** The people on the sidewalks (M6-15), in the street band and not in the underground view. Who they are and where comes from outside the renderer. */
@@ -900,9 +900,10 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       carsShown = cars.count();
     },
     carCount: () => cars.count(),
-    setBuses(list) {
+    setBuses(list, form) {
+      buses.setOpacity(carsOpacity());
       // What it writes changes the frame's signature, so a bus that moves draws a frame under cheap frames and one that stands does not.
-      buses.draw(list, underground || band === "city" ? "none" : band === "street" ? "bus" : "bar", camera, canvas.clientHeight);
+      buses.draw(list, underground ? "none" : form, camera, canvas.clientHeight);
     },
     busCounts: () => buses.counts(),
     setWalkers(list) {
