@@ -193,6 +193,8 @@ export interface Car extends CarTrip {
   stoppedAt: number;
   /** Real seconds it has stood for people crossing the road ahead of it (#1119). */
   gaveWay: number;
+  /** Metres along its path of the crossing it stood at for them. */
+  gaveAt: number;
   /** The queue it came into (`queueKey`), or none for a car that came in along its route (#946). */
   queue?: number;
 }
@@ -208,8 +210,8 @@ export function queueKey(seg: number, dir: number): number {
 }
 
 /** A car's fields for the junctions as it sets out. */
-export function freshJunctionFields(): Pick<Car, "crossing" | "queued" | "cleared" | "held" | "stoppedAt" | "gaveWay"> {
-  return { crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0 };
+export function freshJunctionFields(): Pick<Car, "crossing" | "queued" | "cleared" | "held" | "stoppedAt" | "gaveWay" | "gaveAt"> {
+  return { crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0, gaveAt: -1 };
 }
 
 /**

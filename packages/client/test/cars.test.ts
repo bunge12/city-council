@@ -439,7 +439,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
       const at: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
       const seconds = secondsAt(path, metres);
       placeAt(path, seconds, at);
-      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0 };
+      return { id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds, model: 0, paint: 0, at, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0, gaveAt: -1 };
     };
     const length = CARS.models[0].length;
     // Within the least gap of a stopped car: it stops at once.
@@ -488,7 +488,7 @@ describe("a car through a junction, along its lanes and behind other cars (#547)
     const path = carPath(net, [{ seg, from: 0, to: f.length, speed: 20 }], flat, 0);
     const car = (id: number, x: number, z: number, heading: number): Car => ({
       id, pop: id, trip: 0, size: 1, home: 0, place: 0, origin: 0, destination: 0, period: 0, pass: 0, path, stretches: [], cut: 0, seconds: secondsAt(path, 300), model: 0, paint: 0,
-      at: { x, y: 0, z, heading, seg }, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0,
+      at: { x, y: 0, z, heading, seg }, rate: 1, leader: -1, waited: 0, crossing: 0, queued: -1, cleared: false, held: 0, stoppedAt: -1, gaveWay: 0, gaveAt: -1,
     });
     // Each a little ahead of the other along its own heading, as a car turning into a taken lane can be.
     const a = car(1, 0, 0, 0);

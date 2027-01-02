@@ -113,6 +113,56 @@ describe("a junction's zebras", () => {
 });
 
 describe("people and cars", () => {
+  it("lets no one out onto a wide avenue at the end of a red, to be crossing all through the green", () => {
+    const j = junctionOf("largeAvenue");
+    const control = j.control as JunctionControl;
+    const seg = j.segs[0] ?? -1;
+    const path = j.over(0, 1, 0.5);
+    const entry = path.crossings[0]?.entry ?? 0;
+    const steps = (clock: number): boolean => {
+      const one = { id: 1, path, seconds: secondsAt(path, entry - 0.35), pace: 1, waiting: -1, stands: false };
+      walkOn([one], 0.5, { cars: [], light: (_, s, ahead) => lightAt(control, s, clock + ahead), keyOf });
+      return distanceAt(path, one.seconds) > entry;
+    };
+    let out = 0;
+    for (let clock = 0; clock < 48; clock += 0.25) {
+      if (!steps(clock)) continue;
+      out++;
+      expect(lightAt(control, seg, clock)).toBe("red");
+      expect(lightAt(control, seg, clock + 8)).toBe("red");
+    }
+    expect(out).toBeGreaterThan(5);
+  });
+
+  it("stops a car for someone at the kerb without a jolt, and lets it go after its wait though others come", () => {
+    const j = junctionOf("street", 3);
+    for (const speed of [5, 10, 20, 28]) {
+      for (const back of [3, 6, 10, 15, 25]) {
+        const path = j.drive(0, 2, speed, 0.5);
+        const car = carOn(1, path, (path.crossings[0]?.line ?? 0) - back);
+        const over = j.over(0, 1, 0.5);
+        const entry = over.crossings[0]?.entry ?? 0;
+        let people: OnWalk[] = [];
+        let crossings: FootCrossing[] = [];
+        let went = -1;
+        const dt = 1 / 30;
+        for (let n = 0; n < 30 * 30 && went < 0; n++) {
+          // Someone new comes up to the kerb every second and a half.
+          if (n % 45 === 0) people.push({ id: n, path: over, seconds: secondsAt(over, entry - 1), pace: 1, waiting: -1, stands: false });
+          const was = distanceAt(path, car.seconds);
+          const rate = car.rate;
+          crossings = frame([car], people, crossings, null, n * dt, dt);
+          const moved = distanceAt(path, car.seconds) - was;
+          if (car.rate === 0 && rate > 0) expect(rate * speed, `${speed} m/s from ${back} m`).toBeLessThan(1.6);
+          if (moved > 0 && was > (path.crossings[0]?.entry ?? 0)) went = n * dt;
+          people = people.filter((p) => p.seconds < p.path.duration);
+        }
+        expect(went, `${speed} m/s from ${back} m`).toBeGreaterThan(0);
+        expect(went, `${speed} m/s from ${back} m`).toBeLessThan(20);
+      }
+    }
+  });
+
   it.each([
     ["street", 4, false, 1],
     ["street", 4, true, 2],
@@ -164,7 +214,6 @@ describe("people and cars", () => {
       arrived += cars.filter((c) => c.seconds >= c.path.duration).length;
       cars = cars.filter((c) => c.seconds < c.path.duration);
     }
-    if (process.env.SHOW) process.stderr.write(JSON.stringify([type, arms, mainRoad, j.control?.kind, { crossed, arrived, closest, longest, left: cars.length, walking: people.length }]) + "\n");
     expect(closest).toBeGreaterThan(0);
     expect(crossed).toBeGreaterThan(100);
     expect(arrived).toBeGreaterThan(45);

@@ -5,7 +5,7 @@
 // No three.js here, so this can be tested in Node.
 
 import { ROAD_WIDTH_CLASSES, type RoadType } from "@city-council/sim";
-import { CARS } from "./config";
+import { CARS, LONGEST_CAR_HALF } from "./config";
 import { drivingOffsets } from "./road-strips";
 import { crossingsOf, roadTypeOf, segPath, taperOf, trimAt, type Junction, type RoadNet, type SegPath, type Taper } from "./road-geometry";
 
@@ -297,6 +297,11 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     through = null;
   }
 
+  /** Where a car waits for a junction it enters at `entry` with a zebra `back` metres before that: at the cut if it sets out too near to stand short of the zebra. */
+  function lineOf(entry: number, back: number): number {
+    return entry - back > LONGEST_CAR_HALF + CARS.stopShort ? entry - back : entry;
+  }
+
   /** Metres before the end of leg `l` that the zebra at the junction it ends at starts, 0 where there is none. */
   function zebraBack(l: Leg): number {
     const junction = options.junction;
@@ -421,7 +426,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     seg: Int32Array.from(segs),
     length: n > 0 ? (dist[n - 1] ?? 0) : 0,
     duration: n > 0 ? (time[n - 1] ?? 0) : 0,
-    crossings: marks.map((m) => ({ node: m.node, from: m.from, to: m.to, line: Math.max(0, (dist[m.entry] ?? 0) - m.back), entry: dist[m.entry] ?? 0, exit: dist[m.exit] ?? 0 })),
+    crossings: marks.map((m) => ({ node: m.node, from: m.from, to: m.to, line: lineOf(dist[m.entry] ?? 0, m.back), entry: dist[m.entry] ?? 0, exit: dist[m.exit] ?? 0 })),
   };
 }
 

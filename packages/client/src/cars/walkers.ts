@@ -594,10 +594,12 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       if (next === period) return;
       period = next;
       forgetView();
+      crossings = new Map();
       list = list.filter((w) => held(w.id));
     },
     roadsChanged() {
       finder.clear();
+      crossings = new Map();
       junctions.clear();
       const net = host.state()?.roads;
       if (!net) return;
@@ -621,6 +623,7 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     reset() {
       random = generator(seed);
       finder.clear();
+      crossings = new Map();
       junctions.clear();
       forgetView();
       list = [];

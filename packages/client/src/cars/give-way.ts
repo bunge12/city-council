@@ -125,11 +125,12 @@ function inWay(o: OnFoot, p: number): boolean {
   return (p - o.q) * o.dir > -GIVE_WAY.lane;
 }
 
-/** Whether a car has waited long enough for people that it goes next, unless the car ahead of it stands. */
-function takesTurn(car: Car, { byId }: Traffic): boolean {
-  if (car.gaveWay < GIVE_WAY.mostWait) return false;
+/** Whether a car has waited long enough for people at the crossing it meets at `m` that it goes next, unless the car ahead stands with no room past the crossing. */
+function takesTurn(car: Car, m: Meeting, { byId }: Traffic): boolean {
+  if (car.gaveWay < GIVE_WAY.mostWait || Math.abs(car.gaveAt - m.at) > 1) return false;
   const ahead = car.leader >= 0 ? byId.get(car.leader) : undefined;
-  return !ahead || ahead.rate >= 0.05;
+  if (!ahead || ahead.rate >= 0.05) return true;
+  return Math.hypot(ahead.at.x - car.at.x, ahead.at.z - car.at.z) - halfLength(ahead.model) - halfLength(car.model) > m.tail + CARS.minGap;
 }
 
 /**
@@ -145,16 +146,22 @@ export function stopForPeople(list: readonly Car[], stops: Float64Array, crossin
     for (const [k, { car, v, stopping }] of traffic.cars.entries()) {
       const m = meetingOf(car, c, stopping + v * CARS.mostSecondsPerFrame + GIVE_WAY.notice);
       if (!m || m.nose < GIVE_WAY.clear || stopping > m.nose - GIVE_WAY.clear) continue;
-      if (!c.on.some((o) => inWay(o, m.p)) && !(c.asking && !takesTurn(car, traffic))) continue;
+      // For someone still at the kerb it stops only if it can do so at its line, not with a jolt past it.
+      const atLine = v < 0.5 || stopping + v * seconds <= m.nose - GIVE_WAY.halfWidth - CARS.stopShort;
+      if (!c.on.some((o) => inWay(o, m.p)) && !(c.asking && atLine && !takesTurn(car, m, traffic))) continue;
       held[k] = 1;
+      if (car.rate < 0.05 && m.at - GIVE_WAY.halfWidth <= (stops[k] ?? Infinity) && Math.abs(car.gaveAt - m.at) > 1) {
+        car.gaveAt = m.at;
+        car.gaveWay = 0;
+      }
       stops[k] = Math.min(stops[k] ?? Infinity, m.at - GIVE_WAY.halfWidth);
     }
   }
   for (let k = 0; k < list.length; k++) {
     const car = list[k] as Car;
-    // Only what it waits for people counts, not its wait for the light or its turn.
-    if (held[k] === 1 && car.rate < 0.05 && car.stoppedAt < 0) car.gaveWay += seconds;
-    else if (car.rate > 0.5) car.gaveWay = 0;
+    // Only what it waits for people counts, not its wait for the light or its turn; and once its front is over the crossing it has had its turn.
+    if (car.stoppedAt >= 0 || (car.gaveWay > 0 && distanceAt(car.path, car.seconds) + halfLength(car.model) > car.gaveAt)) car.gaveWay = 0;
+    else if (held[k] === 1 && car.rate < 0.05) car.gaveWay += seconds;
   }
 }
 
@@ -175,7 +182,7 @@ function roomFor({ v, stopping }: Moving): number {
 
 /** Whether the cars let someone step out: none on the crossing, none too near to stop, and none whose turn it is. */
 function mayStep(near: readonly (Moving & Meeting)[], traffic: Traffic): boolean {
-  return near.every((m) => m.nose >= roomFor(m) && !takesTurn(m.car, traffic));
+  return near.every((m) => m.nose >= roomFor(m) && !takesTurn(m.car, m, traffic));
 }
 
 /**
@@ -195,7 +202,11 @@ function goOn(near: readonly (Moving & Meeting)[], q: number, dir: 1 | -1, next:
 /** Whether someone may cross a road whose light is `light(ahead)` in `ahead` seconds, if they take `takes` to get over: on red that lasts, or that has just begun, or where there is no light. */
 function lightLets(light: (ahead: number) => "green" | "amber" | "red" | null, takes: number): boolean {
   if (light(0) === null) return true;
-  return light(0) === "red" && (light(takes) === "red" || light(-GIVE_WAY.freshRed) !== "red");
+  if (light(0) !== "red") return false;
+  if (light(-GIVE_WAY.freshRed) !== "red") return true;
+  // Red all the way over, not only at both ends with a green between.
+  for (let s = Math.min(1, takes); s < takes; s++) if (light(s) !== "red") return false;
+  return light(takes) === "red";
 }
 
 /** What walks change as they go: part of a `Walker`. */
