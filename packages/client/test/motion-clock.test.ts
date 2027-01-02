@@ -48,21 +48,19 @@ describe("the motion clock (M5.5-01)", () => {
     expect(clock.now()).toBe(31);
   });
 
-  it("sways the trees only while the game runs, going on from where they stood", () => {
+  it("stands while the game is paused, and goes on from there", () => {
     const clock = createMotionClock({ frozenAt: null, cheapFrames: false });
     clock.frame(2, true);
-    expect(clock.sway()).toBe(2);
-    // Paused: the clock goes on for the clouds and the water, and the trees hold their bend.
-    expect(clock.frame(3, false)).toBe(3);
-    expect(clock.now()).toBe(5);
-    expect(clock.sway()).toBe(2);
-    clock.frame(0.5, true);
-    expect(clock.sway()).toBe(2.5);
-    // A test that sets the clock or steps it by hand moves the trees too, paused or not.
+    expect(clock.frame(3, false)).toBe(0);
+    expect(clock.now()).toBe(2);
+    // Paused is not frozen: only a test freezes it.
+    expect(clock.frozen()).toBe(false);
+    expect(clock.frame(0.5, true)).toBe(0.5);
+    expect(clock.now()).toBe(2.5);
+    // A test still sets it and steps it by hand while paused.
     clock.freeze(20);
-    expect(clock.sway()).toBe(20);
-    clock.step(1);
-    expect(clock.sway()).toBe(21);
+    expect(clock.step(1)).toBe(1);
+    expect(clock.now()).toBe(21);
   });
 
   it("is stepped by hand while it stands, in the amounts asked", () => {
