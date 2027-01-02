@@ -118,7 +118,7 @@ import { INTERCHANGE_TOOL } from "./tools/config";
 import { JunctionToolController, junctionCardPlace, mainRoadShapes } from "./tools/junction-tool";
 import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
 import { LineToolController, draftColour, nearestStop, type LineHover, type LinePreview, type PlacingStop } from "./tools/line-tool";
-import { LineRoutes, hopCentreLine, openStops, stopPoint, type LineLength, type LinePoint } from "./tools/line-routes";
+import { LineRoutes, hopCentreLine, openStops, stopPoint, type LandedLine, type LineLength, type LinePoint } from "./tools/line-routes";
 import { lineHex } from "./ui/line-rows";
 import { createStopAreaLayer, type StopPoint } from "./render/stop-areas";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
@@ -2042,6 +2042,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     loop: boolean;
     colour: number;
     widthPx: number;
+    /** The path its buses drive (M6-08), or null to find one here. */
+    landed: LandedLine | null;
   }
   /** Where stop `id` of a draft stands: a stop of the city, or one being placed, on the road its preview gave. */
   const draftPoint = (id: number, placing: readonly PlacingStop[]): LinePoint | null => {
@@ -2059,7 +2061,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const point = draftPoint(id, placing);
       return point ? [{ id, point }] : [];
     });
-    return { points: at.map((p) => p.point), ids: at.map((p) => p.id), loop: loop && at.length > 1, colour, widthPx };
+    return { points: at.map((p) => p.point), ids: at.map((p) => p.id), loop: loop && at.length > 1, colour, widthPx, landed: null };
   };
   let lineKey = "";
   let lineRibbons: RouteLine[] = [];
@@ -2076,7 +2078,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (ui.linesOpen && ui.lineSelected !== null && ui.lineSelected !== editing && isLine(state.lines as LineState, ui.lineSelected)) {
         const row = readLine(state.lines as LineState, ui.lineSelected);
         const { stops, loop } = openStops(row.stops);
-        lines.push(drawnLine(stops, loop, row.colour, LINE_LOOK.widthPx, []));
+        lines.push({ ...drawnLine(stops, loop, row.colour, LINE_LOOK.widthPx, []), landed: lineRoutes.landed(state, row.id) });
       }
       for (const sent of ui.lineSent) lines.push(drawnLine(sent.draft.stops, sent.draft.loop, sent.colour, LINE_LOOK.draftPx, []));
       if (ui.lineDraft) {
@@ -2085,7 +2087,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         lines.push(draft);
       }
     }
-    const key = lines.length === 0 ? "" : `${lineRoutes.version()}|${lines.map((l) => `${l.colour},${l.widthPx},${l.loop}:${l.points.map((p) => `${p.seg},${p.x},${p.z}`).join(";")}`).join("|")}`;
+    const key = lines.length === 0 ? "" : `${lineRoutes.version()}|${lines.map((l) => `${l.colour},${l.widthPx},${l.loop},${l.landed?.from ?? ""}:${l.points.map((p) => `${p.seg},${p.x},${p.z}`).join(";")}`).join("|")}`;
     if (key !== lineKey) {
       lineKey = key;
       lineRibbons = [];
@@ -2093,7 +2095,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (net) {
         const deck = bridgeDeckLevel(hooks.terrain.waterLevel);
         for (const l of lines) {
-          for (const hop of lineRoutes.drive(l.points, l.loop)) {
+          for (const hop of l.landed?.hops ?? lineRoutes.drive(l.points, l.loop)) {
             if (hop) lineRibbons.push({ points: hopCentreLine(net, hop, (f) => roadHeightAlong(net, hooks.terrain, f, deck), LINE_LOOK.step), colour: lineHex(l.colour), widthPx: l.widthPx });
           }
         }
