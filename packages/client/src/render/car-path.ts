@@ -555,7 +555,7 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
   /** The points of way `w` off leg `l` at (`x`, `y`, `z`), the path's first or last point on its road, going away from it: `dir` 1 for the way driven on from there, -1 for the one driven before it. */
   function offRoad(w: OffRoad, l: Leg, x: number, y: number, z: number, dir: 1 | -1): { x: number; y: number; z: number; speed: number }[] {
     const fr = l.f.frame(w.at);
-    const side = l.forward ? l.offset : -l.offset;
+    const side = (l.forward ? 1 : -1) * offsetAt(l, w.at);
     const lane = { x: fr.x + fr.nx * side, y: l.height(w.at) + CARS.lift, z: fr.z + fr.nz * side };
     const on = legDirection(l, w.at);
     const corners: OffRoadPoint[] = [{ x, y, z }];
@@ -609,6 +609,10 @@ export function carPath(net: RoadNet, pieces: readonly PathPiece[], heightOf: (p
     for (const m of marks) {
       m.entry += points.length;
       m.exit += points.length;
+    }
+    for (const m of moves) {
+      m.from += points.length;
+      m.to += points.length;
     }
   }
   if (options.enter && final && xs.length > 0) {
