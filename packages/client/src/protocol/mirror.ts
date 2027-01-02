@@ -129,6 +129,7 @@ import {
 import { landmarkLook, type LandmarkLook } from "./landmark-stage";
 import { countRoom, roomAfter, roomBefore } from "./room";
 import { budgetByte } from "../render/cell-geometry";
+import { bikeLaneColours, cyclingBytesOfShapes, zoneBikeTrips, type ZoneBikeTrips } from "./bike-trips";
 import { segmentWays, trafficColours, type TrafficWay } from "./traffic-load";
 import { bottlenecks, type Bottleneck } from "./bottlenecks";
 import { TrafficAverage } from "./traffic-average";
@@ -244,6 +245,8 @@ export class SimMirror {
   /** The budget overlay's figures as last worked out (`refreshBudgets`), and the time that took. Derived, never state. */
   private budgets: BlockBudgets | null = null;
   private budgetsMs = 0;
+  /** The zones' bike trips last added up, and the trips in state they came from. Derived, never state. */
+  private zoneBikes: { of: unknown; trips: ZoneBikeTrips } | null = null;
   /** The blocks' outlines for `budgetAt`, read again on the first look after the roads change. */
   private outlines: { roads: number; list: BlockOutline[] } | null = null;
   private roadsSeen = 0;
@@ -566,6 +569,25 @@ export class SimMirror {
    */
   landValuesOfShapes(shapes: ChunkCellShapes): Uint8Array | null {
     return this.current ? landValuesOfShapes(this.current, shapes) : null;
+  }
+
+  /** Each traffic zone's trips by bike a day on this copy (M6-16), added up once a landing. Null before the first snapshot. */
+  zoneBikeTrips(): ZoneBikeTrips | null {
+    const trips = this.current?.bikeTrips;
+    if (!trips) return null;
+    if (this.zoneBikes?.of !== trips) this.zoneBikes = { of: trips, trips: zoneBikeTrips(trips) };
+    return this.zoneBikes.trips;
+  }
+
+  /** By the order of `shapes`, each cell's cycling byte: the bike trips a day of the traffic zone it is in (M6-16). Null before the first snapshot. */
+  cyclingBytesOfShapes(shapes: ChunkCellShapes): Uint8Array | null {
+    const trips = this.zoneBikeTrips();
+    return trips && cyclingBytesOfShapes(trips, shapes);
+  }
+
+  /** Every segment's bike lane colour on this copy (M6-16, bike-trips.ts), into `out` when it is large enough. Null before the first snapshot. */
+  bikeLaneColours(out?: Float32Array): { colours: Float32Array; segments: number } | null {
+    return this.current ? bikeLaneColours(this.current, out) : null;
   }
 
   /**
