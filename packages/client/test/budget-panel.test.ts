@@ -20,7 +20,8 @@ import {
   yearDays,
   type LedgerLine,
 } from "@city-council/sim";
-import { CHARGE_SLIDERS, TAX_SLIDERS, budgetTable, formatCharge, formatRate, moneyMonths, monthColumns, monthLabel, taxRateOfSlider, type BudgetTable } from "../src/ui/budget-table";
+import { CHARGE_SLIDERS, FARE_SLIDER, FARE_STEP, TAX_SLIDERS, budgetTable, formatCharge, formatFare, formatRate, moneyMonths, monthColumns, monthLabel, taxRateOfSlider, type BudgetTable } from "../src/ui/budget-table";
+import { anyMoney, lineMoney, transitMoney } from "../src/ui/line-money";
 
 /** A ledger with `figures` on their lines and 0 elsewhere. */
 function ledger(figures: Partial<Record<LedgerLine, number>>): Float64Array {
@@ -163,11 +164,28 @@ describe("the sliders", () => {
     // A range input snaps to its step: a default off it could not be set again once the slider moved.
     for (const s of TAX_SLIDERS) for (const v of [s.min, s.max, s.default]) expect(taxRateOfSlider(v), `${s.zone} ${v}`).toBe(v);
     for (const s of CHARGE_SLIDERS) for (const v of [s.min, s.max, s.default]) expect(Number.isInteger(v), `${s.zone} ${v}`).toBe(true);
+    for (const v of [FARE_SLIDER.min, FARE_SLIDER.max, ECONOMY.transit.fareCents]) expect(v % FARE_STEP, `fare ${v}`).toBe(0);
   });
 
   it("write rates and charges as the panel shows them", () => {
     expect(formatRate(0.015)).toBe("1.5%");
     expect(formatRate(0)).toBe("0%");
     expect(formatCharge(1500)).toBe("$1,500/m²");
+    expect([0, 25, 250, 750].map(formatFare)).toEqual(["Free", "$0.25", "$2.50", "$7.50"]);
+  });
+});
+
+describe("the bus lines' money (M6-12)", () => {
+  it("is each line's fares, cost and difference, and nothing for a line past the end of the figures", () => {
+    const budget = { lineMonth: Float64Array.of(0, 0, 500, 2_000), lineLastMonth: Float64Array.of(0, 0, 9_000, 6_000) };
+    expect(lineMoney(budget, 1)).toEqual({ last: { fares: 9_000, cost: 6_000, net: 3_000 }, now: { fares: 500, cost: 2_000, net: -1_500 } });
+    expect(anyMoney(lineMoney(budget, 1))).toBe(true);
+    expect(lineMoney(budget, 2).now).toEqual({ fares: 0, cost: 0, net: 0 });
+    expect([lineMoney(budget, 0), lineMoney(budget, 2)].some(anyMoney)).toBe(false);
+  });
+
+  it("is the ledger's two transit lines for the network", () => {
+    const money = transitMoney({ lastMonth: ledger({ transitFares: 700, transitOperating: 2_100, taxOffice: 5 }), month: ledger({ transitOperating: 60 }) });
+    expect(money).toEqual({ last: { fares: 700, cost: 2_100, net: -1_400 }, now: { fares: 0, cost: 60, net: -60 } });
   });
 });

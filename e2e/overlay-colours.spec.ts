@@ -4,6 +4,7 @@ import { generateTerrain, heightAt } from "../packages/sim/src/index";
 import { canvasShot, frames, openCity, openSettings, overlayButton } from "./helpers";
 import { decodePng, type Image } from "./png";
 import { SEED, TOWERS_Z, trafficTownFile } from "./traffic-town";
+import { GATE, transitTownFile } from "./transit-town";
 
 // Issue M5.5-04 (#657): at Balanced the frame goes through ambient
 // occlusion, a colour grade and tone mapping, and the overlays are drawn
@@ -20,6 +21,10 @@ import { SEED, TOWERS_Z, trafficTownFile } from "./traffic-town";
 // legend's colours. With the overlays left inside them on purpose, zoning
 // fell from 82,581 pixels to none and land value from 203,657 to 36,867.
 // Traffic's green alone stays within the tolerance graded, by chance.
+//
+// The transit overlay (M6-17) is counted on a town of its own, with two bus
+// lines, on WebGL 2 and on WebGPU: its lines are drawn in the colours the
+// line panel gives them, at Balanced, where the grade is.
 
 type Rgb = readonly [number, number, number];
 type Vec3 = readonly [number, number, number];
@@ -43,7 +48,15 @@ declare function getComputedStyle(element: unknown): { backgroundColor: string; 
 // requests. With 56% of the pixels it took 60 s against 84 s on the
 // development container. Each count falls with the area, Low's and Balanced's
 // alike, so the comparison holds and each stays over its least.
-test.use({ viewport: { width: 960, height: 600 } });
+//
+// Headed, with WebGPU as the walkthrough gets it (playwright.config.ts,
+// city-hall.spec.ts), for the transit overlay's second backend. A headless
+// page's pictures leave a WebGPU canvas out.
+const WEBGPU_ARGS =
+  process.platform === "linux"
+    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-gpu-watchdog"]
+    : ["--enable-unsafe-webgpu"];
+test.use({ viewport: { width: 960, height: 600 }, headless: false, channel: "chromium", launchOptions: { args: WEBGPU_ARGS } });
 test.setTimeout(300_000);
 
 /** Levels on each channel a pixel may be off its legend colour. */
@@ -206,3 +219,34 @@ test("at Balanced, the zoning, land value and traffic overlays each show their l
     }
   }
 });
+
+for (const backend of ["webgl2", "webgpu"] as const) {
+  test(`at Balanced, the transit overlay draws each bus line in its colour in the line panel (${backend})`, async ({ page }, testInfo) => {
+    const drawn = await openCity(page, transitTownFile().bytes, { query: `${backend === "webgl2" ? "webgl&" : ""}heldclock&preset=balanced`, name: "Transit town", presetSettled: true, timeout: 120_000 });
+    test.skip(backend === "webgpu" && drawn !== "webgpu" && !process.env["CI"], "no WebGPU adapter on this machine");
+    expect(drawn).toBe(backend);
+    await page.mouse.move(5, 400);
+    // The panel's swatch of each line, read once with the panel open.
+    await page.locator("#lines-toggle").click();
+    const colours = (await page.locator("#lines-list .line-swatch").evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor))).map(rgbOf);
+    expect(colours.length).toBe(2);
+    await page.locator("#lines-toggle").click();
+    // Down the avenue between the homes and the workplaces, which both lines drive: open ground with nothing else in their colours.
+    await look(page, GATE.x, 2250, 900);
+    const off = decodePng(await canvasShot(page));
+    await page.locator("#view").focus();
+    await page.keyboard.press("Slash");
+    await expect.poll(() => page.evaluate(() => document.body.dataset["overlay"])).toBe("transit");
+    await frames(page, 4);
+    const shot = await canvasShot(page);
+    await attach(testInfo, `transit, 900 m up, balanced, ${backend}`, shot);
+    const on = decodePng(shot);
+    for (const [line, colour] of colours.entries()) {
+      const legend = { swatches: [colour], bar: [] };
+      const [with_, without] = [legendPixels(on, legend), legendPixels(off, legend)];
+      console.log(`${backend}, line ${line}: ${with_} pixels in its colour with the overlay on, ${without} with it off`);
+      // The avenue crosses the picture's 600 rows, and each line is over 5 pixels wide the way it is full: 3,000 pixels.
+      expect(with_ - without, `line ${line} on ${backend}`).toBeGreaterThan(3000);
+    }
+  });
+}

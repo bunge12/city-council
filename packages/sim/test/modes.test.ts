@@ -60,11 +60,16 @@ describe("the modes' balance (M6-07)", () => {
     expect(problems).toContain('modes has an unknown field "bikeSpeed"');
   });
 
+  /** The bike's figures (M6-11): a group, its comfort and hill penalties each a group of curves with one source. */
+  function cyclingFigures(group: Record<string, unknown>): [string, unknown][] {
+    return Object.entries(group).filter(([name]) => !name.startsWith("_"));
+  }
+
   it("gives every figure a source, and the walking share no US survey", () => {
     for (const [key, figure] of Object.entries(M)) {
       if (key.startsWith("_")) continue;
       // A bus's numbers (M6-08) are a group of figures, each with its own source.
-      const figures = key === "bus" ? Object.entries(figure as Record<string, unknown>) : [[key, figure] as const];
+      const figures = key === "bus" ? Object.entries(figure as Record<string, unknown>) : key === "cycling" ? cyclingFigures(figure as Record<string, unknown>) : [[key, figure] as const];
       for (const [name, one] of figures) expect((one as { source: string }).source.length, name).toBeGreaterThan(20);
     }
     expect(JSON.stringify(M)).not.toMatch(/NHTS|National Household Travel Survey/);

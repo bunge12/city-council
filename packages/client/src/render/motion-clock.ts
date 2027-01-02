@@ -2,7 +2,8 @@
 // #654): the cars today, and water, clouds, smoke and swaying trees from
 // later look issues. It runs in real seconds from the page's frames, never
 // in game time, and is never in sim state: two players' screens need not
-// agree on it (CLAUDE.md rule 8).
+// agree on it (CLAUDE.md rule 8). It stands while the game is paused, and
+// everything on it goes on from where it stood.
 //
 // A test can stand it still. The test switch's `frozenClock` stands it at a
 // fixed time from the page's start, and the test hook freezes or frees it
@@ -19,11 +20,11 @@ export interface MotionClock {
   /** Whether frames leave it standing. */
   frozen(): boolean;
   /**
-   * Moves the clock on by one frame of `seconds`, unless it stands still,
-   * and returns the seconds it moved: what each moving thing moves by this
-   * frame.
+   * Moves the clock on by one frame of `seconds`, unless it stands still or
+   * the game is not `running`, and returns the seconds it moved: what each
+   * moving thing moves by this frame.
    */
-  frame(seconds: number): number;
+  frame(seconds: number, running: boolean): number;
   /** Moves the clock on by `seconds` even while it stands, for a test that drives it by hand. Returns `seconds`. */
   step(seconds: number): number;
   /** Stands the clock still, at `at` seconds if given or where it is. */
@@ -46,8 +47,8 @@ export function createMotionClock(options: MotionClockOptions): MotionClock {
   return {
     now: () => seconds,
     frozen: () => frozen,
-    frame(elapsed) {
-      if (frozen || !(elapsed > 0)) return 0;
+    frame(elapsed, running) {
+      if (frozen || !running || !(elapsed > 0)) return 0;
       seconds += elapsed;
       return elapsed;
     },

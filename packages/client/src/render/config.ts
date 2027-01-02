@@ -1559,6 +1559,32 @@ export const WALKERS = {
   pickPixels: 9,
 } as const;
 
+/** How the people and the cars on screen give way to each other at a crossing (#1119, cars/give-way.ts). Metres and real seconds. */
+export const GIVE_WAY = {
+  /** From a crossing's middle line to its edge, where a car stops: half a zebra's depth. */
+  halfWidth: ROADS.crossings.length / 2,
+  /** A car's front or back this near the line is on the crossing. */
+  clear: 0.6,
+  /** Someone this near the middle of a car's lane is in its way: half a truck's width and room to pass. */
+  lane: 1.9,
+  /** Past its stopping distance, how far ahead a car looks for people. */
+  notice: 8,
+  /** The share of its full braking a car may be asked for by someone stepping out. */
+  gentle: 0.6,
+  /** A car held this long for people takes its turn. */
+  mostWait: 5,
+  /** How far ahead on its way a bus is looked for, and the real seconds someone wants to be out of its lane before it. */
+  busAhead: 250,
+  busRoom: 1,
+  /** A road too wide to cross in one red is started on in the first seconds of it. */
+  freshRed: 4,
+  /** Someone waiting stands this far back from the kerb, and each one after them this much further. */
+  kerb: 0.3,
+  spacing: 0.7,
+  /** The most that wait one behind another: the rest stand among them. */
+  deep: 6,
+} as const;
+
 /**
  * The trucks on screen (M5.7-15, PRD "Trucks"). A truck stands for a freight
  * trip as a car stands for a commute, and takes a place in the preset's cap
@@ -1601,6 +1627,44 @@ export const TRACTOR_TRAILER = TRUCK_MODEL + TRUCKS.models.findIndex((m) => m.na
 export const TRAILER_MESH = VEHICLE_MODELS.length;
 /** Half the length of the longest car, metres: how much room a car about to come in is given before its model is drawn. */
 export const LONGEST_CAR_HALF = Math.max(...CARS.models.map((m) => m.length)) / 2;
+
+/** The most buses drawn at each preset (M6-14): `street`, as buses in the street band, and `district`, as bars above it. Nearest the point looked at first. */
+export const BUS_COUNTS = {
+  low: { street: 24, district: 150 },
+  balanced: { street: 60, district: 400 },
+  high: { street: 120, district: 800 },
+} as const satisfies Record<Preset, { street: number; district: number }>;
+
+/**
+ * The buses on screen (M6-14, cars/buses.ts). They run on the cars' clock, at
+ * `CARS.carTimeScale` as cars do, and so do their waits at the stops. Metres
+ * and real seconds.
+ */
+export const BUSES = {
+  /** Real metres a second squared a bus speeds up and brakes at: gentler than a truck, for the people standing in it. */
+  accel: 2.8,
+  brake: 5,
+  /** A bus stands with its nose this far past the stop's sign. */
+  pastSign: 0.5,
+  /** A bus stands no nearer its road's end than this, where the road is long enough. */
+  fromEnd: 5,
+  /** Where a line turns back at a stop, a bus drives on this far before it turns round. */
+  turnAhead: 3,
+  /** The share of its pace a bus gains or loses to get back to its even place among its line's, after a landing or a bus more. */
+  catchUp: 0.25,
+  /** Each way from its middle to the points of its path its two ends follow, so it bends through a turn as its axles do. */
+  axle: 3.6,
+  /** Drawn within this of the point looked at, or `radiusPerHeight` for each metre of camera height. */
+  viewRadius: 1000,
+  radiusPerHeight: 3,
+  /** Most milliseconds a frame lays out paths for, past its first. */
+  layoutBudgetMs: 3,
+  /** The bar a bus is in the district band: its length, width and dark edge in CSS pixels, never shorter than a bus. */
+  bar: { long: 15, wide: 6, edge: 1.5, edgeColour: 0x14191f, lift: 1 },
+  /** The pointer picks a bus this share of its distance from the camera past its own size, and a bar within `pickPixels`. */
+  pickGrow: 0.006,
+  pickPixels: 10,
+} as const;
 
 /**
  * A route drawn on the roads (#619): a blue core on a white casing, like a
@@ -2229,6 +2293,22 @@ export const BOTTLENECK_LOOK = { colour: 0xff4fd8, widthPx: 7, gapPx: 1, lift: 0
  * takes the stop: its sign is a few pixels wide from high up.
  */
 export const LINE_LOOK = { widthPx: 5, draftPx: 6, gapPx: 1, lift: 0.7, opacity: 0.92, step: 25, catchPx: 18, catchMetres: 20 } as const;
+
+/**
+ * The transit overlay (M6-17). A hop's ribbon runs from `minPx` wide with
+ * nobody on it to `maxPx` at `fullAt` riders an hour, by the square root, so
+ * both a quiet line and one that needs forty buses can be read; `gapPx`
+ * stands between the centre line and the first line on a road, and between
+ * one line and the next. A stop's disc runs from `minPx` to `maxPx` in
+ * radius at `fullAt` people a day the same way, so its area follows them. The legend
+ * draws `samples` of each. A click or the pointer takes what is within
+ * `catchPx` of it. Presentation only.
+ */
+export const TRANSIT_LOOK = {
+  ribbon: { minPx: 2.5, maxPx: 18, fullAt: 5000, gapPx: 1, lift: 0.65, step: 25, samples: [100, 1000, 5000] },
+  disc: { minPx: 3.5, maxPx: 17, fullAt: 20_000, rimPx: 1.5, fill: 0xffffff, rim: 0x1c2733, lift: 0.8, sides: 28, samples: [100, 2000, 20_000] },
+  catchPx: 4,
+} as const;
 
 /** One stop on the budget overlay's scale: the colour, as sRGB hex, at place `at` from -1, the largest loss, to 1, the largest gain. */
 export interface BudgetStop {

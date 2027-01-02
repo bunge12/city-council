@@ -1,11 +1,13 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
-import { LINES_BALANCE, LINE_NAME_LENGTH, readLine, type CommandResult, type LineRow, type LineState } from "@city-council/sim";
+import { LINES_BALANCE, LINE_NAME_LENGTH, formatMoneyFull, readLine, type CommandResult, type LineRow, type LineState } from "@city-council/sim";
 import { shownRoadType } from "../protocol/road-types-shown";
 import { openStops, stopPoint } from "../tools/line-routes";
 import { formatDistance } from "../tools/route-tool";
+import { formatFare, monthColumns } from "./budget-table";
 import { formatMoneyShort } from "./format";
 import { useServices, useSim } from "./hooks";
-import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, moved, stopsToSend, turnsBackText, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
+import { anyMoney, lineMoney, transitMoney, type TwoMonths } from "./line-money";
+import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, fullWaitText, isFull, lineUseText, moved, stopsToSend, turnsBackText, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
 import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 
 // The bus line panel (M6-06, PRD "Buses"): every line of the city, and the
@@ -16,7 +18,9 @@ import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 //
 // A line's length and wait are the sim's, from the last landing (M6-08).
 // Until a line's first one its length is the client's own route
-// (tools/line-routes.ts) and its wait a dash.
+// (tools/line-routes.ts) and its wait a dash. Its riders and how full it
+// is (M6-17) come from the same landing, and how full follows a bus bought
+// or taken off at once, as the wait does.
 
 /** Milliseconds a frame the panel gives to routing lines whose lengths are not known. */
 const ROUTING_MS = 6;
@@ -181,11 +185,63 @@ function LineStops({ line, send }: { line: LineEntry; send: Send }) {
   );
 }
 
+/** A figure in short form, with its whole dollars on hover. */
+function Dollars({ value, signed = false }: { value: number; signed?: boolean }) {
+  return <span title={formatMoneyFull(value)}>{`${signed && value > 0 ? "+" : ""}${formatMoneyShort(value)}`}</span>;
+}
+
+/** Fares, cost and their difference, last month and this month so far, the months named as the budget panel names them. */
+function MoneyTable({ id, label, money }: { id: string; label: string; money: TwoMonths }) {
+  const last = useSim((s) => (s ? monthColumns(s.tick).last : ""));
+  const now = useSim((s) => (s ? monthColumns(s.tick).now : ""));
+  const row = (month: keyof TwoMonths, name: string) => (
+    <tr data-month={month} data-fares={money[month].fares} data-cost={money[month].cost} data-net={money[month].net}>
+      <th scope="row">{name}</th>
+      <td><Dollars value={money[month].fares} /></td>
+      <td><Dollars value={money[month].cost} /></td>
+      <td><Dollars value={money[month].net} signed /></td>
+    </tr>
+  );
+  return (
+    <table className="line-money" id={id}>
+      <thead>
+        <tr>
+          <th scope="col">{label}</th>
+          <th scope="col">Fares</th>
+          <th scope="col">Cost</th>
+          <th scope="col">Difference</th>
+        </tr>
+      </thead>
+      <tbody>
+        {row("last", last)}
+        {row("now", now)}
+      </tbody>
+    </table>
+  );
+}
+
+/** Every line's money together, as the budget panel has it, and the fare. Nothing until there is a line or some money. */
+function NetworkMoney({ lines }: { lines: number }) {
+  const budget = useSim((s) => s?.budget ?? null);
+  if (!budget) return null;
+  const money = transitMoney(budget);
+  if (lines === 0 && !anyMoney(money)) return null;
+  return (
+    <>
+      <MoneyTable id="lines-money" label="All lines" money={money} />
+      <p className="hint" id="lines-fare" data-fare={budget.fare}>
+        {budget.fare === 0 ? "Buses are free to ride" : `The fare is ${formatFare(budget.fare)} a trip`}, set in the budget. Cost includes every stop’s upkeep.
+      </p>
+    </>
+  );
+}
+
 /** The selected line, opened under its row. */
 function LineDetail({ line }: { line: LineEntry }) {
   const { mirror, sendCommand, lineTool } = useServices();
   const [note, setNote] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const budget = useSim((s) => s?.budget ?? null);
   const adding = useUi((s) => s.tool === "line" && s.lineDraft?.line?.id === line.id);
   const last = useRef<Promise<unknown>>(Promise.resolve());
   const send: Send = (type, payload) => {
@@ -212,6 +268,7 @@ function LineDetail({ line }: { line: LineEntry }) {
           + Add a bus, {formatMoneyShort(LINES_BALANCE.busPrice)}
         </button>
       </div>
+      {budget && <MoneyTable id="line-money" label="This line" money={lineMoney(budget, line.id)} />}
       <div className="line-colours" role="group" aria-label="Colour">
         {LINE_COLOURS.map((c, i) => (
           <button key={c.name} type="button" className="line-colour" data-colour={String(i)} aria-label={c.name} aria-pressed={line.colour === i} title={c.name} style={{ background: lineCss(i) }} onClick={() => line.colour !== i && void send("SetLineColour", () => ({ colour: i }))} />
@@ -254,13 +311,29 @@ function LineDetail({ line }: { line: LineEntry }) {
 /** One line in the list. */
 function LineItem({ line, selected }: { line: LineEntry; selected: boolean }) {
   const why = whyNotRunning(line);
+  const budget = useSim((s) => s?.budget ?? null);
+  const month = useSim((s) => (s ? monthColumns(s.tick).now : ""));
+  const money = budget ? lineMoney(budget, line.id) : null;
   const broken = why === null ? (brokenText(line.broken) ?? turnsBackText(line.turnsBack)) : null;
+  const use = lineUseText(line.use);
+  const load = line.use?.load ?? null;
   return (
-    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))} data-wait={line.wait === null ? undefined : String(line.wait)}>
+    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))} data-wait={line.wait === null ? undefined : String(line.wait)} data-riders={line.use ? String(line.use.riders) : undefined} data-load={load ? String(load.load) : undefined} data-capacity={load ? String(load.capacity) : undefined} data-full={String(line.wait !== null && isFull(line.use))}>
       <button type="button" className="line-row" aria-expanded={selected} onClick={() => selectLine(selected ? null : line.id)}>
         <span className="line-swatch" style={{ background: lineCss(line.colour) }} />
         <span className="line-name">{line.name}</span>
+        {money && anyMoney(money) && (
+          <span className="line-net" title={`Fares less what its buses cost: ${formatMoneyFull(money.now.net)}`}>
+            {month}: net {money.now.net > 0 ? "+" : ""}{formatMoneyShort(money.now.net)}
+          </span>
+        )}
         <span className="line-figures">{lineFigures(line)}</span>
+        {use !== null && <span className="line-use">{use}</span>}
+        {load && line.wait !== null && isFull(line.use) && (
+          <span className="line-crowd">
+            <span className="line-full">Full</span> riders wait {fullWaitText(load.extraWait)} more. The busiest period sets it for the whole day.
+          </span>
+        )}
         {(why ?? broken) !== null && <span className="line-why">{why ?? broken}</span>}
       </button>
       {selected && <LineDetail line={line} />}
@@ -273,6 +346,7 @@ function LinesBody() {
   useSim((s) => s?.lines ?? null);
   useSim((s) => s?.stops ?? null);
   useSim((s) => s?.linePaths ?? null);
+  useSim((s) => s?.lineCrowds ?? null);
   useSim(() => lineRoutes.version());
   const selected = useUi((s) => s.lineSelected);
   // Lengths are worked out a few milliseconds a frame, so a road built with the panel open does not hold the page.
@@ -295,6 +369,7 @@ function LinesBody() {
         <span className="hint" id="lines-count">{lines.length === 0 ? "No bus lines yet" : `${lines.length} of ${LINES_BALANCE.max} lines`}</span>
         <button type="button" id="line-new" title="Draw a line: click stops, or roads, in order, then press Enter (comma key)" onClick={() => lineTool.begin()}>New line</button>
       </div>
+      <NetworkMoney lines={lines.length} />
       <ul className="lines-list" id="lines-list">
         {lines.map((line) => (
           <LineItem key={`${line.id}:${line.made}`} line={line} selected={line.id === selected} />

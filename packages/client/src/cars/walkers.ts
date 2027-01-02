@@ -23,13 +23,14 @@
 
 import { NO_PLACE, TRAFFIC_BALANCE, TRAFFIC_ZONES_PER_SIDE, TRAFFIC_ZONE_SIZE, TRIP_HOME, WALK_ZONES_LIMIT, type BuildingInfo, type StopState, type Terrain, type TrafficState, type TripQueryRefusal, type ZoneWalks } from "@city-council/sim";
 import { zoomBand } from "../camera/zoom-band";
-import { distanceAt, placeAt, secondsAt, type CarPath, type CarPlace } from "../render/car-path";
-import { CARS, WALKERS, WALKER_COUNTS, type Preset } from "../render/config";
+import { distanceAt, placeAt, secondsAt, type CarPath, type CarPlace, type Crossing } from "../render/car-path";
+import { CARS, GIVE_WAY, WALKERS, WALKER_COUNTS, type Preset } from "../render/config";
 import { junctionAt, liveRoadSegment, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import type { WalkerDraw } from "../render/walker-meshes";
 import type { ReadonlyDeep } from "../protocol/mirror";
+import { walkOn, type BusOnWay, type FootCrossing } from "./give-way";
 import { generator } from "./pick";
-import { frontageOf, periodSeconds, segShape } from "./traffic-cars";
+import { frontageOf, periodSeconds, segShape, type Car } from "./traffic-cars";
 import { WALKING_SPEED, WalkFinder, roughlyAt, walkPath, walkable, type Narrow, type WalkEnd, type WalkRoute } from "./walk-path";
 
 /** Where a stop is drawn: along its segment, and whether it has a sign on each side of the road. */
@@ -56,6 +57,12 @@ export interface WalkersHost {
   stop(id: number): StopSpot | null;
   /** The stops on segment `seg`. */
   stopsOn(seg: number): readonly StopSpot[];
+  /** The cars on screen, which people give way to (#1119). None if left out. */
+  cars?(): readonly Car[];
+  /** The ways of the buses on screen, which wait for nobody. */
+  buses?(): readonly BusOnWay[];
+  /** The light a road has at a junction `ahead` seconds from now, or null where there are none. */
+  light?(node: number, seg: number, ahead: number): "green" | "amber" | "red" | null;
 }
 
 export interface WalkersView {
@@ -103,6 +110,10 @@ export interface Walker extends Walk {
   /** A whole number their clothes, skin and height come from. */
   look: number;
   at: CarPlace;
+  /** Their place among those waiting at the kerb, 0 the nearest it, or -1 while they walk. */
+  waiting: number;
+  /** Whether they stand, at the kerb or part way over. */
+  stands: boolean;
 }
 
 /** Walkers' ids start here, so they never meet a car's. */
@@ -125,6 +136,8 @@ export interface Walkers {
   /** Moves everyone on, and asks and fills the view as it needs. `elapsed` is the frame's real seconds. */
   update(elapsed: number, view: WalkersView): void;
   walkers(): readonly Walker[];
+  /** The roads being crossed or waited at on foot, for the cars (#1119). */
+  crossings(): readonly FootCrossing[];
   walker(id: number): Walker | null;
   draws(): readonly WalkerDraw[];
   /** The one drawn nearest screen point (sx, sy), within `WALKERS.pickPixels` of the figure, or null. */
@@ -197,6 +210,8 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
   let list: Walker[] = [];
   let nextId = WALKER_IDS;
   let drawList: WalkerDraw[] = [];
+  /** The roads being crossed or waited at, by segment and end, as of the last frame. */
+  let crossings = new Map<number, FootCrossing>();
   const finder = new WalkFinder();
   const junctions = new Map<number, Junction | null>();
   /** By walker, the shapes of the roads its path was laid out on. */
@@ -372,7 +387,10 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
 
   function add(net: RoadNet, s: Source, path: CarPath, metres: number): void {
     const { pop, size, trip, home, place, part, stop } = s;
-    const w: Walker = { pop, size, trip, home, place, part, stop, id: nextId++, path, seconds: secondsAt(path, metres), pace: 1 + (random() * 2 - 1) * WALKERS.paceSpread, look: Math.floor(random() * 0x7fffffff), at: { x: 0, y: 0, z: 0, heading: 0, seg: -1 } };
+    // No one comes in on the road itself, where a car may be: they start short of the kerb, not all on one spot.
+    const on = path.crossings.find((c) => metres > c.entry - GIVE_WAY.kerb && metres < c.exit);
+    if (on) metres = Math.max(0, on.entry - GIVE_WAY.kerb - random() * GIVE_WAY.spacing * GIVE_WAY.deep);
+    const w: Walker = { pop, size, trip, home, place, part, stop, id: nextId++, path, seconds: secondsAt(path, metres), pace: 1 + (random() * 2 - 1) * WALKERS.paceSpread, look: Math.floor(random() * 0x7fffffff), at: { x: 0, y: 0, z: 0, heading: 0, seg: -1 }, waiting: -1, stands: false };
     placeAt(path, w.seconds, w.at);
     const shaped = new Map<number, string>();
     for (const seg of path.seg) if (!shaped.has(seg)) shaped.set(seg, segShape(net, seg) ?? "");
@@ -413,6 +431,7 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     if (!placing || (before && Math.hypot(spot.x - before.x, spot.z - before.z) <= WALKERS.viewRadius) || shownOf(s.pop) >= WALKERS.mostPerPop) return;
     add(net, s, path, metres);
   }
+  const crossingKey = (c: Crossing): number => c.from * 2 + (host.state()?.roads.segB[c.from] === c.node ? 1 : 0);
   const spot: CarPlace = { x: 0, y: 0, z: 0, heading: 0, seg: -1 };
 
   /** Brings one more in: from its own door or stop when that is in view, or where its way comes into it. False when the walk tried gives none. */
@@ -486,8 +505,8 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       // Until the new view is asked about, the last one's people are kept, in case the camera goes back to it.
       const near = (w: Walker, at: { x: number; z: number } | null): boolean => at !== null && Math.hypot(w.at.x - at.x, w.at.z - at.z) <= out;
       const shown = most > 0 && zoomBand(view.height) === "street";
+      if (view.running && moved > 0) crossings = walkOn(list, moved, { cars: host.cars?.() ?? [], buses: host.buses?.() ?? [], light: host.light, keyOf: crossingKey });
       list = list.filter((w) => {
-        if (view.running) w.seconds += moved * w.pace;
         placeAt(w.path, w.seconds, w.at);
         if (w.seconds >= w.path.duration) {
           leave(w);
@@ -534,9 +553,10 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       if (list.length > most) list = list.filter((w, i) => i < most || held(w.id));
     },
     walkers: () => list,
+    crossings: () => (list.length > 0 ? [...crossings.values()] : []),
     walker: (id) => list.find((w) => w.id === id) ?? null,
     draws() {
-      drawList = list.map((w) => ({ x: w.at.x, y: w.at.y, z: w.at.z, heading: w.at.heading, pose: Math.floor(distanceAt(w.path, w.seconds) / (WALKERS.step / 2)) % 2, look: w.look }));
+      drawList = list.map((w) => ({ x: w.at.x, y: w.at.y, z: w.at.z, heading: w.at.heading, pose: w.stands ? 1 : Math.floor(distanceAt(w.path, w.seconds) / (WALKERS.step / 2)) % 2, look: w.look }));
       return drawList;
     },
     pickAt(sx, sy, project) {
@@ -576,10 +596,12 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
       if (next === period) return;
       period = next;
       forgetView();
+      crossings = new Map();
       list = list.filter((w) => held(w.id));
     },
     roadsChanged() {
       finder.clear();
+      crossings = new Map();
       junctions.clear();
       const net = host.state()?.roads;
       if (!net) return;
@@ -603,6 +625,7 @@ export function createWalkers(host: WalkersHost, seed = 1069): Walkers {
     reset() {
       random = generator(seed);
       finder.clear();
+      crossings = new Map();
       junctions.clear();
       forgetView();
       list = [];

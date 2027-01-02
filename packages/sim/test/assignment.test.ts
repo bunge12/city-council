@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { bikeOutputOf, createBikeTrips } from "../src/traffic/cycling";
 import { roadTypeIndex, ROAD_TYPES } from "../src/roads/balance";
 import { LEVEL_ELEVATED_1, LEVEL_GROUND, addNode, addSegment, removeSegment, type RoadNetwork } from "../src/roads/network";
 import { freeFlowTime } from "../src/roads/routing";
@@ -416,6 +417,8 @@ describe("the traffic in state (#477)", () => {
       // No line's figures (M6-08), as a city with no line gives, and no bus trips (M6-09).
       ...noLineOutput(),
       ...busOutputOf(createBusTrips()),
+      // And no bike trips (M6-11).
+      ...bikeOutputOf(createBikeTrips()),
     };
     expect(checkAssignmentOutput(output, 5)).toBeNull();
     // The lines' figures (M6-08): each its own kind of array, packed, or none.

@@ -12,7 +12,9 @@ import { finishConstruction } from "./building-fixtures";
 import { buildingsDrawn, canvasShot, frames, holdDrawing, openCity, settle } from "./helpers";
 import { frameTime, mb, memory, perfFigures } from "./measure";
 import { BUILDINGS } from "../packages/client/src/render/config";
-import { CHUNKS_PER_SIDE, CHUNK_SIZE, STOPS_BALANCE, buildScaleCity, buildingInfo, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, planPlaceStop, serialize, stopRoadProblem, type Terrain } from "../packages/sim/src/index";
+import { CHUNKS_PER_SIDE, CHUNK_SIZE, LINES_BALANCE, STOPS_BALANCE, buildScaleCity, buildingInfo, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, lineCount, linePathRows, linePathsFrom, lineRows, planPlaceStop, serialize, step, stopRoadProblem, type Terrain } from "../packages/sim/src/index";
+import { withAssignment } from "../packages/client/test/traffic-town";
+import { createLine, editLine, planCreateLine } from "../packages/sim/src/transit/lines";
 import { placeStop } from "../packages/sim/src/transit/stops";
 
 export type Vec3 = readonly [number, number, number];
@@ -120,9 +122,12 @@ export const scaleCity = () => (built ??= scaleTown());
  * The scale town's bytes with as many bus stops as a city may hold (M6-05),
  * or as its roads have room for, nearest the middle grid first, so the
  * street and district poses look over as many as they can. The most a stop
- * can ask of a frame.
+ * can ask of a frame. The stops nearest the poses are on lines, each from
+ * one stop to the nearest not on a line yet, with the most buses a line
+ * runs (M6-14), and an assignment has routed them. That runs on a copy, so
+ * the town itself is as it was saved.
  */
-export function townWithStops(): { bytes: Uint8Array; stops: number; buildings: number[] } {
+export function townWithStops(): { bytes: Uint8Array; stops: number; buses: number; buildings: number[] } {
   const { bytes, bands } = scaleCity();
   const { state } = deserialize(new Uint8Array(bytes));
   fundCity(state, 1e12);
@@ -140,12 +145,36 @@ export function townWithStops(): { bytes: Uint8Array; stops: number; buildings: 
     placeStop(state, plan.plan);
     stops++;
   }
+  let left = Array.from(state.stops.flags.keys());
+  while (left.length >= STOPS_A_LINE && lineCount(state.lines) < LINES_BALANCE.max) {
+    const list = [left.shift() ?? 0];
+    while (list.length < STOPS_A_LINE) {
+      const from = list[list.length - 1] ?? 0;
+      const far = (s: number) => Math.hypot((state.stops.x[s] ?? 0) - (state.stops.x[from] ?? 0), (state.stops.z[s] ?? 0) - (state.stops.z[from] ?? 0));
+      const next = left.reduce((best, s) => (far(s) < far(best) ? s : best));
+      left = left.filter((s) => s !== next);
+      list.push(next);
+    }
+    const plan = planCreateLine(state, { stops: list });
+    if (!plan.ok) throw new Error(plan.reason);
+    createLine(state, plan.plan);
+  }
+  for (const row of lineRows(state.lines)) editLine(state, { row: { ...row, buses: LINES_BALANCE.mostBuses }, price: 0 });
+  const routed = deserialize(new Uint8Array(serialize(state))).state;
+  routed.speed = 1;
+  withAssignment(() => {
+    for (let t = 0; t < 400 && linePathRows(routed.linePaths).length === 0; t++) step(routed);
+  });
+  const paths = linePathRows(routed.linePaths);
+  if (paths.length === 0) throw new Error("no assignment routed the bus lines");
+  state.linePaths = linePathsFrom(paths.map((row) => ({ ...row, from: state.tick })));
+  const buses = paths.filter((row) => row.hops.length > 0).length * LINES_BALANCE.mostBuses;
   // The buildings within a short walk of the street pose, for `crowd`.
   const buildings = Array.from(state.buildings.flags.keys()).filter((id) => {
     const c = buildingInfo(state, id)?.corners;
     return c && Math.hypot((c[0] ?? 0) - x, (c[1] ?? 0) - z) < 250;
   });
-  return { bytes: Buffer.from(serialize(state)), stops, buildings };
+  return { bytes: Buffer.from(serialize(state)), stops, buses, buildings };
 }
 
 /**
@@ -165,6 +194,9 @@ export async function crowd(page: Page, buildings: readonly number[]): Promise<v
     };
   }, [...buildings]);
 }
+
+/** Stops on each line of `townWithStops`: a town with every stop has the most lines a city runs. */
+const STOPS_A_LINE = 16;
 
 /**
  * The scale town's specs take their figures and screenshots at

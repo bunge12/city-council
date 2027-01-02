@@ -90,8 +90,10 @@ function everyMode(table: TripTable, c: (typeof TRIP_CLASSES)[number]): { cars: 
   const driving = totals(table[c]);
   if (c === "freight") return driving;
   const walking = totals(table.walking[c]);
+  // And the people on bikes (M6-11).
+  const cycling = table.cycling ? totals(table.cycling[c]) : { cars: [], pairs: 0 };
   const perCar = TRAFFIC_BALANCE.trips.peoplePerCar.values[c];
-  return { cars: driving.cars.map((x, p) => x + (walking.cars[p] ?? 0) / perCar), pairs: driving.pairs + walking.pairs };
+  return { cars: driving.cars.map((x, p) => x + ((walking.cars[p] ?? 0) + (cycling.cars[p] ?? 0)) / perCar), pairs: driving.pairs + walking.pairs + cycling.pairs };
 }
 
 /** By pair "origin>destination": its cars in each period. */

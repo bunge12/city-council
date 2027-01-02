@@ -95,6 +95,8 @@ export interface UiState extends RoadToolState, GridToolState, EditToolState, Bu
   trafficPeriod: number;
   /** The road segment whose traffic panel is open (issue #482), or null. */
   trafficSegment: number | null;
+  /** The bus stop whose panel is open, from a click on it on the transit overlay (M6-17), or null. */
+  transitStop: number | null;
 }
 
 export const useUi = create<UiState>(() => ({
@@ -126,6 +128,7 @@ export const useUi = create<UiState>(() => ({
   infoOpen: false,
   trafficPeriod: DEFAULT_PERIOD,
   trafficSegment: null,
+  transitStop: null,
   ...INITIAL_ROAD_TOOL,
   ...INITIAL_GRID_TOOL,
   ...INITIAL_EDIT_TOOL,
@@ -222,9 +225,19 @@ export function setTrafficSegment(segment: number | null): void {
   useUi.setState((s) => (s.trafficSegment === segment ? {} : { trafficSegment: segment }));
 }
 
+/** Opens the panel of bus stop `stop`, or closes it with null (M6-17). */
+export function setTransitStop(stop: number | null): void {
+  useUi.setState((s) => (s.transitStop === stop ? {} : { transitStop: stop }));
+}
+
 // The traffic panel goes with the overlay it was opened from.
 useUi.subscribe((s, prev) => {
   if (s.overlay !== prev.overlay && s.overlay !== "traffic" && s.trafficSegment !== null) useUi.setState({ trafficSegment: null });
+});
+
+// So does the stop's panel.
+useUi.subscribe((s, prev) => {
+  if (s.overlay !== prev.overlay && s.overlay !== "transit" && s.transitStop !== null) useUi.setState({ transitStop: null });
 });
 
 // A tool and its menu is a window too: picking one puts it on top.
@@ -580,6 +593,8 @@ export interface StopHoverReadout {
   road: StopRoad;
   /** The names of the lines that call at it. */
   lines: readonly string[];
+  /** The people using it a day (M6-17), or null where nobody has been counted there. */
+  day: { on: number; off: number; change: number } | null;
 }
 
 export const useStopHover = create<{ hover: StopHoverReadout | null }>(() => ({ hover: null }));
@@ -587,8 +602,30 @@ export const useStopHover = create<{ hover: StopHoverReadout | null }>(() => ({ 
 export function setStopHover(hover: StopHoverReadout | null): void {
   const current = useStopHover.getState().hover;
   if (current === hover) return;
-  if (current && hover && current.x === hover.x && current.y === hover.y && current.stop === hover.stop && current.segment === hover.segment && current.road.type === hover.road.type && current.lines.join() === hover.lines.join()) return;
+  if (current && hover && current.x === hover.x && current.y === hover.y && current.stop === hover.stop && current.segment === hover.segment && current.road.type === hover.road.type && current.lines.join() === hover.lines.join() && current.day?.on === hover.day?.on && current.day?.off === hover.day?.off && current.day?.change === hover.day?.change) return;
   useStopHover.setState({ hover });
+}
+
+/** The bus line under the pointer while the transit overlay is on and no tool is (M6-17): the hop there, and the people riding it an hour in the period shown. */
+export interface TransitHover {
+  x: number;
+  y: number;
+  line: number;
+  name: string;
+  /** Its colour's index. */
+  colour: number;
+  hop: number;
+  perHour: number;
+  period: number;
+}
+
+export const useTransitHover = create<{ hover: TransitHover | null }>(() => ({ hover: null }));
+
+export function setTransitHover(hover: TransitHover | null): void {
+  const current = useTransitHover.getState().hover;
+  if (current === hover) return;
+  if (current && hover && (Object.keys(hover) as (keyof TransitHover)[]).every((k) => current[k] === hover[k])) return;
+  useTransitHover.setState({ hover });
 }
 
 /**
@@ -872,6 +909,40 @@ export const useCarPanel = create<{ car: CarCard | null; following: boolean; arr
 export function showCar(car: CarCard | null): void {
   useCarPanel.setState({ car, following: false, arrived: false, progress: null });
   useUi.setState((s) => ({ windows: stacked(s.windows, "car", car !== null) }));
+  // One vehicle's card at a time.
+  if (car !== null) showBus(null);
+}
+
+/** What the bus card shows of a bus (M6-14, ui/BusPanel.tsx). */
+export interface BusCard {
+  /** The bus's id (cars/buses.ts, `busId`), and its line's. */
+  id: number;
+  line: number;
+  /** The tick the line was made: a line made under a deleted one's id is another. */
+  made: number;
+  name: string;
+  colour: number;
+  /** Which of the line's buses it is, from 1, and how many the line runs. */
+  number: number;
+  buses: number;
+  /** The stop it is heading for, or stands at, from 1, and the stops the line's list has. */
+  stop: number;
+  stops: number;
+  standing: boolean;
+  /** The people aboard, on average over the traffic period shown (cars/buses.ts, `ridersAboard`). */
+  riders: number;
+  /** Where that stop is, or null once it is gone. */
+  at: { x: number; z: number } | null;
+}
+
+export const useBusPanel = create<{ bus: BusCard | null; following: boolean }>(() => ({ bus: null, following: false }));
+
+/** Opens the bus card on `bus`, or closes it with null, letting a followed bus go. */
+export function showBus(bus: BusCard | null): void {
+  if (bus === null && useBusPanel.getState().bus === null) return;
+  useBusPanel.setState({ bus, following: false });
+  useUi.setState((s) => ({ windows: stacked(s.windows, "bus", bus !== null) }));
+  if (bus !== null) showCar(null);
 }
 
 /**
