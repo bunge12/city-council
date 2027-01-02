@@ -1498,6 +1498,68 @@ export const CARS = {
 } as const;
 
 /**
+ * The people on foot drawn at each preset (M6-15): at most `most`, and of
+ * each trip's people those out walking at once, `share` times over. A
+ * trip's people set out evenly through the period and are out for as long as
+ * the walk takes, and the sim counts a commute and a trip to the shops and
+ * none of a day's other walks, so drawn one for one a village of 600 has
+ * one person out. Never more are drawn than are on the trip in the period.
+ * None at Low.
+ */
+export const WALKER_COUNTS = {
+  low: { share: 0, most: 0 },
+  balanced: { share: 12, most: 200 },
+  high: { share: 24, most: 400 },
+} as const satisfies Record<Preset, { share: number; most: number }>;
+
+/**
+ * The people on the sidewalks (M6-15, PRD "Pedestrians"), in the street
+ * band only. Like the cars they run on the motion clock, not the game's.
+ */
+export const WALKERS = {
+  /** Metres from the point the camera looks at that people are asked for and drawn within, and how far past it one walks before it is taken off. */
+  viewRadius: 350,
+  leaveMargin: 60,
+  /** Picks asked of the sim for a view (`zoneWalks`), each standing for the same number of people. */
+  picks: 800,
+  /** Real seconds the camera must hold still before the client asks, metres it moves before a settled view is asked about again, and real seconds at least between asking about one view as the city changes. */
+  settleSeconds: 0.6,
+  askAgainMetres: 100,
+  askAgainSeconds: 30,
+  /** Seconds to wait for the sim's answer before asking again. */
+  answerSeconds: 30,
+  /** Most figures one pop shows as at once: a pop of 80 people is a few, not 80. */
+  mostPerPop: 3,
+  /** How much faster than the sim's walking speed they are drawn, so a street looks busy without looking hurried; each keeps a pace this share either way of it. */
+  timeScale: 1.2,
+  paceSpread: 0.15,
+  /** Milliseconds of a frame finding their ways may take, past the first, and the most tried in a frame. */
+  spawnBudgetMs: 2,
+  triesPerFrame: 40,
+  /** The most road ends a search for a way looks at. */
+  searchMost: 4000,
+  /** What the search adds, in metres, for rounding a corner, and for crossing a road on top of its width: a walker crosses no more than they need to. */
+  cornerMetres: 4,
+  crossingMetres: 12,
+  /** Metres between points of a path along a road, and round a corner. */
+  pathStep: 6,
+  cornerStep: 1.2,
+  /** Metres either side of the corner on the outside of a bend that they round it over. */
+  outerCorner: 2,
+  /** Metres past a junction's cut a road with no zebra is crossed at. */
+  pastCut: 2,
+  /** Where across a sidewalk they walk, shares of its width from the kerb: past the street trees and lights. Beside a bus shelter they pass on its kerb side. On a road with no sidewalk they walk `shoulder` metres past its edge. */
+  across: { from: 0.42, to: 0.88, pastShelter: 0.36, shoulder: 0.8 },
+  /** Metres a step takes: the two poses change over every half of one. */
+  step: 0.75,
+  /** A figure's height in metres, and how much a person's own varies either way, as a share. */
+  height: 1.74,
+  heightSpread: 0.07,
+  /** Screen pixels round a figure a click still picks it within. */
+  pickPixels: 9,
+} as const;
+
+/**
  * The trucks on screen (M5.7-15, PRD "Trucks"). A truck stands for a freight
  * trip as a car stands for a commute, and takes a place in the preset's cap
  * on drawn cars (`CAR_COUNTS`). Two models, each its share of the trucks:
@@ -1653,6 +1715,8 @@ export const MATERIALS = {
   /** Car paint: a clear coat over colour, as the slice's paint (M5.5-02). */
   cars: { roughness: 0.3, metalness: 0.5 },
   scaffolding: { roughness: 0.7, metalness: 0.2 },
+  /** Cloth, mostly (M6-15). */
+  walkers: { roughness: 0.9, metalness: 0 },
 } as const satisfies Record<string, { roughness: number; metalness: number }>;
 
 /**

@@ -185,12 +185,15 @@ import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-li
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
+import { WALKER_IDS, WALK_ALL, WALK_TO_STOP, createWalkers, type Walker, type WalkersReport } from "./cars/walkers";
+import { WALKING_SPEED } from "./cars/walk-path";
+import { createStopSpots } from "./cars/stop-spots";
 import { distanceAt, type CarPath } from "./render/car-path";
 import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
 import { chainRole, supplyOf } from "./ui/trade-lines";
-import { goingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
+import { goingLabel, walkGoingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -532,11 +535,39 @@ const trafficCars = createTrafficCars({
   segmentTrips: (segment, period) => mirror.segmentTrips(segment, period),
   tripPopsMany: (pairs, period, count) => mirror.tripPopsMany(pairs, period, count),
 });
+/** The people the last frame drew, once the view is up. */
+let drawnWalkers: () => number = () => 0;
+/** Where a stop is drawn, once the view is up. */
+let stopDrawnAt: View["stopPlace"] = () => null;
+// The people on the sidewalks (M6-15): from the walks the sim gives for the zones in view, in the same period. They send nothing either.
+const walkers = createWalkers({
+  state: () => mirror.state,
+  terrain: () => shownTerrain,
+  building: (id) => mirror.building(id),
+  zoneWalks: (zones, period, count) => mirror.zoneWalks(zones, period, count),
+  ...createStopSpots(() => mirror.state, (id) => stopDrawnAt(id)),
+});
 // The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
 trafficCars.setPeriod(useUi.getState().trafficPeriod);
+walkers.setPeriod(useUi.getState().trafficPeriod);
 useUi.subscribe((now, before) => {
-  if (now.trafficPeriod !== before.trafficPeriod) trafficCars.setPeriod(now.trafficPeriod);
+  if (now.trafficPeriod === before.trafficPeriod) return;
+  trafficCars.setPeriod(now.trafficPeriod);
+  walkers.setPeriod(now.trafficPeriod);
 });
+/** The cars and the walkers as the car panel sees them (M6-15): one of them is shown, followed and kept at a time, told apart by its id. */
+const movers = {
+  get: (id: number): Car | Walker | null => (id >= WALKER_IDS ? walkers.walker(id) : trafficCars.car(id)),
+  follow(id: number | null): void {
+    walkers.follow(id !== null && id >= WALKER_IDS ? id : null);
+    trafficCars.follow(id !== null && id < WALKER_IDS ? id : null);
+  },
+  followed: (): number | null => trafficCars.followed() ?? walkers.followed(),
+  keep(id: number | null): void {
+    walkers.keep(id !== null && id >= WALKER_IDS ? id : null);
+    trafficCars.keep(id !== null && id < WALKER_IDS ? id : null);
+  },
+};
 /**
  * For tests: `driveCars` steps the motion clock (render/motion-clock.ts) by
  * hand in fixed steps, and the cars with it, while the game runs, even with
@@ -594,6 +625,16 @@ function carCard(car: Car): CarCard {
     };
   }
   return { id: car.id, pop: car.pop, size: car.size, trip: car.trip, home: car.home, place: car.place, homeDensity: mirror.building(car.home)?.density ?? null, homeName: name(car.home), placeName: name(car.place), going: goingLabel(car.trip), freight: null };
+}
+
+/** What the car panel shows of someone on foot (M6-15): the pop and its trip as for its car, and how long the walk takes at the sim's walking pace. */
+function walkerCard(w: Walker): CarCard {
+  const name = (id: number): string => {
+    const b = mirror.building(id);
+    return b ? buildingLines(b).title : "Gone";
+  };
+  const walk = w.part === WALK_ALL ? "all" : w.part === WALK_TO_STOP ? "toStop" : "fromStop";
+  return { id: w.id, pop: w.pop, size: w.size, trip: w.trip, home: w.home, place: w.place, homeDensity: mirror.building(w.home)?.density ?? null, homeName: name(w.home), placeName: name(w.place), going: walkGoingLabel(w.trip, walk), freight: null, walk: { part: walk, minutes: w.path.length / WALKING_SPEED / 60 } };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
@@ -1209,10 +1250,12 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
       view.showRoads(state.roads);
       // A snapshot may be another city: nothing asked about the last one is used.
       trafficCars.reset();
+      walkers.reset();
     }
     else if (update.roadNodes.length > 0 || update.roadSegs.length > 0) view.updateRoads(update.roadNodes, update.roadSegs);
     else return;
     trafficCars.roadsChanged();
+    walkers.roadsChanged();
     const roads = view.roadStats();
     if (roads) {
       setViewReadout({
@@ -1739,6 +1782,15 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       setTransitStop(stop >= 0 ? stop : null);
       if (over && "ribbon" in over) openLine(over.ribbon.line);
       if (over || stop >= 0) return;
+    }
+    // With no tool on, a click on someone on foot opens the same panel as a car's (M6-15), and before a car's: a figure is far the smaller to hit.
+    if (useUi.getState().tool === null) {
+      const pointer = controls.pointer();
+      const walker = pointer ? walkerAtPointer(pointer) : null;
+      if (walker) {
+        showCar(walkerCard(walker));
+        return;
+      }
     }
     // With no tool on, a click on a car opens its panel (M5-19). Cars are drawn below CARS.highest only (#547).
     if (useUi.getState().tool === null && !useUi.getState().underground && rig.heightAboveGround() < CARS.highest) {
@@ -2820,7 +2872,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     followMark = { pans: controls.panned(), x: rig.pose.target.x, z: rig.pose.target.z };
   };
   // While a car is followed the wheel and + and - zoom on it, not on the ground under the pointer.
-  controls.holdTarget(() => trafficCars.followed() !== null);
+  controls.holdTarget(() => movers.followed() !== null);
   /** The route still to drive and the pins of the car panel's car (#619). */
   const carRouteLayer = createGpsRouteLayer(view.scene, "car route");
   const pinLayer = createMapPinLayer(view.scene);
@@ -2860,13 +2912,14 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       }
       pins.push(...endPins.pins);
     }
-    const car = panel.car && !panel.arrived ? trafficCars.car(panel.car.id) : null;
+    const car = panel.car && !panel.arrived ? movers.get(panel.car.id) : null;
     if (car) {
       pins.push({ x: car.at.x, y: car.at.y + MAP_PINS.carLift, z: car.at.z, colour: MAP_PINS.car });
       // Metres a pixel covers at the car, with the line's width and the chevrons' spacing in steps, so it is built again only now and then.
       const c = view.camera.position;
       const perPixel = pinMetres(Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z), view.camera.fov, canvas.clientHeight, 1);
-      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel));
+      // Someone on foot is far smaller than a car, and the line lies on a sidewalk: half as wide.
+      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel)) * (car.id >= WALKER_IDS ? 0.4 : 1);
       const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
       const width = (1 + ROUTE_LINE.rebuildScale) ** step;
       // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
@@ -2912,6 +2965,27 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const distance = Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z);
     return view.pickBuilding(rig.ray(p.x, p.y), distance) >= 0 ? null : car;
   }
+  /** The person drawn under screen point `p`, or null, unless a building stands between them and the camera. */
+  function walkerAtPointer(p: { x: number; y: number }): Walker | null {
+    if (view.walkerCount() === 0) return null;
+    const w = walkers.pickAt(p.x, p.y, projectAhead);
+    if (!w) return null;
+    const c = view.camera.position;
+    return view.pickBuilding(rig.ray(p.x, p.y), Math.hypot(w.at.x - c.x, w.at.y - c.y, w.at.z - c.z)) >= 0 ? null : w;
+  }
+  /** The walkers' frame (M6-15): moved on, asked for and drawn. */
+  const walkersFrame = (seconds: number, moved: number): void => {
+    try {
+      const target = rig.pose.target;
+      walkers.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: view.lighting().preset, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen() });
+      view.setWalkers(walkers.draws());
+    } catch (error) {
+      // As for the cars below: everyone goes, and the view is asked about again.
+      console.error("walkers:", error);
+      walkers.reset();
+      view.setWalkers([]);
+    }
+  };
   const moveCars = (seconds: number, moved: number): void => {
     if (!carsOn) return;
     try {
@@ -2928,37 +3002,38 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const carsFrame = (seconds: number, moved: number): void => {
     const panel = useCarPanel.getState();
     const want = panel.following && panel.car ? panel.car.id : null;
-    if (want !== trafficCars.followed()) {
-      trafficCars.follow(want);
+    if (want !== movers.followed()) {
+      movers.follow(want);
       followMark = null;
-      if (want !== null && !trafficCars.car(want)) useCarPanel.setState({ following: false });
+      if (want !== null && !movers.get(want)) useCarPanel.setState({ following: false });
     }
     // The panel's car stays alive wherever the camera goes, so its progress, arrival and Follow still work after Origin or Destination is clicked.
-    trafficCars.keep(panel.car && !panel.arrived ? panel.car.id : null);
-    const wasFollowed = trafficCars.followed();
+    movers.keep(panel.car && !panel.arrived ? panel.car.id : null);
+    const wasFollowed = movers.followed();
     const target = rig.pose.target;
     trafficCars.update(seconds, { height: rig.heightAboveGround(), x: target.x, z: target.z, pose: poseKey(), preset: useGraphics.getState().shown ?? useGraphics.getState().wanted, running: (mirror.state?.speed ?? 0) > 0, clock: moved, frozen: view.clock.frozen() });
-    const arrived = trafficCars.takeArrived();
+    walkersFrame(seconds, moved);
+    const arrived = trafficCars.takeArrived() ?? walkers.takeArrived();
     // The camera ends where the followed car stopped, unless the player panned it since the last frame.
     if (arrived && arrived.id === wasFollowed && (followMark === null || followKept())) rig.pan(arrived.at.x - rig.pose.target.x, arrived.at.z - rig.pose.target.z);
     if (arrived && useCarPanel.getState().car?.id === arrived.id) useCarPanel.setState({ following: false, arrived: true });
     // The panel's progress bar: how far the shown car is along its route, while it is on screen. Set only when the shown figure would change.
     const shown = useCarPanel.getState();
     if (shown.car && !shown.arrived) {
-      const c = trafficCars.car(shown.car.id);
+      const c = movers.get(shown.car.id);
       const next = c ? { done: Math.round(distanceAt(c.path, c.seconds) / 5) * 5, length: Math.round(c.path.length) } : null;
       const was = shown.progress;
       if (next?.done !== was?.done || next?.length !== was?.length) useCarPanel.setState({ progress: next });
     }
-    const id = trafficCars.followed();
+    const id = movers.followed();
     if (id === null) followMark = null;
     else if (followMark !== null && !followKept()) {
       // The player panned the camera: the car is let go.
-      trafficCars.follow(null);
+      movers.follow(null);
       followMark = null;
       useCarPanel.setState({ following: false });
     } else {
-      const car = trafficCars.car(id);
+      const car = movers.get(id);
       if (car) rig.pan(car.at.x - rig.pose.target.x, car.at.z - rig.pose.target.z);
       markFollow();
     }
@@ -2967,6 +3042,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   };
   carsFrameHook = moveCars;
   motionClock = view.clock;
+  stopDrawnAt = (id) => view.stopPlace(id);
+  drawnWalkers = () => view.walkerCount();
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
   /** What traffic, industry and the hum hear (M5-20): the cars every frame, the buildings every `HUM.countEvery` seconds. */
@@ -3469,6 +3546,19 @@ function cruiseOf(path: CarPath): CarCruise[] {
   return [...out.values()];
 }
 
+/** The people on foot for tests (M6-15): who is on screen, what they stand for and where they are, and how many the last frame drew. */
+interface WalkersState extends WalkersReport {
+  drawn: number;
+  walkers: { id: number; pop: number; size: number; trip: number; home: number; place: number; part: number; stop: number; x: number; y: number; z: number; seg: number; heading: number; length: number; done: number; crossings: number }[];
+}
+function walkersState(): WalkersState {
+  return {
+    ...walkers.report(),
+    drawn: drawnWalkers(),
+    walkers: walkers.walkers().map(({ id, pop, size, trip, home, place, part, stop, at, path, seconds }) => ({ id, pop, size, trip, home, place, part, stop, x: at.x, y: at.y, z: at.z, seg: at.seg, heading: at.heading, length: path.length, done: distanceAt(path, seconds), crossings: path.crossings.length })),
+  };
+}
+
 function carsState(): CarsState {
   return {
     ...trafficCars.report(),
@@ -3543,6 +3633,8 @@ declare global {
       simPace: () => Promise<{ tick: number; pacedMs: number }>;
       /** The cars on screen and what they stand for (M5-19). Read only. */
       cars: () => CarsState;
+      /** The people on the sidewalks and what they stand for (M6-15). Read only. */
+      walkers: () => WalkersState;
       /**
        * Stands the motion clock still, at `at` seconds if given (M5.5-01): the cars stand, and once a view has
        * filled from its answer no car comes or goes. The view is still asked about and filled.
@@ -3595,9 +3687,13 @@ window.cityCouncil = {
   simPace: () => simClock.pace(),
   sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
   cars: carsState,
+  walkers: walkersState,
   freezeClock: (at) => motionClock?.freeze(at),
   freeClock: () => motionClock?.free(),
   motionClock: () => (motionClock ? { seconds: motionClock.now(), frozen: motionClock.frozen() } : null),
   driveCars,
-  resetCars: () => trafficCars.reset(),
+  resetCars: () => {
+    trafficCars.reset();
+    walkers.reset();
+  },
 };

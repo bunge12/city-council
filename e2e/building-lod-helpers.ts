@@ -12,7 +12,7 @@ import { finishConstruction } from "./building-fixtures";
 import { buildingsDrawn, canvasShot, frames, holdDrawing, openCity, settle } from "./helpers";
 import { frameTime, mb, memory, perfFigures } from "./measure";
 import { BUILDINGS } from "../packages/client/src/render/config";
-import { CHUNKS_PER_SIDE, CHUNK_SIZE, STOPS_BALANCE, buildScaleCity, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, planPlaceStop, serialize, stopRoadProblem, type Terrain } from "../packages/sim/src/index";
+import { CHUNKS_PER_SIDE, CHUNK_SIZE, STOPS_BALANCE, buildScaleCity, buildingInfo, deserialize, fundCity, generateTerrain, growScaleCity, heightAt, planPlaceStop, serialize, stopRoadProblem, type Terrain } from "../packages/sim/src/index";
 import { placeStop } from "../packages/sim/src/transit/stops";
 
 export type Vec3 = readonly [number, number, number];
@@ -36,6 +36,7 @@ export interface BuildingStats {
 declare const window: {
   cityCouncil: {
     renderStatus(): { backend: string } | null;
+    mirror: { zoneWalks(zones: readonly number[], period: number, count: number): Promise<unknown> };
     view: Promise<{
       buildingStats(): BuildingStats | null;
       buildingForm(chunk: number): Form | null;
@@ -121,7 +122,7 @@ export const scaleCity = () => (built ??= scaleTown());
  * street and district poses look over as many as they can. The most a stop
  * can ask of a frame.
  */
-export function townWithStops(): { bytes: Uint8Array; stops: number } {
+export function townWithStops(): { bytes: Uint8Array; stops: number; buildings: number[] } {
   const { bytes, bands } = scaleCity();
   const { state } = deserialize(new Uint8Array(bytes));
   fundCity(state, 1e12);
@@ -139,7 +140,30 @@ export function townWithStops(): { bytes: Uint8Array; stops: number } {
     placeStop(state, plan.plan);
     stops++;
   }
-  return { bytes: Buffer.from(serialize(state)), stops };
+  // The buildings within a short walk of the street pose, for `crowd`.
+  const buildings = Array.from(state.buildings.flags.keys()).filter((id) => {
+    const c = buildingInfo(state, id)?.corners;
+    return c && Math.hypot((c[0] ?? 0) - x, (c[1] ?? 0) - z) < 250;
+  });
+  return { bytes: Buffer.from(serialize(state)), stops, buildings };
+}
+
+/**
+ * Has the page's walkers (M6-15) take walks between `buildings` in place of
+ * the sim's answer, more people than any preset draws: no one lives in the
+ * scale town, so the sim would name none.
+ */
+export async function crowd(page: Page, buildings: readonly number[]): Promise<void> {
+  await page.evaluate((ids) => {
+    window.cityCouncil.mirror.zoneWalks = (_zones, _period, count) => {
+      const pick = (k: number) => ids[k % ids.length] ?? 0;
+      const all = (of: (k: number) => number) => Int32Array.from({ length: count }, (_, k) => of(k));
+      return Promise.resolve({
+        tick: 0,
+        result: { ok: true, people: 1e6, each: 1e6 / count, pop: all((k) => k), trip: all(() => 0), size: all(() => 1), home: all((k) => pick(k * 7)), place: all((k) => pick(k * 13 + 5)), board: all(() => -1), leave: all(() => -1) },
+      });
+    };
+  }, [...buildings]);
 }
 
 /**
