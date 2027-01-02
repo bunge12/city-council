@@ -143,6 +143,8 @@ describe("CommandCues", () => {
     expect(cues.cueFor("ZoneCells", {}, ok)).toBe("zone");
     expect(cues.cueFor("BulldozeRoad", {}, ok)).toBe("bulldoze");
     expect(cues.cueFor("BulldozeBuilding", {}, ok)).toBe("bulldoze");
+    expect(cues.cueFor("CreateLine", {}, ok)).toBe("line");
+    expect(cues.cueFor("DeleteLine", {}, ok)).toBe("lineGone");
     expect(cues.cueFor("Undo", {}, ok)).toBe("undo");
     expect(cues.cueFor("SetSpeed", { speed: 1 }, ok)).toBeNull();
     expect(cues.cueFor("NoOp", {}, ok)).toBeNull();

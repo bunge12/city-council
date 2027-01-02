@@ -1,15 +1,32 @@
 // The ambient layers (issue M3-19): wind and open air, always, strongest in
 // the city zoom band; construction while buildings go up in view, in the
 // street band only. M5-20 adds traffic, industry and the city hum
-// (city-layers.ts). All are synthesised (config.ts); there are no audio
+// (city-layers.ts), and M6-20 buses and street life. All are synthesised (config.ts); there are no audio
 // files. The view calls `update` once a frame with the camera's height,
 // where on screen the buildings the renderer is drawing under construction
 // sit, and what the city layers hear, so the sim is never asked.
 
 import { ZOOM_BANDS } from "../camera/config";
 import type { ZoomBand } from "../camera/zoom-band";
-import { HUM, INDUSTRY_SOUND, CONSTRUCTION_SOUND, TRAFFIC_SOUND, WIND } from "./config";
-import { humLevel, industryLevel, panOf, startHum, startIndustry, startTraffic, trafficLevel, type TrafficSource } from "./city-layers";
+import { BUS_SOUND, HUM, INDUSTRY_SOUND, CONSTRUCTION_SOUND, STREET_LIFE, TRAFFIC_SOUND, WIND } from "./config";
+import {
+  busLayer,
+  humLevel,
+  industryLevel,
+  panOf,
+  startBuses,
+  startHum,
+  startIndustry,
+  startStreetLife,
+  startTraffic,
+  streetLifeLevel,
+  trafficLevel,
+  type BusHeard,
+  type BusSource,
+  type StreetSource,
+  type TrafficSource,
+} from "./city-layers";
+import { streetLoops, streetMix } from "./street-synth";
 import { makeTrafficLoops, trafficMix, type TrafficMix } from "./traffic-synth";
 import type { AmbienceBlock, CueOutcome, SoundContext, SoundEngine } from "./engine";
 
@@ -65,6 +82,10 @@ export interface CityHeard {
   filled: readonly number[];
   /** People and jobs filled per hectare round the point the camera looks at. */
   density: number;
+  /** The buses drawn on screen (M6-20). Without them no bus is heard. */
+  buses?: readonly BusHeard[];
+  /** How far across the screen, in pixels, each person on foot drawn on screen is (M6-20). */
+  people?: readonly number[];
 }
 
 /** A held city layer, for the test hook. */
@@ -100,6 +121,10 @@ export interface AmbienceReport {
   traffic: CityLayerReport & { cars: number; load: number };
   /** Factories on screen and their jobs filled. */
   industry: CityLayerReport & { factories: number; filled: number };
+  /** Buses on screen, those of them standing, the engine's revs, and the hisses of brakes and doors played as buses pulled up, with what became of the last asked for. Paused, the buses stand still and the layer is silent. */
+  buses: CityLayerReport & { buses: number; standing: number; revs: number; hisses: number; last: CueOutcome | null };
+  /** People on foot on screen. Paused, they stand still and the layer is silent. */
+  street: CityLayerReport & { people: number };
   /** People and jobs filled per hectare round the view. */
   hum: CityLayerReport & { density: number };
   /** Voices in use, of the cap the cues share. */
@@ -108,10 +133,9 @@ export interface AmbienceReport {
   blocked: AmbienceBlock | null;
 }
 
-/** Whether the traffic's mix moved enough to be worth setting again: not on every frame's small change in load. */
-function mixMoved(a: TrafficMix, b: TrafficMix): boolean {
-  if (Math.abs(a.jam - b.jam) > 0.01) return true;
-  return b.copies.some((c, i) => Math.abs(c - (a.copies[i] ?? 0)) > 0.01);
+/** Whether a mix moved enough to be worth setting again: not on every frame's small change. */
+function gainsMoved(a: readonly number[], b: readonly number[]): boolean {
+  return b.some((g, i) => Math.abs(g - (a[i] ?? 0)) > 0.01);
 }
 
 /** The longest frame the construction timer counts, so a tab coming back from the background does not owe a burst. */
@@ -123,11 +147,13 @@ export class Ambience {
   private readonly traffic;
   private readonly industry;
   private readonly hum;
+  private readonly buses;
+  private readonly street;
   /** Seconds until the next construction sound, while the layer plays. */
   private untilNext = 0;
   private constructionOn = false;
   /** Seconds each city layer has been at zero, so its source runs on a little before it stops. */
-  private readonly quiet = { traffic: Infinity, industry: Infinity, hum: Infinity };
+  private readonly quiet = { traffic: Infinity, industry: Infinity, hum: Infinity, buses: Infinity, street: Infinity };
   /** The traffic's mix of loops from what is in view (#620), and the running source it is set on. */
   private mix: TrafficMix = trafficMix(0, 0);
   private trafficSource: TrafficSource | null = null;
@@ -140,6 +166,32 @@ export class Ambience {
       if (this.trafficSource === source) this.trafficSource = null;
     };
   };
+  /** The engine's revs from the buses in view (M6-20), and the running source they are set on. */
+  private revs: number = BUS_SOUND.idleRevs;
+  private busSource: BusSource | null = null;
+  private readonly startBusesHeld = (ctx: SoundContext, out: AudioNode): (() => void) => {
+    const source = startBuses(ctx, out, this.revs);
+    this.busSource = source;
+    return () => {
+      source.stop();
+      if (this.busSource === source) this.busSource = null;
+    };
+  };
+  /** The buses that were on screen and driving last frame: one of them now standing has just pulled up. */
+  private driving = new Set<number>();
+  /** Seconds since the last hiss. */
+  private sinceHiss = Infinity;
+  /** How loud each copy of the footsteps plays, from the people in view (M6-20), and the running source it is set on. */
+  private crowd: readonly number[] = streetMix(0);
+  private streetSource: StreetSource | null = null;
+  private readonly startStreetHeld = (ctx: SoundContext, out: AudioNode): (() => void) => {
+    const source = startStreetLife(ctx, out, this.crowd);
+    this.streetSource = source;
+    return () => {
+      source.stop();
+      if (this.streetSource === source) this.streetSource = null;
+    };
+  };
   /** Set when a Web Audio call threw: the ambience stays silent rather than stop the frame loop it runs in. */
   private failed = false;
   private report_: AmbienceReport = {
@@ -147,6 +199,8 @@ export class Ambience {
     construction: { level: 0, sites: 0, playing: false, played: 0, last: null, pan: null },
     traffic: { level: 0, wanted: 0, playing: false, pan: 0, cars: 0, load: 0 },
     industry: { level: 0, wanted: 0, playing: false, pan: 0, factories: 0, filled: 0 },
+    buses: { level: 0, wanted: 0, playing: false, pan: 0, buses: 0, standing: 0, revs: BUS_SOUND.idleRevs, hisses: 0, last: null },
+    street: { level: 0, wanted: 0, playing: false, pan: 0, people: 0 },
     hum: { level: 0, wanted: 0, playing: false, pan: 0, density: 0 },
     voices: 0,
     blocked: "locked",
@@ -161,6 +215,8 @@ export class Ambience {
     this.traffic = engine.layer("traffic", { panned: true });
     this.industry = engine.layer("industry", { panned: true });
     this.hum = engine.layer("hum");
+    this.buses = engine.layer("buses", { panned: true });
+    this.street = engine.layer("street", { panned: true });
   }
 
   update(view: AmbientView): void {
@@ -175,6 +231,8 @@ export class Ambience {
         this.engine.hold("traffic", false, this.startTrafficHeld);
         this.engine.hold("industry", false, startIndustry);
         this.engine.hold("hum", false, startHum);
+        this.engine.hold("buses", false, this.startBusesHeld);
+        this.engine.hold("street", false, this.startStreetHeld);
       } catch {
         // Nothing more to stop.
       }
@@ -220,34 +278,86 @@ export class Ambience {
     this.traffic.setLevel(traffic);
     this.traffic.setPan(trafficPan);
     const mix = trafficMix(city.cars.length, city.load);
-    if (mixMoved(this.mix, mix)) {
+    if (gainsMoved([...this.mix.copies, this.mix.jam], [...mix.copies, mix.jam])) {
       this.mix = mix;
       this.trafficSource?.setMix(mix);
     }
     this.industry.setLevel(industry);
     this.industry.setPan(industryPan);
     this.hum.setLevel(hum);
+    const busesHeard = city.buses ?? [];
+    const bus = busLayer(view.running ? busesHeard : [], view.height, view.width);
+    this.buses.setLevel(bus.level);
+    this.buses.setPan(bus.pan);
+    if (Math.abs(bus.revs - this.revs) > 0.005) {
+      this.revs = bus.revs;
+      this.busSource?.setRevs(bus.revs);
+    }
+    const people = city.people ?? [];
+    const street = view.running ? streetLifeLevel(people.length, view.height) : 0;
+    const streetPan = panOf(people, view.width, STREET_LIFE.panSpread);
+    this.street.setLevel(street);
+    this.street.setPan(streetPan);
+    const crowd = streetMix(people.length);
+    if (gainsMoved(this.crowd, crowd)) {
+      this.crowd = crowd;
+      this.streetSource?.setMix(crowd);
+    }
     // Each runs only while it can be heard, and a moment after, so a layer at zero costs the audio thread nothing and holds no voice.
     const frame = Math.min(LONGEST_FRAME, Math.max(0, view.seconds));
-    const wanted = (name: "traffic" | "industry" | "hum", level: number): boolean => {
+    const wanted = (name: keyof typeof this.quiet, level: number): boolean => {
       this.quiet[name] = level > 0 ? 0 : this.quiet[name] + frame;
       return this.quiet[name] < HUM.linger;
     };
     // Traffic waits for its loops, made a couple of milliseconds a frame while the ambience can be heard (#620), so no frame waits for all of them.
+    // The buses' and the street life's are made after them, in later frames, so no frame does the work of both (M6-20).
+    const streetWaits = makeTrafficLoops(0) === null;
     const loopsMade = blocked === null && makeTrafficLoops(Infinity, TRAFFIC_SOUND.msPerFrame) !== null;
+    const streetMade = blocked === null && !streetWaits && streetLoops.make(Infinity, TRAFFIC_SOUND.msPerFrame) !== null;
     const trafficPlaying = this.engine.hold("traffic", wanted("traffic", traffic) && loopsMade, this.startTrafficHeld, true);
     const industryPlaying = this.engine.hold("industry", wanted("industry", industry), startIndustry, true);
     const humPlaying = this.engine.hold("hum", wanted("hum", hum), startHum, true);
+    const busPlaying = this.engine.hold("buses", wanted("buses", bus.level) && streetMade, this.startBusesHeld, true);
+    const streetPlaying = this.engine.hold("street", wanted("street", street) && streetMade, this.startStreetHeld, true);
+    this.pullUps(view, busesHeard, bus.level > 0, frame);
 
     this.report_ = {
       wind: { level: wind, playing: windPlaying },
       construction: { ...c, level, sites: view.sites.length, playing: on },
       traffic: { level: trafficPlaying ? traffic : 0, wanted: traffic, playing: trafficPlaying && traffic > 0, pan: trafficPan, cars: city.cars.length, load: city.load },
       industry: { level: industryPlaying ? industry : 0, wanted: industry, playing: industryPlaying && industry > 0, pan: industryPan, factories: city.factories.length, filled },
+      buses: {
+        level: busPlaying ? bus.level : 0,
+        wanted: bus.level,
+        playing: busPlaying && bus.level > 0,
+        pan: bus.pan,
+        buses: busesHeard.length,
+        standing: busesHeard.filter((b) => b.standing).length,
+        revs: bus.revs,
+        hisses: this.report_.buses.hisses,
+        last: this.report_.buses.last,
+      },
+      street: { level: streetPlaying ? street : 0, wanted: street, playing: streetPlaying && street > 0, pan: streetPan, people: people.length },
       hum: { level: humPlaying ? hum : 0, wanted: hum, playing: humPlaying && hum > 0, pan: 0, density: city.density },
       voices: this.engine.voices,
       blocked,
     };
+  }
+
+  /** The hiss of brakes and doors (M6-20) for a bus on screen that drove last frame and stands now, placed where it is. */
+  private pullUps(view: AmbientView, buses: readonly BusHeard[], heard: boolean, frame: number): void {
+    this.sinceHiss += frame;
+    // Paused, no bus moves: those driving are still the ones that will pull up.
+    if (!view.running) return;
+    const r = this.report_.buses;
+    for (const b of buses) {
+      if (!b.standing || !this.driving.has(b.id) || !heard || this.sinceHiss < BUS_SOUND.hissGap) continue;
+      r.last = this.engine.playOnLayer("buses", BUS_SOUND.hiss, panAt(b.x, view.width, BUS_SOUND.panSpread), BUS_SOUND.hissVoices);
+      if (r.last !== "played") continue;
+      r.hisses++;
+      this.sinceHiss = 0;
+    }
+    this.driving = new Set(buses.filter((b) => !b.standing).map((b) => b.id));
   }
 
   /** The traffic's mix of loops the view last asked for (#620). */
@@ -262,6 +372,8 @@ export class Ambience {
       construction: { ...r.construction },
       traffic: { ...r.traffic },
       industry: { ...r.industry },
+      buses: { ...r.buses },
+      street: { ...r.street },
       hum: { ...r.hum },
       voices: r.voices,
       blocked: r.blocked,
@@ -345,7 +457,7 @@ export interface LayersCost {
   seconds: number;
   /** The wind alone, as before M5-20. */
   wind: { ms: number; share: number };
-  /** The wind, traffic, industry and hum together, each panned as in play. */
+  /** The wind, traffic, industry, buses, street life and hum together, each panned as in play. */
   all: { ms: number; share: number };
 }
 
@@ -364,7 +476,9 @@ export async function layersCost(seconds = 20, sampleRate = 48_000): Promise<Lay
     if (all) {
       // Traffic as busy as it gets: every copy of its loop and the jam playing.
       const busyTraffic = (c: SoundContext, out: AudioNode): (() => void) => startTraffic(c, out, trafficMix(Infinity, 0.8)).stop;
-      for (const start of [busyTraffic, startIndustry]) {
+      const busyStreet = (c: SoundContext, out: AudioNode): (() => void) => startStreetLife(c, out, streetMix(Infinity)).stop;
+      const bus = (c: SoundContext, out: AudioNode): (() => void) => startBuses(c, out, 1).stop;
+      for (const start of [busyTraffic, startIndustry, bus, busyStreet]) {
         const pan = offline.createStereoPanner();
         pan.pan.value = 0.4;
         pan.connect(offline.destination);

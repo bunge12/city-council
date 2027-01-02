@@ -10,6 +10,7 @@
 // end is heard at the start and the loop has no seam.
 
 import { TRAFFIC_SOUND } from "./config";
+import { LoopMaker, drain } from "./loop-maker";
 
 const T = TRAFFIC_SOUND;
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
@@ -26,7 +27,7 @@ export function seeded(seed: number): () => number {
   };
 }
 
-const between = (random: () => number, range: readonly [number, number]): number => range[0] + (range[1] - range[0]) * random();
+export const between = (random: () => number, range: readonly [number, number]): number => range[0] + (range[1] - range[0]) * random();
 
 /** A car going by: closest at `at` seconds into the loop, `distance` metres away, at `speed` m/s, its engine at `rpm`. */
 export interface PassBy {
@@ -277,8 +278,8 @@ function addBlocks(car: CarState, until: number): void {
   Object.assign(car, { s, w, ni, phase, rough, cylinder, lp1, lp2, wLow, wBand, now });
 }
 
-/** Scales `data` to the loops' RMS level, kept under their peak: one pass to measure it, one to scale it, each `CHUNK` samples a slice. */
-function* normalise(data: Float32Array): Generator<void, void> {
+/** Scales `data` to the loops' RMS level, or to `level`, kept under their peak: one pass to measure it, one to scale it, each `CHUNK` samples a slice. */
+export function* normalise(data: Float32Array, level: number = T.rms): Generator<void, void> {
   let sum = 0;
   let most = 0;
   for (let from = 0; from < data.length; from += CHUNK) {
@@ -292,19 +293,11 @@ function* normalise(data: Float32Array): Generator<void, void> {
   }
   if (sum <= 0) return;
   const rms = Math.sqrt(sum / data.length);
-  const scale = Math.min(T.rms / rms, T.peak / most);
+  const scale = Math.min(level / rms, T.peak / most);
   for (let from = 0; from < data.length; from += CHUNK) {
     const to = Math.min(data.length, from + CHUNK);
     for (let i = from; i < to; i++) data[i] = (data[i] as number) * scale;
     yield;
-  }
-}
-
-/** Runs `work` to its end at once. */
-function drain<R>(work: Generator<void, R>): R {
-  for (;;) {
-    const step = work.next();
-    if (step.done) return step.value;
   }
 }
 
@@ -424,10 +417,6 @@ export interface TrafficLoops {
   jam: Float32Array;
 }
 
-/** The loops being made, a little each frame, and the loops once made. Made once a page: they are the same every time. */
-let making: Generator<void, TrafficLoops> | null = null;
-let made: TrafficLoops | null = null;
-
 function* makeLoops(): Generator<void, TrafficLoops> {
   engineTable();
   yield;
@@ -438,10 +427,12 @@ function* makeLoops(): Generator<void, TrafficLoops> {
   return { flow, jam };
 }
 
+/** Made once a page: they are the same every time. */
+const maker = new LoopMaker(makeLoops);
+
 /** Forgets the loops made and half made, so a test can watch them made from the start. */
 export function forgetTrafficLoops(): void {
-  made = null;
-  making = null;
+  maker.forget();
 }
 
 /**
@@ -453,25 +444,5 @@ export function forgetTrafficLoops(): void {
  * they are made, else null.
  */
 export function makeTrafficLoops(slices: number = 1, ms: number = Infinity): TrafficLoops | null {
-  if (made) return made;
-  making ??= makeLoops();
-  // The clock only decides how much is made this frame, never what: the loops come out the same however it is split.
-  const from = Number.isFinite(ms) ? performance.now() : 0;
-  for (let i = 0; i < slices; i++) {
-    if (i > 0 && Number.isFinite(ms) && performance.now() - from >= ms) return null;
-    let step: IteratorResult<void, TrafficLoops>;
-    try {
-      step = making.next();
-    } catch (error) {
-      // A generator that threw is finished: start again from nothing next time.
-      making = null;
-      throw error;
-    }
-    if (step.done) {
-      made = step.value;
-      making = null;
-      return made;
-    }
-  }
-  return null;
+  return maker.make(slices, ms);
 }

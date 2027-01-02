@@ -14,14 +14,14 @@ export const CUE_FOR_COMMAND: Readonly<Record<string, Cue>> = {
   SetJunction: "road",
   PlaceStop: "road",
   PlaceBusStation: "road",
-  CreateLine: "road",
+  CreateLine: "line",
   SetLineStops: "road",
   ZoneCells: "zone",
   BulldozeRoad: "bulldoze",
   BulldozeBuilding: "bulldoze",
   RemoveStop: "bulldoze",
   BulldozeBusStation: "bulldoze",
-  DeleteLine: "bulldoze",
+  DeleteLine: "lineGone",
   Undo: "undo",
 };
 

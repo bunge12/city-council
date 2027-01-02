@@ -6,10 +6,10 @@ export const MAX_VOICES = 6;
 
 /**
  * Voices on top of `MAX_VOICES` for the held traffic, industry and hum
- * (M5-20), one each while it plays. A held layer may also take a voice the
+ * (M5-20), buses and street life (M6-20), one each while it plays. A held layer may also take a voice the
  * short sounds leave free, but never more than both caps together.
  */
-export const HELD_VOICES = 3;
+export const HELD_VOICES = 5;
 
 /** How many of the latest cue requests the test hook keeps. */
 export const CUE_HISTORY = 200;
@@ -34,18 +34,20 @@ export interface ToneRecipe {
   peak: number;
 }
 
-/** A burst of white noise through a low-pass filter, for the bulldozer's rumble. */
+/** A burst of white noise through a filter: low-pass for the bulldozer's rumble, or with a `q` band-pass, for the hiss of a bus's brakes. */
 export interface NoiseRecipe {
   at: number;
   length: number;
   peak: number;
-  /** Low-pass cut-off in Hz. */
+  /** Low-pass cut-off, or the middle of the band, in Hz. */
   cutoff: number;
+  /** How narrow the band is: its centre over its width. */
+  q?: number;
 }
 
 export interface CueRecipe {
   tones: readonly ToneRecipe[];
-  noise?: NoiseRecipe;
+  noise?: NoiseRecipe | readonly NoiseRecipe[];
 }
 
 /** Seconds an envelope takes to reach its peak. Short enough to feel instant, long enough not to click. */
@@ -55,6 +57,7 @@ export const ATTACK = 0.006;
  * The interface cues, each synthesised from these. All but the milestone
  * are under a quarter of a second. A road and a zone rise, an undo falls
  * back, a refusal is a low double buzz that never sounds like the others.
+ * A bus line made is two notes of a door chime up, one deleted is two down.
  * Money spent is two bright clinks, a little late so it follows the cue of
  * the command that spent it (M4-14). A milestone is a rising major chord,
  * the one cue that is a reward, under half a second.
@@ -83,6 +86,18 @@ export const CUES = {
     tones: [
       { wave: "triangle", from: 196, to: 185, at: 0, length: 0.08, peak: 0.6 },
       { wave: "triangle", from: 196, to: 185, at: 0.11, length: 0.08, peak: 0.6 },
+    ],
+  },
+  line: {
+    tones: [
+      { wave: "triangle", from: 659, to: 659, at: 0, length: 0.1, peak: 0.4 },
+      { wave: "triangle", from: 988, to: 988, at: 0.08, length: 0.15, peak: 0.35 },
+    ],
+  },
+  lineGone: {
+    tones: [
+      { wave: "triangle", from: 988, to: 988, at: 0, length: 0.1, peak: 0.35 },
+      { wave: "triangle", from: 494, to: 494, at: 0.08, length: 0.15, peak: 0.4 },
     ],
   },
   money: {
@@ -357,4 +372,135 @@ export const HUM = {
   gain: 0.5,
   loopSeconds: 4,
   cutoff: 200,
+} as const;
+
+/**
+ * Buses (M6-20): the diesel engine of the buses drawn on screen in the street
+ * band, placed left or right where they are, and the hiss of one's brakes and
+ * doors as it pulls up at a stop.
+ *
+ * The engine is one loop, made once in code (street-synth.ts), however many
+ * buses there are. It plays faster and slower with the buses' revs, which
+ * climb and drop through the gears with their speed. The nearer the middle of
+ * the screen a bus is, the more it is heard.
+ */
+export const BUS_SOUND = {
+  /** The layer's level, 0 to 1, with `fullBuses` in the middle of the screen. */
+  level: 0.75,
+  fullBuses: 2.5,
+  /** What a bus at the screen's edge counts for, where one in the middle counts for 1. */
+  edge: 0.15,
+  /** What a bus standing at a stop counts for beside one driving. */
+  idle: 0.4,
+  panSpread: 0.8,
+  /** The source's level under the layer's, before the ambience volume. */
+  gain: 0.5,
+  renderRate: 22_050,
+  seed: 1074,
+  loopSeconds: 6,
+  engine: {
+    /** Firings a second at full revs: a six-cylinder diesel at about 1,000 rpm. The cars' fire at 57 to 90. */
+    firingHz: 50,
+    /** How much stronger or weaker each cylinder fires than the average. */
+    cylinders: [0.16, -0.12, 0.07, -0.05, 0.1, -0.16],
+    roughness: 0.2,
+    /** How far off its time a firing comes, a share of the gap between two. */
+    jitter: 0.03,
+    /** What each firing sets ringing: the exhaust and the body low down, and the knock that makes a diesel a diesel. */
+    rings: [
+      { hz: 74, decay: 0.03, level: 0.7 },
+      { hz: 148, decay: 0.024, level: 1 },
+      { hz: 265, decay: 0.016, level: 0.8 },
+      { hz: 430, decay: 0.01, level: 0.6 },
+      { hz: 1250, decay: 0.004, level: 0.4 },
+      { hz: 2150, decay: 0.0025, level: 0.25 },
+    ],
+    ringSpread: 0.25,
+    /** The gas each firing lets go. Each is over before the next, so it is a rattle and not a rush. */
+    puffs: [
+      { hz: 320, q: 1, decay: 0.009, level: 1.6 },
+      { hz: 1500, q: 1, decay: 0.004, level: 1 },
+    ],
+  },
+  /** Revs as a share of full: standing, and where each gear after the first picks up. Each gear runs to full revs at its top speed, real metres a second as drawn. */
+  idleRevs: 0.56,
+  gearRevs: 0.72,
+  gears: [7, 14, 22, 34],
+  /** Seconds the revs take to settle, as the engine picks up or a gear changes. */
+  revSmoothing: 0.35,
+  fadeIn: 0.05,
+  /** The brakes let go of their air, then the doors open. */
+  hiss: {
+    tones: [{ wave: "sine", from: 120, to: 80, at: 1.25, length: 0.1, peak: 0.25 }],
+    noise: [
+      { at: 0, length: 0.8, peak: 0.34, cutoff: 3800, q: 0.9 },
+      { at: 0.9, length: 0.6, peak: 0.18, cutoff: 2600, q: 1.4 },
+    ],
+  },
+  /** The most hisses at once, and the fewest seconds between two, however many buses pull up. */
+  hissVoices: 2,
+  hissGap: 0.8,
+} as const satisfies { hiss: CueRecipe } & Record<string, unknown>;
+
+/**
+ * Street life (M6-20): footsteps, louder with the people drawn on screen in
+ * the street band and placed where they are on average. They are a loop made
+ * once in code (street-synth.ts), and more people play more copies of it.
+ * There are no voices: a murmur made in code was turned down as sounding
+ * wrong, and recordings are an open question in the PRD.
+ */
+export const STREET_LIFE = {
+  /** The layer's level, 0 to 1, with `fullPeople` on screen: it grows with the square root of their number up to here. */
+  level: 0.6,
+  fullPeople: 60,
+  panSpread: 0.5,
+  gain: 0.85,
+  seed: 1076,
+  /** The sound coming back off the buildings. */
+  echoes: [
+    { after: 0.043, level: 0.15 },
+    { after: 0.071, level: 0.12 },
+    { after: 0.113, level: 0.08 },
+  ],
+  steps: {
+    renderRate: 22_050,
+    /**
+     * The loop played this many times at once, each from `offset` of the way
+     * through it at `rate` times its speed. The first always plays; each
+     * other joins from `from` people on screen, up to `most`, `ramp` people
+     * later. Too many at full level blur into hooves.
+     */
+    copies: [
+      { rate: 1, offset: 0, from: 0, most: 1 },
+      { rate: 0.94, offset: 0.41, from: 4, most: 0.7 },
+      { rate: 1.06, offset: 0.73, from: 16, most: 0.5 },
+    ],
+    ramp: 10,
+    /** As loud as the loop goes: a tap is all peak, so its RMS is low. */
+    rms: 0.033,
+    loopSeconds: 12,
+    people: 2,
+    passSeconds: [5, 8],
+    /** Steps a second. */
+    perSecond: [1.65, 1.95],
+    /** How much higher or lower each person's shoes sound, and how loud they are. */
+    shoe: [0.65, 1.02],
+    near: [0.45, 1],
+    /** How far off its time a step comes, and how much one differs from the next. */
+    uneven: 0.05,
+    spread: 0.41,
+    /** The thump of the heel. */
+    heel: [
+      { hz: 87, decay: 0.019, level: 0.59 },
+      { hz: 224, decay: 0.006, level: 0.86 },
+      { hz: 1465, decay: 0.004, level: 0.48 },
+    ],
+    /** The sole on the sidewalk, the heel and then the toe rolling off it: each `grains` small puffs of noise over `lasts` seconds, from `after` seconds into the step. */
+    grit: [
+      { after: 0, lasts: 0.034, grains: 5, hz: [315, 2040], q: 1.2, decay: [0.002, 0.0145], level: 1 },
+      { after: 0.086, lasts: 0.11, grains: 9, hz: [1100, 2565], q: 1.6, decay: [0.002, 0.0135], level: 0.39 },
+    ],
+  },
+  fadeIn: 0.05,
+  mixSmoothing: 0.4,
 } as const;

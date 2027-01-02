@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { createState, generateTerrain, heightAt, type SimState } from "../packages/sim/src/index";
 import { SEED, buildRoads, groundAt } from "./road-fixtures";
+import { BUS_TOWN, busTown } from "../packages/client/test/bus-town";
 import { cityReady, frames, hideNotes, openCity, openSettings } from "./helpers";
 
 // Issue M3-02: interface sounds. A player places a road, paints a zone,
@@ -9,6 +10,8 @@ import { cityReady, frames, hideNotes, openCity, openSettings } from "./helpers"
 // test hook reports one cue for each, in order, each played once the sim's
 // answer came back. Then the interface volume goes to zero, survives a
 // reload, and a cue asked for after it is not scheduled.
+//
+// Issue M6-20: a bus line made and one deleted each have a cue of their own.
 //
 // Headless Chromium has an audio context but nothing listens, so the test
 // reads the hook (window.cityCouncil.sound) rather than the speakers.
@@ -200,4 +203,20 @@ test("each tool makes its cue when the sim answers, and a zero interface volume 
   await expect(page.locator("#sound-mute")).toBeChecked();
   const muted = await page.evaluate(() => window.localStorage.getItem("city-council:sound"));
   expect(JSON.parse(muted ?? "null")).toEqual({ interface: 0, ambience: 0.5, muted: true });
+});
+
+test("a bus line made and one deleted each make their cue (M6-20)", async ({ page }) => {
+  await openCity(page, busTown(), { name: "Line cues" });
+  await look(page, BUS_TOWN.x[1], BUS_TOWN.z[1], 260);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect.poll(() => page.evaluate(() => window.cityCouncil.sound.unlocked())).toBe(true);
+  await page.evaluate(() => window.cityCouncil.sound.clear());
+  const send = (type: string, payload: unknown) => page.evaluate(([type, payload]) => window.cityCouncil.sendCommand(type, payload), [type, payload] as const);
+
+  // Line 2, over the first two stops of line 0. Its first bus costs money.
+  expect(await send("CreateLine", { stops: [0, 1] })).toMatchObject({ ok: true });
+  await expect.poll(() => cues(page)).toEqual(["line", "money"].map((cue) => ({ cue, outcome: "played" })));
+  await page.evaluate(() => window.cityCouncil.sound.clear());
+  expect(await send("DeleteLine", { line: 2 })).toMatchObject({ ok: true });
+  await expect.poll(() => cues(page)).toEqual([{ cue: "lineGone", outcome: "played" }]);
 });

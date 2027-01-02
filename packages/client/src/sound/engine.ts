@@ -377,14 +377,16 @@ function synthesise(s: Started, recipe: CueRecipe, start: number, out: AudioNode
     osc.stop(t + tone.length + 0.02);
     length = Math.max(length, tone.at + tone.length);
   }
-  if (recipe.noise) {
-    const n = recipe.noise;
+  for (const n of recipe.noise ? [recipe.noise].flat() : []) {
     const t = start + n.at;
     const source = ctx.createBufferSource();
     source.buffer = s.noise;
+    // A burst longer than the noise kept plays it round again.
+    source.loop = n.length + 0.02 > NOISE_SECONDS;
     const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
+    filter.type = n.q === undefined ? "lowpass" : "bandpass";
     filter.frequency.setValueAtTime(n.cutoff, t);
+    if (n.q !== undefined) filter.Q.setValueAtTime(n.q, t);
     const env = envelope(ctx, t, n.length, n.peak);
     source.connect(filter);
     filter.connect(env);
@@ -405,9 +407,12 @@ function envelope(ctx: SoundContext, t: number, length: number, peak: number): G
   return env;
 }
 
-/** A quarter of a second of white noise, made once, for every rumble. */
+/** Seconds of white noise kept. */
+const NOISE_SECONDS = 0.25;
+
+/** A quarter of a second of white noise, made once, for every rumble and hiss. */
 function noiseBuffer(ctx: SoundContext): AudioBuffer {
-  const frames = Math.max(1, Math.floor(ctx.sampleRate / 4));
+  const frames = Math.max(1, Math.floor(ctx.sampleRate * NOISE_SECONDS));
   const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < frames; i++) data[i] = Math.random() * 2 - 1;

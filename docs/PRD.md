@@ -2770,7 +2770,7 @@ The bike joined the split in #1065 (M6-11).
 - [x] The transit overlay and the readouts of a stop and a line
 - [ ] Following a rider onto a bus and off
 - [x] Mode share in the statistics panel
-- [ ] Sound: buses and street life
+- [x] Sound: buses and street life
 - [ ] Balance runs, sources, and M5's traffic checks done again
 - [ ] Walkthrough
 - [x] Bus stations for 6 and 12 lines, and the cap on a kerb stop (M6-23, added on 30 December 2026)
@@ -3142,7 +3142,7 @@ Sound is built in three steps, each when the thing it describes exists.
 | M5 to M8 | Ambient layers, each added by the module that creates its source |
 | M11 | Music, if any, and the final mix |
 
-**Interface sounds.** Short cues for placing a road, painting a zone, bulldozing, a rejected action, money spent, and a milestone reached. They make the tools feel responsive, which is why they come early.
+**Interface sounds.** Short cues for placing a road, painting a zone, bulldozing, a bus line made or deleted, a rejected action, money spent, and a milestone reached. They make the tools feel responsive, which is why they come early.
 
 **Ambience.** What you hear follows what is on screen and how far out the camera is.
 
@@ -3168,6 +3168,7 @@ How it is built:
 - **Settings.** Separate volumes for interface, ambience and music, and a mute. The choice is remembered.
 - **Generated in code where that is good enough.** Interface cues and simple layers such as wind, hum and traffic are synthesised, which keeps them MIT and the download small. Layers that synthesis does badly, such as birds and voices, would need recordings under a licence that allows it.
 - **Traffic is cars, not noise** (#620). M5-20's traffic was filtered noise with a slow swell, and players heard static or the sea. Traffic is now made from cars: each an engine, harmonics of its firing rate that are a little uneven from one cylinder to the next, under the rush of its tyres, loud and bright as it passes and dull far off, its pitch dropping as it goes by. Two loops are made in code once a page, 50 to 150 ms of work spread at about 2 ms a frame, so no frame waits for all of it: cars going by, and cars idling and pulling away in a jam. More cars on screen play more copies of the first, each offset and at its own speed, and congestion fades it toward the jam. That is four looped sources and one voice however many cars there are.
+- **Buses and street life** (M6-20). Both are street band layers, made in code once a page a little each frame after the traffic's loops, with a voice each, and both are silent while the game is paused, as the traffic is. A bus is one loop of a diesel engine's firings, lower than any car's, whatever the number of buses. Its level and place come from the buses drawn on screen, those nearest the middle counting most, and it plays faster and slower with their revs through the gears. A bus that pulls up at a stop in view lets out its brakes' air, then opens its doors, as one short sound. Street life is footsteps alone. A murmur of voices made in code was tried, and the owner heard it as weird, so voices wait on the open question about recordings. A line made and a line deleted each have an interface cue, two notes up and two down.
 
 ### After v1
 
