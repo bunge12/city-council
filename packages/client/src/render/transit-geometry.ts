@@ -47,19 +47,20 @@ export interface TransitRibbon extends RouteLine {
 }
 
 /**
- * The ribbons of `lines`, each hop's as wide as its riders. On each road,
+ * The ribbons of `lines`, each hop as wide as `widthOf` gives it: on the
+ * overlay by its riders. On each road,
  * each way it is driven, the lines lie side by side to the right of the
  * centre line in id order, `gapPx` apart, each in a lane as wide as its
  * widest hop there. Where a line's lane moves from one road to the next, as
  * where another line joins, the ribbon crosses over between the points
  * either side of the node.
  */
-export function layTransit(lines: readonly TransitLine[]): TransitRibbon[] {
+export function layTransit(lines: readonly TransitLine[], widthOf: (hop: TransitHop, line: TransitLine) => number = (h) => ribbonWidth(h.perHour)): TransitRibbon[] {
   /** By directed edge: the widest hop of each line on it, by line id. */
   const lanes = new Map<number, Map<number, number>>();
   for (const l of lines) {
     for (const h of l.hops) {
-      const width = ribbonWidth(h.perHour);
+      const width = widthOf(h, l);
       for (const e of h.edges) {
         let on = lanes.get(e);
         if (!on) lanes.set(e, (on = new Map()));
@@ -98,7 +99,7 @@ export function layTransit(lines: readonly TransitLine[]): TransitRibbon[] {
         }
       }
       if (points.length < 6) continue;
-      out.push({ points: Float64Array.from(points), colour: l.colour, widthPx: ribbonWidth(h.perHour), across: Float64Array.from(across), line: l.id, hop: k, perHour: h.perHour });
+      out.push({ points: Float64Array.from(points), colour: l.colour, widthPx: widthOf(h, l), across: Float64Array.from(across), line: l.id, hop: k, perHour: h.perHour });
     }
   }
   return out;

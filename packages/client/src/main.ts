@@ -91,7 +91,7 @@ import { draftOutlines, planItemAt, planOutlines, type PlanOutline } from "./ren
 import type { PreviewShape } from "./render/road-preview-geometry";
 import { createConnectionMarkLayer } from "./render/connection-marks";
 import { connectionMarks } from "./render/connection-marks-geometry";
-import { isEvenGrade, isRaised, levelLift, liveRoadSegment, roadHeightAlong, roadTypeOf, segPath, type RoadNet } from "./render/road-geometry";
+import { isEvenGrade, isRaised, levelLift, liveRoadSegment, roadHeightAlong, roadTypeOf, segPath, type RoadNet, type SegPath } from "./render/road-geometry";
 import { createRouteLineLayer } from "./render/route-lines";
 import { crossingDirection, routeCentreLine, type RouteLine } from "./render/route-line-geometry";
 import { createSnapMarkLayer } from "./render/snap-marks";
@@ -119,8 +119,9 @@ import { INTERCHANGE_TOOL } from "./tools/config";
 import { JunctionToolController, junctionCardPlace, mainRoadShapes } from "./tools/junction-tool";
 import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
 import { LineToolController, draftColour, nearestStop, type LineHover, type LinePreview, type PlacingStop } from "./tools/line-tool";
-import { LineRoutes, hopCentreLine, openStops, stopPoint, type LandedLine, type LineLength, type LinePoint } from "./tools/line-routes";
+import { LineRoutes, hopCentreLine, openStops, stopPoint, type LineLength, type LinePoint } from "./tools/line-routes";
 import { lineHex, sumOf } from "./ui/line-rows";
+import { NO_PANEL_RIBBONS, PanelLines, type PanelRibbons } from "./tools/panel-lines";
 import { TransitUse } from "./tools/transit-use";
 import { createTransitLayer, type TransitDrawing } from "./render/transit-layer";
 import { openLine } from "./ui/Transit";
@@ -867,6 +868,7 @@ const lineRoutes = new LineRoutes(
   () => lineRoads,
 );
 const transitUse = new TransitUse(lineRoutes);
+const panelLines = new PanelLines(lineRoutes, transitUse);
 const lineTool = new LineToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -2093,9 +2095,13 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     if (!roads || seg < 0 || !isRoadSegment(roads, seg)) return null;
     return { type: roads.segType[seg] ?? 0, oneWay: allForward(roadTypeOf(roads, seg)) };
   };
-  // The bus lines drawn (M6-06): the one being drawn, those sent, and the one selected in the open panel, each a ribbon on its
-  // side of the road along the client's own routes, and its stops' numbers. Built again when the line, the roads or the scale change.
-  const lineLayer = createRouteLineLayer(view.scene, { name: "bus lines", opacity: LINE_LOOK.opacity, gapPx: LINE_LOOK.gapPx, lift: LINE_LOOK.lift });
+  // The bus lines drawn (M6-06): while the panel is open every line of the city (#1135, tools/panel-lines.ts), and over them those
+  // sent and the one being drawn, each a ribbon on its side of the road, with the numbers of the stops of the one in hand. Built
+  // again when a line, the roads or the scale change.
+  // In two layers, so a step of the draft does not build the whole city's lines again.
+  const lineLook = { opacity: LINE_LOOK.opacity, gapPx: LINE_LOOK.gapPx, lift: LINE_LOOK.lift };
+  const lineLayer = createRouteLineLayer(view.scene, { name: "bus lines", ...lineLook });
+  const draftLayer = createRouteLineLayer(view.scene, { name: "bus line draft", ...lineLook });
   // Every stop, ringed while the line tool is on: from the city band the signs are not drawn, and lower down they are small.
   const lineStopMarks = createSnapMarkLayer(view.scene, () => hooks.terrain);
   /** One line to draw: where its stops stand, with each one's id, or below 0 for one being placed. */
@@ -2105,10 +2111,6 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     loop: boolean;
     colour: number;
     widthPx: number;
-    /** The path its buses drive (M6-08), or null to find one here. */
-    landed: LandedLine | null;
-    /** Whether the transit overlay draws its ribbon, as wide as its riders, so it is only numbered here (M6-17). */
-    onOverlay: boolean;
   }
   /** Where stop `id` of a draft stands: a stop of the city, or one being placed, on the road its preview gave. */
   const draftPoint = (id: number, placing: readonly PlacingStop[]): LinePoint | null => {
@@ -2126,7 +2128,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const point = draftPoint(id, placing);
       return point ? [{ id, point }] : [];
     });
-    return { points: at.map((p) => p.point), ids: at.map((p) => p.id), loop: loop && at.length > 1, colour, widthPx, landed: null, onOverlay: false };
+    return { points: at.map((p) => p.point), ids: at.map((p) => p.id), loop: loop && at.length > 1, colour, widthPx };
   };
   let lineKey = "";
   let lineRibbons: RouteLine[] = [];
@@ -2136,15 +2138,25 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const showLines = (over: LinePreview | null): DrawnLine | null => {
     const ui = useUi.getState();
     const state = mirror.state;
+    const net = state?.roads as RoadNet | undefined;
+    const deck = bridgeDeckLevel(hooks.terrain.waterLevel);
+    const heightOf = (f: SegPath) => roadHeightAlong(net as RoadNet, hooks.terrain, f, deck);
+    /** Those sent, then the draft. */
     const lines: DrawnLine[] = [];
     let draft: DrawnLine | null = null;
-    if (state) {
+    let selected: DrawnLine | null = null;
+    let city: PanelRibbons = NO_PANEL_RIBBONS;
+    if (state && net) {
       const editing = ui.lineDraft?.line?.id ?? -1;
-      if (ui.linesOpen && ui.lineSelected !== null && ui.lineSelected !== editing && isLine(state.lines as LineState, ui.lineSelected)) {
-        const row = readLine(state.lines as LineState, ui.lineSelected);
-        const { stops, loop } = openStops(row.stops);
-        const landed = lineRoutes.landed(state, row.id);
-        lines.push({ ...drawnLine(stops, loop, row.colour, LINE_LOOK.widthPx, []), landed, onOverlay: ui.overlay === "transit" && landed !== null });
+      if (ui.linesOpen) {
+        const picked = ui.lineSelected !== null && ui.lineSelected !== editing && isLine(state.lines as LineState, ui.lineSelected) ? ui.lineSelected : -1;
+        if (picked >= 0) {
+          const row = readLine(state.lines as LineState, picked);
+          const { stops, loop } = openStops(row.stops);
+          selected = drawnLine(stops, loop, row.colour, LINE_LOOK.widthPx, []);
+        }
+        // The transit overlay draws the lines with a path itself, as wide as their riders (M6-17).
+        city = panelLines.drawing(state, net, { selected: picked, editing, overlay: ui.overlay === "transit" }, lineHex, heightOf);
       }
       for (const sent of ui.lineSent) lines.push(drawnLine(sent.draft.stops, sent.draft.loop, sent.colour, LINE_LOOK.draftPx, []));
       if (ui.lineDraft) {
@@ -2153,26 +2165,23 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         lines.push(draft);
       }
     }
-    const key = lines.length === 0 ? "" : `${lineRoutes.version()}|${lines.map((l) => `${l.colour},${l.widthPx},${l.loop},${l.landed?.from ?? ""},${l.onOverlay}:${l.points.map((p) => `${p.seg},${p.x},${p.z}`).join(";")}`).join("|")}`;
+    const key = lines.length === 0 ? "" : `${lineRoutes.version()}|${lines.map((l) => `${l.colour},${l.widthPx},${l.loop}:${l.points.map((p) => `${p.seg},${p.x},${p.z}`).join(";")}`).join("|")}`;
     if (key !== lineKey) {
       lineKey = key;
       lineRibbons = [];
-      const net = state?.roads as RoadNet | undefined;
-      if (net) {
-        const deck = bridgeDeckLevel(hooks.terrain.waterLevel);
-        for (const l of lines) {
-          if (l.onOverlay) continue;
-          for (const hop of l.landed?.hops ?? lineRoutes.drive(l.points, l.loop)) {
-            if (hop) lineRibbons.push({ points: hopCentreLine(net, hop, (f) => roadHeightAlong(net, hooks.terrain, f, deck), LINE_LOOK.step), colour: lineHex(l.colour), widthPx: l.widthPx });
-          }
+      for (const l of net ? lines : []) {
+        for (const hop of lineRoutes.drive(l.points, l.loop)) {
+          if (hop) lineRibbons.push({ points: hopCentreLine(net as RoadNet, hop, heightOf, LINE_LOOK.step), colour: lineHex(l.colour), widthPx: l.widthPx });
         }
       }
     }
     const target = rig.pose.target;
-    lineLayer.show(lineRibbons, lineRibbons.length > 0 ? scaleAt(target.x, target.z) : 1, key);
-    document.body.dataset["lineRibbons"] = String(lineRibbons.length);
-    // The numbers of the line in hand: the draft's, or else the selected line's. The first of `lines` is the selected one.
-    const numbered = draft ?? (ui.tool === "line" ? null : (lines[0] ?? null));
+    const lineScale = city.ribbons.length + lineRibbons.length > 0 ? scaleAt(target.x, target.z) : 1;
+    lineLayer.show(city.ribbons, city.ribbons.length > 0 ? lineScale : 1, String(city.version));
+    draftLayer.show(lineRibbons, lineRibbons.length > 0 ? lineScale : 1, key);
+    document.body.dataset["lineRibbons"] = String(city.ribbons.length + lineRibbons.length);
+    // The numbers of the line in hand: the draft's, or else the selected line's, or the first sent.
+    const numbered = draft ?? (ui.tool === "line" ? null : (selected ?? lines[0] ?? null));
     const marks: LineMark[] = [];
     numbered?.points.forEach((p, i) => {
       v.set(p.x, heightAt(hooks.terrain, p.x, p.z), p.z).project(view.camera);
@@ -3317,7 +3326,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     stopGhosts.show(ghosts, view.stopShelters(), `${stopPlaceNow ? `${previewId(stopPlaceNow)}:${stopLook}` : "-"}|${stopsSent.map((p) => p.id).join(",")}|${view.stopShelters()}`);
     document.body.dataset["stopPreview"] = stopNow ? stopLook : "";
     setStopToolHover(stopTool.active() && stopNow && pointerNow ? { x: pointerNow.x, y: pointerNow.y, preview: stopNow, road: stopRoad(stopNow.seg) } : null);
-    // The bus lines: the one being drawn, those sent and the one selected in the panel.
+    // The bus lines: the one being drawn, those sent and, while the panel is open, every line of the city.
     const lineDrawn = showLines(lineNow);
     setLineToolHover(lineTool.active() && pointerNow && (lineNow || lineDrawn) ? { x: pointerNow.x, y: pointerNow.y, preview: lineNow, ...draftLength(lineDrawn) } : null);
     document.body.dataset["linePreview"] = lineNow?.does ?? "";

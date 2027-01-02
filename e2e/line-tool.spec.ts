@@ -141,6 +141,8 @@ test("draws a line of four stops, a loop and a line through a stop it places, ea
   const readout = page.locator("#line-tool-readout");
   const panel = page.locator("#lines-panel");
   const row = (id: number) => page.locator(`#lines-list > [data-line="${id}"]`);
+  /** Hops of bus lines drawn on the map. */
+  const ribbons = () => page.evaluate(() => document.body.dataset["lineRibbons"]);
 
   await test.step("four stops clicked in order, drawn as a ribbon, and Enter makes the line", async () => {
     await page.keyboard.press("Comma");
@@ -150,7 +152,7 @@ test("draws a line of four stops, a loop and a line through a stop it places, ea
     for (const n of [0, 1, 2, 3]) await click(page, stop(n));
     await expect.poll(() => marks(page)).toEqual([0, 1, 2, 3]);
     // Out and back: three hops each way.
-    await expect.poll(() => page.evaluate(() => document.body.dataset["lineRibbons"])).toBe("6");
+    await expect.poll(ribbons).toBe("6");
     await expect(readout.locator(".detail")).toContainText("4 stops · ");
     await attach(page, testInfo, "a draft of four stops");
     expect(await lines(page)).toEqual([]);
@@ -211,6 +213,22 @@ test("draws a line of four stops, a loop and a line through a stop it places, ea
     await expect(panel).toBeHidden();
     // Nothing is selected on a map with its panel closed.
     await expect.poll(() => marks(page)).toEqual([]);
+  });
+
+  await test.step("the Lines button draws every line on the map, none selected, and takes them off again", async () => {
+    await expect.poll(ribbons).toBe("0");
+    await page.locator("#lines-toggle").click();
+    await expect(panel).toBeVisible();
+    // Three hops out and back, six round the loop, and two out and back.
+    await expect.poll(ribbons).toBe("16");
+    // The line made last is still selected, its stops numbered. A second click on its row lets it go.
+    await expect.poll(() => marks(page)).toEqual([4, 6, 3]);
+    await row(2).locator(".line-row").click();
+    await expect.poll(() => marks(page)).toEqual([]);
+    await expect.poll(ribbons).toBe("16");
+    await attach(page, testInfo, "every line with the panel open");
+    await page.locator("#lines-toggle").click();
+    await expect.poll(ribbons).toBe("0");
     await page.locator("#lines-toggle").click();
     await expect(panel).toBeVisible();
   });
@@ -239,8 +257,8 @@ test("draws a line of four stops, a loop and a line through a stop it places, ea
     }, [TRAFFIC_PERIODS, MORNING_PEAK] as const);
     const text = (seconds: number) => ` · wait ${seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`}`;
     await expect(row(0).locator(".line-figures")).toHaveText(`4 stops · 600 m · 1 bus${text(Math.round(trip))}`);
-    // The ribbon is on the path that landed: three hops each way still.
-    await expect.poll(() => page.evaluate(() => document.body.dataset["lineRibbons"])).toBe("6");
+    // The ribbons are on the paths that landed: as many hops still.
+    await expect.poll(ribbons).toBe("16");
     await attach(page, testInfo, "the wait after a landing");
     // A second bus halves it at once, with no landing.
     await page.locator("#line-bus-more").click();
