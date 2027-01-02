@@ -20,6 +20,8 @@ export interface RouteLine {
   points: Float64Array;
   colour: number;
   widthPx: number;
+  /** Pixels from the centre line to its inner edge at each point, where it is not the layout's `gapPx` all along (M6-17). */
+  across?: Float64Array;
 }
 
 /**
@@ -94,8 +96,6 @@ export function buildRouteLines(lines: readonly RouteLine[], metresPerPixel: num
     const n = Math.floor(p.length / 3);
     if (n < 2) continue;
     const [r, g, b] = linearRgb(l.colour);
-    const inner = layout.gapPx * metresPerPixel;
-    const outer = inner + l.widthPx * metresPerPixel;
     /** The unit direction of the piece from point i to point i + 1, or null where they meet. */
     const dir = (i: number): { x: number; z: number } | null => {
       const dx = (p[(i + 1) * 3] ?? 0) - (p[i * 3] ?? 0);
@@ -129,7 +129,8 @@ export function buildRouteLines(lines: readonly RouteLine[], metresPerPixel: num
       const x = p[i * 3] ?? 0;
       const y = (p[i * 3 + 1] ?? 0) + layout.lift;
       const z = p[i * 3 + 2] ?? 0;
-      for (const side of [inner, outer]) {
+      const inner = (l.across?.[i] ?? layout.gapPx) * metresPerPixel;
+      for (const side of [inner, inner + l.widthPx * metresPerPixel]) {
         positions[v * 3] = x + nx * side;
         positions[v * 3 + 1] = y;
         positions[v * 3 + 2] = z + nz * side;

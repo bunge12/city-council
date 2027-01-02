@@ -7,7 +7,7 @@ import { formatFare, monthColumns } from "./budget-table";
 import { formatMoneyShort } from "./format";
 import { useServices, useSim } from "./hooks";
 import { anyMoney, lineMoney, transitMoney, type TwoMonths } from "./line-money";
-import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, moved, stopsToSend, turnsBackText, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
+import { LINE_COLOURS, brokenText, dropIndex, inkOn, lineCss, lineEntries, lineFigures, fullWaitText, isFull, lineUseText, moved, stopsToSend, turnsBackText, whyNotRunning, type LineEntry, type LineLengths } from "./line-rows";
 import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 
 // The bus line panel (M6-06, PRD "Buses"): every line of the city, and the
@@ -18,7 +18,9 @@ import { selectLine, toggleLines, usePanelOrder, useUi } from "./store";
 //
 // A line's length and wait are the sim's, from the last landing (M6-08).
 // Until a line's first one its length is the client's own route
-// (tools/line-routes.ts) and its wait a dash.
+// (tools/line-routes.ts) and its wait a dash. Its riders and how full it
+// is (M6-17) come from the same landing, and how full follows a bus bought
+// or taken off at once, as the wait does.
 
 /** Milliseconds a frame the panel gives to routing lines whose lengths are not known. */
 const ROUTING_MS = 6;
@@ -313,8 +315,10 @@ function LineItem({ line, selected }: { line: LineEntry; selected: boolean }) {
   const month = useSim((s) => (s ? monthColumns(s.tick).now : ""));
   const money = budget ? lineMoney(budget, line.id) : null;
   const broken = why === null ? (brokenText(line.broken) ?? turnsBackText(line.turnsBack)) : null;
+  const use = lineUseText(line.use);
+  const load = line.use?.load ?? null;
   return (
-    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))} data-wait={line.wait === null ? undefined : String(line.wait)}>
+    <li className={selected ? "line selected" : "line"} data-line={String(line.id)} data-colour={String(line.colour)} data-buses={String(line.buses)} data-running={String(line.running)} data-metres={String(Math.round(line.metres))} data-wait={line.wait === null ? undefined : String(line.wait)} data-riders={line.use ? String(line.use.riders) : undefined} data-load={load ? String(load.load) : undefined} data-capacity={load ? String(load.capacity) : undefined} data-full={String(line.wait !== null && isFull(line.use))}>
       <button type="button" className="line-row" aria-expanded={selected} onClick={() => selectLine(selected ? null : line.id)}>
         <span className="line-swatch" style={{ background: lineCss(line.colour) }} />
         <span className="line-name">{line.name}</span>
@@ -324,6 +328,12 @@ function LineItem({ line, selected }: { line: LineEntry; selected: boolean }) {
           </span>
         )}
         <span className="line-figures">{lineFigures(line)}</span>
+        {use !== null && <span className="line-use">{use}</span>}
+        {load && line.wait !== null && isFull(line.use) && (
+          <span className="line-crowd">
+            <span className="line-full">Full</span> riders wait {fullWaitText(load.extraWait)} more. The busiest period sets it for the whole day.
+          </span>
+        )}
         {(why ?? broken) !== null && <span className="line-why">{why ?? broken}</span>}
       </button>
       {selected && <LineDetail line={line} />}
@@ -336,6 +346,7 @@ function LinesBody() {
   useSim((s) => s?.lines ?? null);
   useSim((s) => s?.stops ?? null);
   useSim((s) => s?.linePaths ?? null);
+  useSim((s) => s?.lineCrowds ?? null);
   useSim(() => lineRoutes.version());
   const selected = useUi((s) => s.lineSelected);
   // Lengths are worked out a few milliseconds a frame, so a road built with the panel open does not hold the page.

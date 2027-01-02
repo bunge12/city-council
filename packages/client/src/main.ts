@@ -119,7 +119,10 @@ import { JunctionToolController, junctionCardPlace, mainRoadShapes } from "./too
 import { StopToolController, linesAt, type StopHover, type StopPreview } from "./tools/stop-tool";
 import { LineToolController, draftColour, nearestStop, type LineHover, type LinePreview, type PlacingStop } from "./tools/line-tool";
 import { LineRoutes, hopCentreLine, openStops, stopPoint, type LandedLine, type LineLength, type LinePoint } from "./tools/line-routes";
-import { lineHex } from "./ui/line-rows";
+import { lineHex, sumOf } from "./ui/line-rows";
+import { TransitUse } from "./tools/transit-use";
+import { createTransitLayer, type TransitDrawing } from "./render/transit-layer";
+import { openLine } from "./ui/Transit";
 import { createStopAreaLayer, type StopPoint } from "./render/stop-areas";
 import { createStopGhostLayer, type StopGhost } from "./render/bus-stop-meshes";
 import type { StopPlace } from "./render/bus-stops";
@@ -145,6 +148,8 @@ import {
   setLandmarkHover,
   setStopHover,
   setStopToolHover,
+  setTransitHover,
+  setTransitStop,
   setLineMarks,
   setLineToolHover,
   raiseTool,
@@ -826,6 +831,7 @@ const lineRoutes = new LineRoutes(
   () => (mirror.state?.roads as RoadNet | undefined) ?? null,
   () => lineRoads,
 );
+const transitUse = new TransitUse(lineRoutes);
 const lineTool = new LineToolController({
   get: () => useUi.getState(),
   set: (patch) => useUi.setState(patch),
@@ -971,6 +977,7 @@ const services: AppServices = {
   stopTool,
   lineTool,
   lineRoutes,
+  transitUse,
   junctionTool,
   interchangeTool,
   roundaboutTool,
@@ -1387,7 +1394,7 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     const cells = view.cellStats();
     document.body.dataset["zoningOverlay"] = String((cells?.visible ?? false) && cells?.colouring === "zoning");
     const overlayNow = useUi.getState().overlay;
-    document.body.dataset["overlay"] = cells?.visible || overlayNow === "traffic" ? (overlayNow ?? "") : "";
+    document.body.dataset["overlay"] = cells?.visible || overlayNow === "traffic" || overlayNow === "transit" ? (overlayNow ?? "") : "";
     document.body.dataset["trafficShown"] = String(view.trafficShown());
     document.body.dataset["cellsPending"] = String(cells?.pending ?? 0);
     document.body.dataset["cellsReserved"] = String(cells?.reserved ?? 0);
@@ -1767,6 +1774,15 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (item >= 0) planMode.toggleSelected(item);
       return;
     }
+    // With the transit overlay on and no tool, a click on a stop's disc opens its panel, one on a line opens the line in the line panel, and one on neither shuts the stop's (M6-17). They are drawn over the cars, so they are picked first.
+    if (useUi.getState().tool === null && useUi.getState().overlay === "transit") {
+      const over = transitUnder(controls.pointer());
+      // A stop's sign and shelter stand beside its disc, and answer the pointer too.
+      const stop = over ? ("stop" in over ? over.stop : -1) : stopUnder(controls.pointer());
+      setTransitStop(stop >= 0 ? stop : null);
+      if (over && "ribbon" in over) openLine(over.ribbon.line);
+      if (over || stop >= 0) return;
+    }
     // With no tool on, a click on someone on foot opens the same panel as a car's (M6-15), and before a car's: a figure is far the smaller to hit.
     if (useUi.getState().tool === null) {
       const pointer = controls.pointer();
@@ -2044,6 +2060,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     widthPx: number;
     /** The path its buses drive (M6-08), or null to find one here. */
     landed: LandedLine | null;
+    /** Whether the transit overlay draws its ribbon, as wide as its riders, so it is only numbered here (M6-17). */
+    onOverlay: boolean;
   }
   /** Where stop `id` of a draft stands: a stop of the city, or one being placed, on the road its preview gave. */
   const draftPoint = (id: number, placing: readonly PlacingStop[]): LinePoint | null => {
@@ -2061,7 +2079,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       const point = draftPoint(id, placing);
       return point ? [{ id, point }] : [];
     });
-    return { points: at.map((p) => p.point), ids: at.map((p) => p.id), loop: loop && at.length > 1, colour, widthPx, landed: null };
+    return { points: at.map((p) => p.point), ids: at.map((p) => p.id), loop: loop && at.length > 1, colour, widthPx, landed: null, onOverlay: false };
   };
   let lineKey = "";
   let lineRibbons: RouteLine[] = [];
@@ -2078,7 +2096,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (ui.linesOpen && ui.lineSelected !== null && ui.lineSelected !== editing && isLine(state.lines as LineState, ui.lineSelected)) {
         const row = readLine(state.lines as LineState, ui.lineSelected);
         const { stops, loop } = openStops(row.stops);
-        lines.push({ ...drawnLine(stops, loop, row.colour, LINE_LOOK.widthPx, []), landed: lineRoutes.landed(state, row.id) });
+        const landed = lineRoutes.landed(state, row.id);
+        lines.push({ ...drawnLine(stops, loop, row.colour, LINE_LOOK.widthPx, []), landed, onOverlay: ui.overlay === "transit" && landed !== null });
       }
       for (const sent of ui.lineSent) lines.push(drawnLine(sent.draft.stops, sent.draft.loop, sent.colour, LINE_LOOK.draftPx, []));
       if (ui.lineDraft) {
@@ -2087,7 +2106,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
         lines.push(draft);
       }
     }
-    const key = lines.length === 0 ? "" : `${lineRoutes.version()}|${lines.map((l) => `${l.colour},${l.widthPx},${l.loop},${l.landed?.from ?? ""}:${l.points.map((p) => `${p.seg},${p.x},${p.z}`).join(";")}`).join("|")}`;
+    const key = lines.length === 0 ? "" : `${lineRoutes.version()}|${lines.map((l) => `${l.colour},${l.widthPx},${l.loop},${l.landed?.from ?? ""},${l.onOverlay}:${l.points.map((p) => `${p.seg},${p.x},${p.z}`).join(";")}`).join("|")}`;
     if (key !== lineKey) {
       lineKey = key;
       lineRibbons = [];
@@ -2095,6 +2114,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       if (net) {
         const deck = bridgeDeckLevel(hooks.terrain.waterLevel);
         for (const l of lines) {
+          if (l.onOverlay) continue;
           for (const hop of l.landed?.hops ?? lineRoutes.drive(l.points, l.loop)) {
             if (hop) lineRibbons.push({ points: hopCentreLine(net, hop, (f) => roadHeightAlong(net, hooks.terrain, f, deck), LINE_LOOK.step), colour: lineHex(l.colour), widthPx: l.widthPx });
           }
@@ -2132,6 +2152,46 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const now = drawnLine(ui.lineDraft.stops, ui.lineDraft.loop, drawn.colour, 0, ui.linePlacing);
     return { metres: lineRoutes.measure(now.points, now.loop).metres, broken: lineRoutes.measure(drawn.points, drawn.loop).broken };
   };
+  // The transit overlay (M6-17): the lines by their riders and the stops by the people using them.
+  const transitLayer = createTransitLayer(view.scene);
+  let transitShown: TransitDrawing | null = null;
+  const showTransit = (): void => {
+    const state = mirror.state;
+    const net = state?.roads as RoadNet | undefined;
+    const ui = useUi.getState();
+    transitShown = null;
+    if (state && net && ui.overlay === "transit") {
+      const deck = bridgeDeckLevel(hooks.terrain.waterLevel);
+      transitShown = transitUse.drawing(state, net, ui.trafficPeriod, lineHex, (f) => roadHeightAlong(net, hooks.terrain, f, deck));
+    }
+    const target = rig.pose.target;
+    transitLayer.show(transitShown, transitShown ? scaleAt(target.x, target.z) : 1);
+    const { ribbons, discs } = transitLayer.counts();
+    document.body.dataset["transitRibbons"] = String(ribbons);
+    document.body.dataset["transitStops"] = String(discs);
+    // The stop went, and its panel with it.
+    if (ui.transitStop !== null && state && !isStop(state.stops as StopState, ui.transitStop)) setTransitStop(null);
+  };
+  /** The stop or the line drawn under screen point `p` on the overlay, looked for again only when the pointer, the camera or what is drawn changes. */
+  let transitKey = "";
+  let transitDrawn: TransitDrawing | null = null;
+  let transitOver: ReturnType<typeof transitLayer.pick> = null;
+  function transitUnder(p: { x: number; y: number } | null): typeof transitOver {
+    if (!p || !transitShown || useUi.getState().tool !== null) return null;
+    const c = view.camera.position;
+    const key = `${p.x},${p.y},${c.x},${c.y},${c.z},${rig.pose.yaw},${rig.pose.pitch}`;
+    if (key !== transitKey || transitDrawn !== transitShown) {
+      transitKey = key;
+      transitDrawn = transitShown;
+      // Read once: the pick asks for many points.
+      const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+      transitOver = transitLayer.pick(p, (x, y, z) => {
+        v.set(x, y, z).project(view.camera);
+        return v.z > 1 || v.z < -1 ? null : { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
+      });
+    }
+    return transitOver;
+  }
   // The bus stop under the pointer with no tool on, looked for again only when the pointer, the camera or the city changes.
   let stopHoverKey = "";
   let stopHovered = -1;
@@ -3148,6 +3208,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const lineDrawn = showLines(lineNow);
     setLineToolHover(lineTool.active() && pointerNow && (lineNow || lineDrawn) ? { x: pointerNow.x, y: pointerNow.y, preview: lineNow, ...draftLength(lineDrawn) } : null);
     document.body.dataset["linePreview"] = lineNow?.does ?? "";
+    showTransit();
     // The interchange tool: the draft open, or the default template's outline under the pointer, and why none fits there.
     const interchangeHover = interchangeTool.active() && cursor ? interchangeTool.hover(cursor.x, cursor.z) : null;
     const interchangeDraft = interchangeTool.current();
@@ -3241,7 +3302,17 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     bottleneckLayer.show(mark.lines, mark.at ? scaleAt(mark.at.x, mark.at.z) : 1, mark.key);
     // The segments marked, for tests.
     document.body.dataset["bottleneckMarked"] = mark.key.split(":")[0] ?? "";
-    const under = land || budgetNow || trafficSeg >= 0 ? null : buildingUnder(cursor);
+    // And while the transit overlay is on, the line or the stop under the pointer (M6-17).
+    const transitNow = transitUnder(pointerNow);
+    const ribbonNow = transitNow && "ribbon" in transitNow ? transitNow.ribbon : null;
+    const discNow = transitNow && "stop" in transitNow ? transitNow.stop : -1;
+    const lineNames = mirror.state?.lines;
+    setTransitHover(
+      ribbonNow && lineNames && pointerNow
+        ? { x: pointerNow.x, y: pointerNow.y, line: ribbonNow.line, name: lineNames.names[ribbonNow.line] ?? "", colour: lineNames.colour[ribbonNow.line] ?? 0, hop: ribbonNow.hop, perHour: ribbonNow.perHour, period: useUi.getState().trafficPeriod }
+        : null,
+    );
+    const under = land || budgetNow || trafficSeg >= 0 || transitNow ? null : buildingUnder(cursor);
     const takes = planTakesNow();
     const taken = under ? takes.by.get(under.id) : undefined;
     const plansNow = mirror.state?.plans;
@@ -3259,16 +3330,29 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
             : toolNow === "bulldoze"
               ? razeNow !== null
               : toolNow !== null;
-    const planItem = toolSpeaks || land || budgetNow || trafficSeg >= 0 || !pointerNow ? null : planItemReadoutUnder(cursor);
+    const planItem = toolSpeaks || land || budgetNow || trafficSeg >= 0 || transitNow || !pointerNow ? null : planItemReadoutUnder(cursor);
     const removesUnder = planItem?.kind === "removeBuilding" && under !== null && plansNow?.itemRef[planItem.item * ITEM_REF] === under.id;
     const planShown = planItem && (under === null || removesUnder) ? planItem : null;
     setPlanItemHover(planShown && pointerNow ? { x: pointerNow.x, y: pointerNow.y, readout: planShown } : null);
     document.body.dataset["planItemHover"] = planShown ? String(planShown.item) : "";
     // A bus stop's readout wins over all of them where its sign or shelter is under the pointer (M6-05).
-    const stopOver = land || budgetNow || trafficSeg >= 0 || planShown ? -1 : stopUnder(pointerNow);
+    const stopOver = discNow >= 0 ? discNow : land || budgetNow || trafficSeg >= 0 || planShown || ribbonNow ? -1 : stopUnder(pointerNow);
     const stopSeg = stopOver >= 0 ? (mirror.state?.stops.seg[stopOver] ?? -1) : -1;
     const stopOverRoad = stopRoad(stopSeg);
-    setStopHover(stopOverRoad && pointerNow ? { x: pointerNow.x, y: pointerNow.y, stop: stopOver, segment: stopSeg, road: stopOverRoad, lines: mirror.state ? linesAt(mirror.state.lines, [stopOver]) : [] } : null);
+    const stopUse = stopOverRoad && mirror.state ? transitUse.stop(mirror.state, stopOver) : null;
+    setStopHover(
+      stopOverRoad && pointerNow
+        ? {
+            x: pointerNow.x,
+            y: pointerNow.y,
+            stop: stopOver,
+            segment: stopSeg,
+            road: stopOverRoad,
+            lines: mirror.state ? linesAt(mirror.state.lines, [stopOver]) : [],
+            day: stopUse ? { on: sumOf(stopUse.on), off: sumOf(stopUse.off), change: sumOf(stopUse.change) } : null,
+          }
+        : null,
+    );
     document.body.dataset["stopHover"] = stopOverRoad ? String(stopOver) : "";
     const stops = mirror.state?.stops;
     const servedFrom = stopOverRoad && stops ? { x: stops.x[stopOver] ?? 0, z: stops.z[stopOver] ?? 0 } : stopNow && stopLook === "ok" ? stopNow.spot : null;
