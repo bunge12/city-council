@@ -186,6 +186,7 @@ import { busiestPairs, squareAt, summariseTrips, zoneCorners, type TripPlace } f
 import { createLoadingScreen } from "./ui/loading-screen";
 import { HiddenPlans } from "./ui/hidden-plans";
 import { planItemReadout, sameReadout, type PlanItemReadout } from "./ui/plan-lines";
+import { zoneModesText } from "./ui/mode-share";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { NORTH_AMERICAN } from "./theme/north-american";
@@ -3532,6 +3533,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       camHeight: `${rig.heightAboveGround().toFixed(0)} m`,
       zoomBand: band,
       cursor: cursor ? metres(cursor) : "-",
+      zoneModes: ui.debugOpen && cursor && mirror.state ? zoneModesText(mirror.state.traffic.modeTrips, cursor.x, cursor.z) : "-",
     });
   });
   return hooks;
