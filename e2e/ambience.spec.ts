@@ -341,10 +341,10 @@ test("a bus is heard while one is in view, hisses as it pulls up at a stop, and 
 
 test("street life is heard where people walk, and not over empty ground or higher up (M6-20)", async ({ page }, testInfo) => {
   test.setTimeout(240_000);
-  // People are placed over many frames, and none has to be drawn to be heard (walkers.spec.ts).
-  await page.setViewportSize({ width: 320, height: 180 });
   await openCity(page, serialize(walkersTown()), { query: "webgl&heldclock&preset=high", name: "Street life" });
   await soundReady(page);
+  // People are placed over many frames, and none has to be drawn to be heard (walkers.spec.ts).
+  await page.setViewportSize({ width: 320, height: 180 });
   await holdDrawing(page, true);
   await lookAt(page, SHOP_STREET.x, SHOP_STREET.z, 200);
   await settle(page);

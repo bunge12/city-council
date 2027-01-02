@@ -454,7 +454,7 @@ export const STREET_LIFE = {
   level: 0.6,
   fullPeople: 60,
   panSpread: 0.5,
-  gain: 0.5,
+  gain: 0.6,
   seed: 1076,
   /** The sound coming back off the buildings. */
   echoes: [
@@ -476,7 +476,8 @@ export const STREET_LIFE = {
       { rate: 1.06, offset: 0.73, from: 16, most: 0.5 },
     ],
     ramp: 10,
-    rms: 0.05,
+    /** As loud as the loop goes: a tap is all peak, so its RMS is low. The murmur's is the same, so the two mix as set. */
+    rms: 0.033,
     loopSeconds: 12,
     people: 2,
     passSeconds: [5, 8],
@@ -503,7 +504,7 @@ export const STREET_LIFE = {
   murmur: {
     seed: 1070,
     /** Beside the footsteps, 0 to 1. At 0 none is heard. */
-    level: 0.7,
+    level: 1,
     /** As the footsteps': voices are heard once a few people are on screen. More than these two together are heard as a chord. */
     copies: [
       { rate: 1, offset: 0, from: 3, most: 1 },
@@ -511,7 +512,7 @@ export const STREET_LIFE = {
     ],
     ramp: 20,
     renderRate: 16_000,
-    rms: 0.05,
+    rms: 0.033,
     loopSeconds: 14,
     people: 4,
     /** Each voice's pitch, Hz, low ones and high ones by turns. */

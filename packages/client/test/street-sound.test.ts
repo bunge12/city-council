@@ -113,12 +113,12 @@ describe("pulling out", () => {
 
 describe("the loops", () => {
   const loops = [
-    ["engine", renderEngine, BUS_SOUND.renderRate],
-    ["steps", renderSteps, STREET_LIFE.steps.renderRate],
-    ["murmur", renderMurmur, STREET_LIFE.murmur.renderRate],
+    ["engine", renderEngine, BUS_SOUND.renderRate, TRAFFIC_SOUND.rms],
+    ["steps", renderSteps, STREET_LIFE.steps.renderRate, STREET_LIFE.steps.rms],
+    ["murmur", renderMurmur, STREET_LIFE.murmur.renderRate, STREET_LIFE.murmur.rms],
   ] as const;
 
-  it.each(loops)("%s comes out the same each time, loud enough, unclipped and without a seam", (_name, render) => {
+  it.each(loops)("%s comes out the same each time, loud enough, unclipped and without a seam", (_name, render, _rate, rms) => {
     const sound = render();
     expect(render()).toEqual(sound);
     let most = 0;
@@ -131,7 +131,8 @@ describe("the loops", () => {
       if (i > 0) step = Math.max(step, Math.abs(v - (sound[i - 1] as number)));
     }
     expect(most).toBeLessThanOrEqual(TRAFFIC_SOUND.peak + 1e-6);
-    expect(Math.sqrt(sum / sound.length)).toBeGreaterThan(0.02);
+    // Its set level is reached, not cut short by its peak.
+    expect(Math.sqrt(sum / sound.length)).toBeCloseTo(rms, 3);
     expect(Math.abs((sound[0] as number) - (sound[sound.length - 1] as number))).toBeLessThanOrEqual(step);
   });
 
@@ -182,8 +183,8 @@ describe("the loops", () => {
       made = streetLoops.make(1);
       slices++;
     }
-    // Some 90 ms of work in all: this many slices keeps one well under a millisecond.
-    expect(slices).toBeGreaterThan(300);
+    // Some 90 ms of work in all, so a slice is a small part of a frame's 2 ms.
+    expect(slices).toBeGreaterThan(1000);
     expect(made.engine).toEqual(renderEngine());
     expect(made.steps).toEqual(renderSteps());
     expect(made.murmur).toEqual(renderMurmur());

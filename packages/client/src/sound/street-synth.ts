@@ -156,9 +156,12 @@ export function* stepsLoop(rate: number = STREET_LIFE.steps.renderRate): Generat
 
 const TABLE = 1024;
 /** One cycle of a voice before the mouth shapes it: harmonics falling off as a voice's do. One extra sample to read past the end. */
-function voiceTable(): Float32Array {
+function* voiceTable(): Generator<void, Float32Array> {
   const table = new Float32Array(TABLE + 1);
-  for (let k = 1; k <= STREET_LIFE.murmur.harmonics; k++) for (let i = 0; i <= TABLE; i++) table[i] = (table[i] as number) + Math.sin((2 * Math.PI * k * i) / TABLE) / k;
+  for (let k = 1; k <= STREET_LIFE.murmur.harmonics; k++) {
+    for (let i = 0; i <= TABLE; i++) table[i] = (table[i] as number) + Math.sin((2 * Math.PI * k * i) / TABLE) / k;
+    yield;
+  }
   return table;
 }
 
@@ -195,8 +198,10 @@ function phrase(random: () => number): { syllables: Syllable[]; seconds: number 
 
 /** Samples between updates of a voice's pitch, level and mouth. */
 const BLOCK = 32;
+/** Blocks of a voice made before the work may stop for the frame. */
+const PHRASE_BLOCKS = 16;
 
-/** Adds one voice saying `syllables` from `start` seconds into the loop `out`. Yields every syllable or so. */
+/** Adds one voice saying `syllables` from `start` seconds into the loop `out`. Yields every `PHRASE_BLOCKS` blocks. */
 function* addPhrase(out: Float32Array, rate: number, start: number, syllables: readonly Syllable[], seconds: number, voice: { hz: number; mouth: number; level: number }, table: Float32Array, random: () => number): Generator<void, void> {
   const M = STREET_LIFE.murmur;
   const n = out.length;
@@ -219,12 +224,12 @@ function* addPhrase(out: Float32Array, rate: number, start: number, syllables: r
   const total = Math.ceil((seconds + 0.1) * rate);
   for (let s = 0; s < total; s += BLOCK) {
     const t = s / rate;
+    if (s > 0 && (s / BLOCK) % PHRASE_BLOCKS === 0) yield;
     while (index < syllables.length - 1 && t >= (syllables[index + 1]?.at ?? Infinity)) {
       index++;
       const next = syllables[index] as Syllable;
       const kind = M.consonants[Math.floor(random() * M.consonants.length)];
       if (kind) addPuff(out, rate, (start + t) * rate - kind.lead * rate, kind, next.level * voice.level, random, kind.rise);
-      yield;
     }
     const now = syllables[index] as Syllable;
     const into = (t - now.at) / now.length;
@@ -269,8 +274,7 @@ function* addPhrase(out: Float32Array, rate: number, start: number, syllables: r
 export function* murmurLoop(rate: number = STREET_LIFE.murmur.renderRate): Generator<void, Float32Array> {
   const M = STREET_LIFE.murmur;
   const random = seeded(M.seed);
-  const table = voiceTable();
-  yield;
+  const table = yield* voiceTable();
   const dry = new Float32Array(Math.round(M.loopSeconds * rate));
   for (let p = 0; p < M.people; p++) {
     // Low voices and high ones by turns; a higher voice has a smaller mouth.

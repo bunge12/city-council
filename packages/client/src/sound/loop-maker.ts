@@ -19,15 +19,24 @@ export class LoopMaker<T extends object> {
 
   /**
    * Makes up to `slices` more slices, stopping once `ms` milliseconds have
-   * gone. Returns the loops once they are made, else null.
+   * gone, or once another as long as the longest so far would run past them,
+   * so a frame keeps to `ms` unless one slice alone is longer. Returns the loops once they are made, else null.
    */
   make(slices: number = 1, ms: number = Infinity): T | null {
     if (this.made) return this.made;
     this.making ??= this.work();
     // The clock only decides how much is made this frame, never what: the loops come out the same however it is split.
-    const from = Number.isFinite(ms) ? performance.now() : 0;
+    const timed = Number.isFinite(ms);
+    const from = timed ? performance.now() : 0;
+    let before = from;
+    let longest = 0;
     for (let i = 0; i < slices; i++) {
-      if (i > 0 && Number.isFinite(ms) && performance.now() - from >= ms) return null;
+      if (timed && i > 0) {
+        const now = performance.now();
+        longest = Math.max(longest, now - before);
+        before = now;
+        if (now - from + longest >= ms) return null;
+      }
       let step: IteratorResult<void, T>;
       try {
         step = this.making.next();
