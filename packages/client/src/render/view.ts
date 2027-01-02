@@ -23,6 +23,7 @@ import { heightAt, type StopState, type Terrain } from "@city-council/sim";
 import { BUILDINGS, BUILDING_PARTS, BUS_STOPS, CARS, CELLS, FRAME_TIME_WINDOW, COVERED_BUILD_MS, PRESET_BENCHMARK, ROADS, STREET_PROPS, TERRAIN_LODS, featureOn, type Backend } from "./config";
 import type { Ray } from "../camera/pick";
 import type { ZoomBand } from "../camera/zoom-band";
+import { createBusLayer, type BusDraw } from "./bus-meshes";
 import { createCarLayer, type CarDraw } from "./car-meshes";
 import { createWalkerLayer, type WalkerDraw } from "./walker-meshes";
 import { createBuildingLayer, setBlockShade, type BuildingLayer, type BuildingSource, type BuildingStats } from "./building-meshes";
@@ -94,7 +95,8 @@ export interface View {
   showTerrain(terrain: Terrain): void;
   /**
    * The one clock for everything on screen that moves on its own (M5.5-01):
-   * real seconds, moved on by each frame unless a test stands it still.
+   * real seconds, moved on by each frame unless the game is paused or a
+   * test stands it still.
    */
   clock: MotionClock;
   /**
@@ -204,6 +206,8 @@ export interface View {
    * 136). Null draws every building finished.
    */
   setGameTick(tick: number | null): void;
+  /** Whether the game runs: while it is paused the motion clock stands, and with it the water, clouds, smoke and trees. */
+  setRunning(on: boolean): void;
   /** The colours building `id` is drawn in, as sRGB hex, or null. For tests. */
   buildingTint(id: number): { wall: number; roof: number; trim: number } | null;
   /** Building `id`'s use as drawn (building-lod.ts, `IN_USE`, `VACANT`, `ABANDONED`), or null if it is not drawn (issue M3-17). */
@@ -215,6 +219,10 @@ export interface View {
   setCars(cars: readonly CarDraw[]): void;
   /** Cars drawn in the last frame. */
   carCount(): number;
+  /** The buses on screen (M6-14, cars/buses.ts): buses in the street band, bars in the district band, and none above it or in the underground view. */
+  setBuses(buses: readonly BusDraw[]): void;
+  /** Buses and bars drawn in the last frame. */
+  busCounts(): { buses: number; bars: number };
   /** The people on the sidewalks (M6-15), in the street band and not in the underground view. Who they are and where comes from outside the renderer. */
   setWalkers(walkers: readonly WalkerDraw[]): void;
   /** People drawn in the last frame. */
@@ -445,6 +453,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   let trafficOverlay = false;
   const cars = createCarLayer(scene, NORTH_AMERICAN.carPaints);
   let carsShown = 0;
+  const buses = createBusLayer(scene, NORTH_AMERICAN.bus);
   const walkers = createWalkerLayer(scene, NORTH_AMERICAN.people);
   let walkersShown = 0;
   // Drawn below CARS.highest, fading out above CARS.fadeFrom (#547).
@@ -627,6 +636,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
   window.addEventListener("resize", resize);
 
   let gameTick: number | null = null;
+  let running = true;
   const before: ((seconds: number, moved: number) => void)[] = [];
   const listeners: ((stats: FrameStats) => void)[] = [];
   const frustum = new Frustum();
@@ -769,7 +779,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       if (renderer.getPixelRatio() !== pixelRatio()) resize();
     }
     const seconds = last >= 0 ? (time - last) / 1000 : 0;
-    const moved = clock.frame(seconds);
+    const moved = clock.frame(seconds, running);
     // The water's waves and wakes move with the clock (M5.5-06); a step by a test moves them too.
     waterTime.value = clock.now();
     // The clouds, the smoke and the trees' sway too (M5.5-15).
@@ -890,6 +900,11 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
       carsShown = cars.count();
     },
     carCount: () => cars.count(),
+    setBuses(list) {
+      // What it writes changes the frame's signature, so a bus that moves draws a frame under cheap frames and one that stands does not.
+      buses.draw(list, underground || band === "city" ? "none" : band === "street" ? "bus" : "bar", camera, canvas.clientHeight);
+    },
+    busCounts: () => buses.counts(),
     setWalkers(list) {
       walkers.draw(band === "street" && !underground ? list : []);
       // As the cars.
@@ -967,6 +982,9 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     },
     buildingStats: () => terrainRoot?.buildings?.stats() ?? null,
     buildingsPendingNear: (radius) => terrainRoot?.buildings?.pendingWithin(camera.position.x, camera.position.z, radius) ?? 0,
+    setRunning(on) {
+      running = on;
+    },
     setGameTick(tick) {
       gameTick = tick;
     },
@@ -1021,6 +1039,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
         terrainRoot?.decor.setLook(decorLook(preset));
         // Every car, parked or in traffic, in paint and glass above Low.
         cars.setPaint(featureOn("carPaint", preset, backend));
+        buses.setPlain(!featureOn("carPaint", preset, backend));
         // The fences and hedges round yards are the end of each model's triangles: Low leaves them out (M5.5-09).
         terrainRoot?.buildings?.setYardDetail(featureOn("yardDetail", preset, backend));
         // Once the layers have their new look: what the switch made, and what the scene's own lights need built.

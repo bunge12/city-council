@@ -110,6 +110,9 @@ function modelGeometry(length: number, width: number, height: number): BufferGeo
 /** A car's parts, for its material: paint, glass, trim (tyres, bumpers and the underside), the head and tail lamps, and the wheels' rims. */
 export const CAR_PART = { paint: 0, glass: 1, trim: 2, headLamp: 3, tailLamp: 4, wheel: 5 } as const;
 
+/** The parts past `CAR_PART`'s that a livery colours (`createCarPaintMaterial`): the body, and a bus's lit destination sign. */
+export const LIVERY_PART = { body: 6, sign: 7 } as const;
+
 type Point = readonly [number, number, number];
 
 /**
@@ -597,22 +600,26 @@ export function paintedCarGeometry(m: { name: string; length: number; width: num
 /**
  * The material of the cars with paint and glass (`CAR_LOOK`, M5.5-10, ported from Slop New York): each instance's
  * paint from its `carPaint` attribute, linear RGB and 1 for a metallic paint, and each vertex's part from `carPart`.
+ * With `livery` a part past the wheels' is painted in one of its colours, by `LIVERY_PART`, whatever the instance's paint: a
+ * bus's (M6-14), whose own paint is only its band.
  */
-export function createCarPaintMaterial(): LitMaterial {
+export function createCarPaintMaterial(livery?: { body: number; sign: number }): LitMaterial {
   const P = CAR_LOOK.paint;
   const G = CAR_LOOK.glass;
   const T = CAR_LOOK.trim;
   const m = litMaterial();
   m.name = "car paint";
   const instance = varying(attribute<"vec4">("carPaint", "vec4"));
-  const paint = instance.xyz;
-  const metallic = instance.w;
   const part = attribute<"float">("carPart", "float");
+  const liveryBody = new Color(livery?.body ?? 0xffffff);
+  const liverySign = new Color(livery?.sign ?? 0xffffff);
+  const paint = livery ? select(part.greaterThan(LIVERY_PART.sign - 0.5), vec3(liverySign.r, liverySign.g, liverySign.b), select(part.greaterThan(LIVERY_PART.body - 0.5), vec3(liveryBody.r, liveryBody.g, liveryBody.b), instance.xyz)) : instance.xyz;
+  const metallic = instance.w;
   const isGlass = part.greaterThan(0.5).and(part.lessThan(1.5));
   const isTrim = part.greaterThan(1.5).and(part.lessThan(2.5));
   const isLamp = part.greaterThan(2.5).and(part.lessThan(4.5));
   const isTail = part.greaterThan(3.5);
-  const isWheel = part.greaterThan(4.5);
+  const isWheel = livery ? part.greaterThan(4.5).and(part.lessThan(5.5)) : part.greaterThan(4.5);
   const ndv = clamp(dot(normalView, positionViewDirection), 0, 1);
   const fresnel = pow(float(1).sub(ndv), CAR_LOOK.fresnelPower);
   // The paint: held back from white, and a metallic one darker at a glancing view.
