@@ -75,7 +75,7 @@ export function hillPenalty(grade: number): number {
 }
 
 /** Whether a segment end at `level` is one a bike rides: on the ground, a bridge or a viaduct. */
-function rideableLevel(level: number): boolean {
+export function rideableLevel(level: number): boolean {
   return level === LEVEL_GROUND || level === LEVEL_BRIDGE || level === LEVEL_VIADUCT;
 }
 

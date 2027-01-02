@@ -20,6 +20,7 @@ import type { AppServices } from "./services";
 import { shortcutFor, toggledSpeed } from "./shortcuts";
 import { LandValueLegend, LandValueReadout } from "./LandValue";
 import { BudgetLegend, BudgetReadout } from "./Budget";
+import { CyclingLegend, CyclingReadout } from "./Cycling";
 import { TrafficLegend, TrafficPanel, TrafficReadout } from "./Traffic";
 import { StopPanel, TransitLegend, TransitReadout } from "./Transit";
 import { BottleneckList } from "./Bottlenecks";
@@ -235,6 +236,7 @@ function Shell() {
         <BottleneckList />
         <TrafficPanel />
         <TransitLegend />
+        <CyclingLegend />
         <StopPanel />
         <PlanPanel />
         <CarPanel />
@@ -276,6 +278,7 @@ function Shell() {
       <BudgetReadout />
       <TrafficReadout />
       <TransitReadout />
+      <CyclingReadout />
     </>
   );
 }
