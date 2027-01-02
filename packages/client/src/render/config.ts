@@ -1673,6 +1673,8 @@ export const BUSES = {
   carWait: 40,
   /** Metres from the stop line within which a bus takes a junction with no lights. */
   entersWithin: 14,
+  /** Seconds a bus lets the cars cross before it at a junction until it is its turn. */
+  claimWait: 6,
   /** The share of a car's hardest braking a bus counts on from the one ahead. */
   carBrakes: 0.6,
   /** Seconds one bus needs to pull out of a stop and the next to pull in, and the least a bus stands at one that is due more buses than it can take. */

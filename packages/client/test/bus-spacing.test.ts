@@ -139,12 +139,14 @@ describe("a bus among the cars", () => {
     return { id: 1, pop: 1, model: 0, seconds, rate: 1, leader: -1, waited: 0, ...freshJunctionFields(), at: placeAt(path, seconds, { x: 0, y: 0, z: 0, heading: 0, seg: -1 }), path } as unknown as Car;
   };
   /** Drives a bus along `path` from `metres` for `seconds`, and gives how far it got. */
-  const bus = (path: CarPath, metres: number, seconds: number, road: () => RoadAhead, spacing = new BusSpacing(SIZE)): number => {
+  const bus = (path: CarPath, metres: number, seconds: number, road: () => RoadAhead, { spacing = new BusSpacing(SIZE), free = 15, onto = () => undefined }: { spacing?: BusSpacing; free?: number; onto?: (metres: number) => void } = {}): number => {
     expect(spacing.add(7, path, metres)).toBe(true);
     let at = metres;
     for (let t = 0; t < seconds; t += 0.1) {
-      spacing.step([{ id: 7, path, metres: at, free: 15, standing: false }], 0.1, road());
-      at = Math.min(spacing.end(7), at + 1.5 * spacing.rate(7));
+      spacing.look(road());
+      spacing.step([{ id: 7, path, metres: at, free, standing: false }], 0.1);
+      at = Math.min(spacing.end(7), at + free * 0.1 * spacing.rate(7));
+      onto(at);
     }
     return at;
   };
@@ -156,6 +158,28 @@ describe("a bus among the cars", () => {
     expect(at + SIZE.length / 2).toBeLessThan(80 - 2.3 - 1);
     expect(at).toBeGreaterThan(60);
     expect(bus(along, 20, 25, () => roadAhead(host([]), SIZE))).toBeGreaterThan(300);
+  });
+
+  it("is not slowed by a car that follows it", () => {
+    const behind = { ...car(along, 5) };
+    const follow = (metres: number): void => {
+      behind.seconds = secondsAt(along, Math.max(0, metres - 32));
+      placeAt(along, behind.seconds, behind.at);
+    };
+    follow(40);
+    const at = bus(along, 40, 8, () => roadAhead(host([{ ...behind, path: { ...along, time: along.dist.map((d) => d / 28), duration: along.length / 28 } }]), SIZE), { free: 28, onto: follow });
+    expect(at).toBeGreaterThan(250);
+  });
+
+  it("claims its turn at a junction the cars never leave free", () => {
+    const x = over.crossings[0] ?? expect.fail("no junction");
+    const spacing = new BusSpacing(SIZE);
+    const crossing = { ...car(over, x.line), cleared: true };
+    const before = bus(along, 180, 5, () => roadAhead(host([crossing]), SIZE), { spacing });
+    expect(before + SIZE.length / 2).toBeLessThanOrEqual(along.crossings[0]?.line ?? 0);
+    expect(spacing.junctions()).toEqual([]);
+    for (let t = 0; t < 8; t += 0.1) spacing.step([{ id: 7, path: along, metres: before, free: 15, standing: false }], 0.1);
+    expect(spacing.junctions().map((j) => j.crossing.node)).toEqual([middle]);
   });
 
   it("waits at the line for a red light, and for someone on the crossing", () => {
@@ -173,7 +197,7 @@ describe("a bus among the cars", () => {
   it("holds the junction it drives over, and a car that would cross it waits at its line", () => {
     const control = junctionControl(net, middle, junctionAt(net, middle)?.segs ?? []);
     const spacing = new BusSpacing(SIZE);
-    const at = bus(along, 120, 7, () => roadAhead(host([]), SIZE), spacing);
+    const at = bus(along, 120, 7, () => roadAhead(host([]), SIZE), { spacing });
     const x = along.crossings[0] ?? expect.fail("no junction");
     expect(at).toBeLessThan(x.exit);
     expect(spacing.junctions().map((j) => j.crossing.node)).toEqual([middle]);

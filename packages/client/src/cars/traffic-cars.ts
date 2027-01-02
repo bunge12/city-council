@@ -88,7 +88,7 @@ import { carPath, distanceAt, pieceSpeed, placeAt, secondsAt, speedAt, type CarP
 import type { CarDraw } from "../render/car-meshes";
 import { junctionAt, liveRoadSegment, roadHeightAlong, segPath, type Junction, type RoadNet } from "../render/road-geometry";
 import { NORTH_AMERICAN } from "../theme/north-american";
-import { waysCross, type HeldJunction } from "./bus-spacing";
+import { WAY_WIDTH, waysCross, type HeldJunction } from "./bus-spacing";
 import { stopForPeople, type FootCrossing } from "./give-way";
 import { drawnVehicles, generator, pickPairs, pickWeighted } from "./pick";
 import { brakeOf, halfLength, isTruck } from "./vehicle";
@@ -425,7 +425,7 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
         stops[k] = x.line;
         continue;
       }
-      if (canStop && buses.some((b) => b.crossing.node === node && waysCross(b.path, b.crossing, c.path, x, BUS_WAY))) {
+      if (canStop && buses.some((b) => b.crossing.node === node && waysCross(b.path, b.crossing, c.path, x))) {
         stops[k] = x.line;
         c.stoppedAt = node;
         continue;
@@ -471,9 +471,6 @@ export function holdAtJunctions(list: readonly Car[], seconds: number, clock: nu
   }
   return stops;
 }
-
-/** Metres between the middles of a bus's way and a car's that they pass each other at. */
-const BUS_WAY = 2.5;
 
 /** What the cars are doing, for tests and the debug readout. */
 export interface CarsReport {
@@ -930,7 +927,7 @@ export function vehicleParts(path: CarPath, metres: number, model: number, paint
   return 2;
 }
 
-/** Something on the road the cars keep behind and that keeps behind nothing itself: a bus (M6-14). `half` is half its length, `width` its width where a car keeps clear of it at any angle (#1136), `speed` real metres a second. */
+/** Something on the road the cars keep behind: a bus (M6-14). `half` is half its length, `width` its width where a car keeps clear of it at any angle (#1136), `speed` real metres a second. */
 export interface RoadObstacle {
   x: number;
   y: number;
@@ -1623,7 +1620,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   function clearOfBuses(x: number, z: number, half: number): boolean {
     return obstacles.every((o) => {
       const [dx, dz, hx, hz] = [x - o.x, z - o.z, Math.cos(o.heading), Math.sin(o.heading)];
-      return Math.abs(dx * hx + dz * hz) > half + o.half + CARS.minGap || Math.abs(dz * hx - dx * hz) > BUS_WAY;
+      return Math.abs(dx * hx + dz * hz) > half + o.half + CARS.minGap || Math.abs(dz * hx - dx * hz) > WAY_WIDTH;
     });
   }
 

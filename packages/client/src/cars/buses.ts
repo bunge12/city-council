@@ -369,6 +369,8 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
   let kept: number | null = null;
   let runs = new Map<number, Run>();
   let list: Bus[] = [];
+  /** The ids in `list`: the cars heed no bus that is not drawn. */
+  let shown = new Set<number>();
   let near: RoadObstacle[] = [];
   let ways: BusOnWay[] = [];
   let waiting = 0;
@@ -641,7 +643,7 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       }
       run.offset += moved;
     }
-    const knotted = spacing.step(near.map((n) => n.bus), moved, host.road && near.length > 0 ? roadAhead(host.road, size) : null);
+    const knotted = spacing.step(near.map((n) => n.bus), moved, kept);
     for (const { move, hop, bus } of near) {
       if (bus.standing) continue;
       // Out of a stop, through a junction and round a turn it drives as the road allows, however slow its line's round is.
@@ -736,6 +738,7 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       const radius = Math.max(BUSES.viewRadius, view.height * BUSES.radiusPerHeight);
       const r2 = radius * radius;
       const apart2 = Math.min(r2, BUSES.apartWithin ** 2);
+      spacing.look(host.road ? roadAhead(host.road, size) : null);
       if (moved > 0) drive(moved, view, cap === 0 && kept === null ? 0 : apart2);
       /** Each bus that may be near: where it is on its line, and how far off, by its hop's box until its path says. */
       const found: { run: Run; index: number; hop: number; seconds: number; d: number; held: boolean }[] = [];
@@ -800,6 +803,7 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       // The kept bus is first, and drawn past the cap.
       const taken = drawn.filter((f, i) => i < cap || f.held);
       list = taken.map((f) => place(f.run, f.index, f.hop, f.seconds, f.run.laid[f.hop]?.path as CarPath));
+      shown = new Set(list.map((b) => b.id));
       ways = band !== "street" ? [] : taken.map((f) => {
         const path = f.run.laid[f.hop]?.path as CarPath;
         const { drive } = f.run.hops[f.hop] as HopRun;
@@ -808,7 +812,7 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       });
       near = band === "city" ? [] : [
         ...list.map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, half: busLength / 2, width: busWidth, speed: b.speed })),
-        ...spacing.sweeps((at) => Math.hypot(at.x - view.x, at.z - view.z) < CARS.mostViewRadius + CARS.leaveMargin).map((at) => ({ ...at, half: busLength / 2, width: busWidth, speed: 0 })),
+        ...spacing.sweeps((id) => shown.has(id)).map((at) => ({ ...at, half: busLength / 2, width: busWidth, speed: 0 })),
       ];
     },
     buses: () => list,
@@ -817,7 +821,7 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       kept = id;
     },
     obstacles: () => near,
-    junctions: () => spacing.junctions(),
+    junctions: () => spacing.junctions((id) => shown.has(id)),
     ways: () => ways,
     setPeriod(next) {
       period = next;
@@ -834,6 +838,7 @@ export function createBuses(host: BusesHost, busLength: number, busWidth: number
       left.clear();
       spacing.clear();
       off.clear();
+      shown.clear();
       list = [];
       near = [];
       ways = [];

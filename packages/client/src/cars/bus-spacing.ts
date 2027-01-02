@@ -57,15 +57,20 @@ export interface BusSize {
 
 /** What is on the road besides the buses, as it is this frame. */
 export interface RoadAhead {
-  /** Whether a car is on the ground of a bus at `pose`, `ahead` metres in front of it included, or will be before it can stop. */
-  car(pose: BusPose, ahead: number): boolean;
-  /** Whether a bus on `path` may drive into the junction at `crossing`, `seconds` from it: its light is green and no car is on a way over it that crosses the bus's. `near` is whether it is about to. */
-  lets(path: CarPath, crossing: Crossing, seconds: number, near: boolean): boolean;
+  /**
+   * Whether a car is on the ground of a bus at `pose`, `ahead` metres in front of it included, for a bus that is at
+   * `from` now. One ahead of it going the same way is where it could stop by, and one behind it is no matter.
+   */
+  car(pose: BusPose, ahead: number, from: BusPose): boolean;
+  /** What the light at `crossing` says to a bus `seconds` from it, `near` if it is about to drive onto it: whether it may go. Where there is none, a bus that has to yield comes up to the junction first. */
+  green(crossing: Crossing, seconds: number, near: boolean): boolean;
+  /** Whether a car is on a way over the junction at `crossing` that crosses that of a bus on `path`, or too near to stop. */
+  cars(path: CarPath, crossing: Crossing): boolean;
   /** Whether anyone on foot is in the way between `from` and `to` metres along `path`. */
   people(path: CarPath, from: number, to: number): boolean;
 }
 
-/** A junction a bus holds: no car whose way crosses the bus's may drive onto it (`holdAtJunctions`). */
+/** A junction a bus holds, or has waited for so long that it is its turn: no car whose way crosses the bus's may drive onto it (`holdAtJunctions`). */
 export interface HeldJunction {
   path: CarPath;
   crossing: Crossing;
@@ -175,8 +180,11 @@ export function wholesOf(path: CarPath, length: number): Whole[] {
 
 const ways = new WeakMap<Crossing, WeakMap<Crossing, boolean>>();
 
-/** Whether two ways through one junction come within `width` metres of each other. Two that come in by the same lane follow one another. */
-export function waysCross(a: CarPath, p: Crossing, b: CarPath, q: Crossing, width: number): boolean {
+/** Metres between the middles of a bus's way and a car's, or less, where the two do not pass each other. */
+export const WAY_WIDTH = 2.6;
+
+/** Whether two ways through one junction come within `WAY_WIDTH` of each other. Two that come in by the same lane follow one another. */
+export function waysCross(a: CarPath, p: Crossing, b: CarPath, q: Crossing): boolean {
   const known = ways.get(p)?.get(q);
   if (known !== undefined) return known;
   const points = (path: CarPath, c: Crossing): { x: number; z: number }[] => {
@@ -191,7 +199,7 @@ export function waysCross(a: CarPath, p: Crossing, b: CarPath, q: Crossing, widt
   const mine = points(a, p);
   const [u0, v0] = [mine[0] ?? { x: 0, z: 0 }, others[0] ?? { x: 0, z: 0 }];
   const sameLane = p.from === q.from && Math.hypot(u0.x - v0.x, u0.z - v0.z) < CARS.laneTolerance;
-  const cross = !sameLane && mine.some((u) => others.some((v) => Math.hypot(u.x - v.x, u.z - v.z) < width));
+  const cross = !sameLane && mine.some((u) => others.some((v) => Math.hypot(u.x - v.x, u.z - v.z) < WAY_WIDTH));
   let row = ways.get(p);
   if (!row) ways.set(p, (row = new WeakMap()));
   row.set(q, cross);
@@ -221,6 +229,9 @@ interface Held {
   heedless: number;
   /** Whether a car holds the ground it asked for last. */
   behindCar: boolean;
+  /** Seconds it has stood at a junction for the cars that cross it, and the junctions it then claims. */
+  refused: number;
+  claims: readonly Crossing[];
   /** The junction or turn it was refused last, while it stands waiting for it. */
   wants: readonly BusPose[] | null;
   /** The places on the stretch it asked for last, kept while it asks for the same, and the one it was refused. */
@@ -275,6 +286,13 @@ export class BusSpacing {
   clear(): void {
     this.held.clear();
     this.grid.clear();
+    this.due.clear();
+    this.road = null;
+  }
+
+  /** Takes `road` for what is on the road from now on, or nothing but buses. */
+  look(road: RoadAhead | null): void {
+    this.road = road;
   }
 
   /** Brings a bus on `metres` along `path` if there is room for it there, clear of what the others hold. */
@@ -282,18 +300,20 @@ export class BusSpacing {
     const at = poseAt(path, metres);
     // Not in a junction or a turn: it could not wait there for the way on.
     if (wholesOf(path, this.size.length).some((w) => metres > w.from && metres < w.to && w.to < path.length)) return false;
-    if (this.holder(at, id, BUSES.minGap, 0) || this.road?.car(at, BUSES.minGap)) return false;
-    const h: Held = { id, path, metres, end: metres, at, ahead: [], rate: 1, waited: 0, by: -1, rank: 0, stuck: 0, heedless: 0, behindCar: false, wants: null, tried: null };
+    if (this.holder(at, id, BUSES.minGap, 0) || this.road?.car(at, BUSES.minGap, at)) return false;
+    const h: Held = { id, path, metres, end: metres, at, ahead: [], rate: 1, waited: 0, by: -1, rank: 0, stuck: 0, heedless: 0, behindCar: false, refused: 0, claims: [], wants: null, tried: null };
     this.held.set(id, h);
     this.enter(h);
     return true;
   }
 
-  /** The junctions the buses hold, whole, from before they drive onto them until they are off them. */
-  junctions(): HeldJunction[] {
+  /** The junctions the buses `shown` tells of hold, whole, from before they drive onto them until they are off them, and those it is their turn at. */
+  junctions(shown: (id: number) => boolean = () => true): HeldJunction[] {
     const half = this.size.length / 2;
     const out: HeldJunction[] = [];
-    for (const { path, metres, end } of this.held.values()) {
+    for (const { id, path, metres, end, claims } of this.held.values()) {
+      if (!shown(id)) continue;
+      for (const crossing of claims) out.push({ path, crossing });
       for (const crossing of path.crossings) {
         if (crossing.exit + half <= metres) continue;
         // On it already, or the way over it held.
@@ -304,13 +324,13 @@ export class BusSpacing {
   }
 
   /**
-   * The places ahead of the buses, on ground they hold, where they stand askew: in a bend or a turn round they swing
+   * The places ahead of the buses `shown` tells of, on ground they hold, where they stand askew: in a bend or a turn round they swing
    * out over the lanes beside theirs, and the cars there keep back from it.
    */
-  sweeps(near: (at: BusPose) => boolean): BusPose[] {
+  sweeps(shown: (id: number) => boolean): BusPose[] {
     const out: BusPose[] = [];
-    for (const { ahead, at } of this.held.values()) {
-      if (!near(at)) continue;
+    for (const { id, ahead, at } of this.held.values()) {
+      if (!shown(id)) continue;
       for (let i = 1, before = at; i < ahead.length; i += 2) {
         const { pose } = ahead[i] as { pose: BusPose };
         if (Math.cos(pose.heading - before.heading) < 0.985) out.push(pose);
@@ -353,10 +373,12 @@ export class BusSpacing {
   /**
    * Gives each bus of `list` as much of its path as it needs and the others leave it, and its pace over the next
    * `seconds`. A bus held before and not in `list` gives up its ground. Returns those to take off the road, caught in
-   * a ring of buses that wait for each other.
+   * a ring of buses that wait for each other, but never `kept`.
    */
-  step(list: readonly SpacedBus[], seconds: number, road: RoadAhead | null = null): number[] {
-    this.road = road;
+  step(list: readonly SpacedBus[], seconds: number, kept: number | null = null): number[] {
+    const { road } = this;
+    /** By bus whose path was laid out again as it drove: how many metres ahead it held. */
+    const again = new Map<Held, number>();
     const now = new Map<number, Held>();
     const order: { bus: SpacedBus; h: Held }[] = [];
     this.grid.clear();
@@ -365,11 +387,13 @@ export class BusSpacing {
       if (!h) continue;
       if (h.path !== bus.path) {
         // On to its next stop, or its path laid out again: it holds where it stands, and asks anew.
+        if (Math.abs(bus.metres - h.metres) < this.size.length && h.end > h.metres && h.metres < h.path.length) again.set(h, h.end - h.metres);
         h.path = bus.path;
         h.end = bus.metres;
         h.ahead = [];
         h.heedless = 0;
         h.tried = null;
+        h.claims = [];
       }
       h.metres = bus.metres;
       h.end = Math.max(h.end, bus.metres);
@@ -377,7 +401,7 @@ export class BusSpacing {
       const first = h.ahead.findIndex((p) => p.m > bus.metres);
       if (first !== 0) h.ahead = first < 0 ? [] : h.ahead.slice(first);
       // A car that turned or pulled out onto what it holds: it gives up the rest.
-      const cut = road && bus.metres >= h.heedless ? h.ahead.findIndex((p) => road.car(p.pose, 0)) : -1;
+      const cut = road && bus.metres >= h.heedless ? h.ahead.findIndex((p) => road.car(p.pose, 0, h.at)) : -1;
       if (cut >= 0) {
         h.ahead = h.ahead.slice(0, cut);
         h.end = h.ahead.at(-1)?.m ?? bus.metres;
@@ -387,10 +411,12 @@ export class BusSpacing {
       order.push({ bus, h });
     }
     this.held = now;
+    // One that was driving keeps what it can of what it held, and brakes as it would have.
+    for (const [h, ahead] of again) while (h.end < Math.min(h.path.length, h.metres + ahead) && this.take(h, Math.min(h.path.length, h.end + STEP)));
     order.sort((p, q) => q.h.waited - p.h.waited || p.h.id - q.h.id);
     // One that waits in a ring of others keeps nobody back: that may be whom the others wait for.
     this.due.clear();
-    const waitFor = this.rings();
+    const waitFor = this.rings(null);
     order.forEach(({ h }, rank) => {
       h.rank = rank;
       if (!h.wants || h.waited < BUSES.turnWait || waitFor.has(h)) return;
@@ -405,6 +431,8 @@ export class BusSpacing {
       h.by = -1;
       h.wants = null;
       h.behindCar = false;
+      h.claims = [];
+      const refused = h.refused;
       if (!bus.standing) this.ask(h, bus.free, seconds);
       const { free } = bus;
       const left = Math.max(0, h.end - h.metres);
@@ -414,13 +442,14 @@ export class BusSpacing {
       const still = want * free < 0.3;
       h.waited = h.by >= 0 && still ? h.waited + seconds : 0;
       h.stuck = h.behindCar && still ? h.stuck + seconds : 0;
+      if (!still || h.refused === refused) h.refused = 0;
       if (h.stuck > BUSES.carWait) h.heedless = h.metres + 2 * this.size.length;
     }
     const off: number[] = [];
-    const rings = this.rings();
+    const rings = this.rings(kept);
     for (const { h } of order) {
       if (h.waited < BUSES.knotWait) continue;
-      if (h.waited > BUSES.mostWait) {
+      if (h.waited > BUSES.mostWait && h.id !== kept) {
         off.push(h.id);
         continue;
       }
@@ -430,8 +459,8 @@ export class BusSpacing {
     return off;
   }
 
-  /** Each bus that stands in a ring of buses, each waiting for the next, with the lowest id in its ring. */
-  private rings(): Map<Held, number> {
+  /** Each bus that stands in a ring of buses, each waiting for the next, with the lowest id in its ring but `kept`. */
+  private rings(kept: number | null): Map<Held, number> {
     const rings = new Map<Held, number>();
     const seen = new Map<Held, number>();
     let walk = 0;
@@ -447,7 +476,7 @@ export class BusSpacing {
       }
       if (!h || seen.get(h) !== walk) continue;
       const ring = way.slice(way.indexOf(h));
-      const lowest = ring.reduce((low, r) => Math.min(low, r.id), Infinity);
+      const lowest = ring.reduce((low, r) => (r.id === kept ? low : Math.min(low, r.id)), Infinity);
       for (const r of ring) rings.set(r, lowest);
     }
     return rings;
@@ -467,7 +496,7 @@ export class BusSpacing {
         if (!this.take(h, w.from)) return;
         continue;
       }
-      if (w && !this.mayEnter(h, w, free)) return;
+      if (w && !this.mayEnter(h, w, free, seconds)) return;
       if (!this.take(h, w ? w.to : on)) {
         if (w && h.by >= 0) h.wants = this.places(h, w.to).map((p) => p.pose);
         return;
@@ -475,8 +504,12 @@ export class BusSpacing {
     }
   }
 
-  /** Whether the light, the cars and the people let `h` onto the junctions of `w`. */
-  private mayEnter(h: Held, w: Whole, free: number): boolean {
+  /**
+   * Whether the light, the cars and the people let `h` onto the junctions of `w`. Two so close that a bus cannot stand
+   * between them go by the first one's light; the cars at the second keep off it while the bus holds it. One that cars
+   * have kept out for `BUSES.claimWait` seconds claims its turn: those that can still stop do.
+   */
+  private mayEnter(h: Held, w: Whole, free: number, seconds: number): boolean {
     const { road } = this;
     if (!road) return true;
     const half = this.size.length / 2;
@@ -484,7 +517,16 @@ export class BusSpacing {
     const [first] = on;
     if (!first) return true;
     const toLine = first.line - half - h.metres;
-    if (!on.every((c) => c !== first || road.lets(h.path, c, toLine / Math.max(3, free), toLine < BUSES.entersWithin))) return false;
+    if (!road.green(first, toLine / Math.max(3, free), toLine < BUSES.entersWithin)) {
+      // The wait for the light is not for the cars, but what it has waited for them stands until it is through.
+      if (h.refused > 0) h.refused += 1e-9;
+      return false;
+    }
+    if (on.some((c) => road.cars(h.path, c))) {
+      h.refused += seconds;
+      if (h.refused > BUSES.claimWait) h.claims = on;
+      return false;
+    }
     return !road.people(h.path, h.metres + half, w.to + half);
   }
 
@@ -516,7 +558,7 @@ export class BusSpacing {
       }
     }
     const { road } = this;
-    if (road && h.metres >= h.heedless && places.some((p) => road.car(p.pose, BUSES.minGap))) {
+    if (road && h.metres >= h.heedless && places.some((p) => road.car(p.pose, BUSES.minGap, h.at))) {
       h.behindCar = true;
       return false;
     }
