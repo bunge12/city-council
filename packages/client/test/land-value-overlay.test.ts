@@ -53,12 +53,16 @@ describe("the land value colour scale", () => {
 describe("the land value readout", () => {
   const street = ROAD_TYPES.findIndex((t) => t.id === "street");
   const avenue = ROAD_TYPES.findIndex((t) => t.id === "avenue");
-  const v = (p: Partial<LandValue>): LandValue => ({ value: 0, base: 30, road: 0, water: 0, centre: 0, pollution: 0, congestion: 0, noise: 0, ...p });
+  const v = (p: Partial<LandValue>): LandValue => ({ value: 0, base: 30, road: 0, water: 0, centre: 0, busStop: 0, pollution: 0, congestion: 0, noise: 0, ...p });
 
   it("gives the value and each part that adds or takes something, in the issue's words", () => {
     const lines = landValueLines(v({ value: 40, road: 10, water: 12, centre: 8, pollution: 20 }), street);
     expect(lines.title).toBe("Land value 40 of 100");
     expect(lines.parts).toBe("Base 30, Street +10, Water +12, Centre +8, Industry −20");
+  });
+
+  it("lists a served bus stop nearby as its own part (M6-13)", () => {
+    expect(landValueLines(v({ value: 45, road: 10, busStop: 5 }), street).parts).toBe("Base 30, Street +10, Bus stop +5");
   });
 
   it("leaves out parts that add nothing and names the road the cell fronts", () => {

@@ -1401,6 +1401,9 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
   let centreKey = "";
   /** The assignment land value's congestion and noise were last drawn from, its start tick, to see when one lands (M5-17). */
   let trafficFrom = -1;
+  /** The stops and the lines' paths a served bus stop's points were last drawn from (M6-13). */
+  let linePathsSeen: unknown = undefined;
+  let stopsSeen: unknown = undefined;
   /**
    * The game day the budget overlay's figures were last worked out on, or
    * -1 for not since it was turned on (issue M4-18). They move as people
@@ -1427,9 +1430,13 @@ const viewReady = createView(canvas, wantsWebGL(location.search), { ...viewOptio
     // A landing that left the morning peak alone moves neither: land value reads the morning peak alone.
     const from = mirror.state?.traffic.from ?? -1;
     const morning = from !== trafficFrom && from >= 0 && mirror.state?.traffic.periodFrom[MORNING_PEAK] === from;
-    const moved = centre !== centreKey || morning;
+    // A served bus stop's points move when a landing writes the lines' paths or a stop goes (M6-13): rare, so every value again.
+    const service = mirror.state?.linePaths !== linePathsSeen || mirror.state?.stops !== stopsSeen;
+    const moved = centre !== centreKey || morning || service;
     centreKey = centre;
     trafficFrom = from;
+    linePathsSeen = mirror.state?.linePaths;
+    stopsSeen = mirror.state?.stops;
     if (update.kind === "snapshot") {
       view.showCells();
       return;
