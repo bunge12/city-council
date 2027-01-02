@@ -98,9 +98,9 @@ export class FakeContext {
     this.panners.push(p);
     return p;
   }
-  createBuffer(_channels: number, length: number): { getChannelData(): Float32Array } {
+  createBuffer(_channels: number, length: number, rate: number): { duration: number; getChannelData(): Float32Array } {
     const data = new Float32Array(length);
-    return { getChannelData: () => data };
+    return { duration: length / rate, getChannelData: () => data };
   }
 }
 

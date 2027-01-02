@@ -68,7 +68,8 @@ import { holdDemandBars } from "./protocol/held-demand";
 import { readTestSwitch } from "./test-switch";
 import { Ambience, layersCost, type AmbienceReport, type CityHeard, type LayersCost } from "./sound/ambience";
 import { makeTrafficLoops } from "./sound/traffic-synth";
-import { humRadius } from "./sound/city-layers";
+import { streetLoops } from "./sound/street-synth";
+import { humRadius, type BusHeard } from "./sound/city-layers";
 import { ZOOM_BANDS } from "./camera/config";
 import { HUM } from "./sound/config";
 import { CommandCues, moneyCue } from "./sound/command-cues";
@@ -3154,8 +3155,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   drawnWalkers = () => view.walkerCount();
   /** Where each building going up in view sits across the screen, in pixels, refilled each frame for the ambience. */
   const sites: number[] = [];
-  /** What traffic, industry and the hum hear (M5-20): the cars every frame, the buildings every `HUM.countEvery` seconds. */
-  const heard = { cars: [] as number[], load: 0, factories: [] as number[], filled: [] as number[], density: 0 } satisfies CityHeard;
+  /** What traffic, industry and the hum hear (M5-20): the cars, buses and people every frame, the buildings every `HUM.countEvery` seconds. */
+  const heard = { cars: [] as number[], load: 0, factories: [] as number[], filled: [] as number[], density: 0, buses: [] as BusHeard[], people: [] as number[] } satisfies CityHeard;
   let untilCount = 0;
   const industrialZone = ZONING_BALANCE.zones.findIndex((z) => z.id === "industrial") + 1;
   /** Metres from the point looked at, per metre of camera height, that factories are looked for in; those on screen are heard. */
@@ -3169,14 +3170,28 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const state = mirror.state;
     heard.cars.length = 0;
     heard.load = 0;
+    heard.buses.length = 0;
+    heard.people.length = 0;
     if (!state) {
       heard.factories.length = 0;
       heard.filled.length = 0;
       heard.density = 0;
       return;
     }
-    // Only the cars drawn: none in the underground view, where the cars are hidden.
+    // Only the cars, buses and people drawn: none in the underground view, where they are hidden.
     if (!useUi.getState().underground) {
+      // Buses and people are heard in the street band only (M6-20).
+      if (rig.heightAboveGround() < ZOOM_BANDS.streetBelow) {
+        for (const b of buses.buses()) {
+          const sx = screenX(b.x, b.y, b.z, width);
+          // `v` is left at the bus's place on screen, -1 to 1 each way.
+          if (sx !== null) heard.buses.push({ id: b.id, x: sx, off: Math.max(Math.abs(v.x), Math.abs(v.y)), speed: b.speed, standing: b.standing });
+        }
+        for (const w of walkers.draws()) {
+          const sx = screenX(w.x, w.y, w.z, width);
+          if (sx !== null) heard.people.push(sx);
+        }
+      }
       let load = 0;
       for (const c of trafficCars.cars()) {
         const sx = screenX(c.at.x, c.at.y, c.at.z, width);
@@ -3769,12 +3784,12 @@ declare global {
         cues: () => CueRecord[];
         clear: () => void;
         unlocked: () => boolean;
-        /** What the wind and construction layers are doing (issue M3-19). */
+        /** What each ambient layer is doing (issues M3-19, M5-20, M6-20). */
         ambience: () => AmbienceReport;
         /** The audio thread's cost of every held layer playing, rendered offline (M5-20). */
         layersCost: (seconds?: number) => Promise<LayersCost>;
-        /** Makes the traffic's loops now, which play otherwise makes a couple of milliseconds a frame (#620), so a test does not wait on the frame rate. True once made. */
-        makeTrafficLoops: () => boolean;
+        /** Makes the loops of the traffic, the buses and the street life now, which play otherwise makes a couple of milliseconds a frame (#620), so a test does not wait on the frame rate. True once made. */
+        makeLoops: () => boolean;
       };
     };
   }
@@ -3801,7 +3816,7 @@ window.cityCouncil = {
   holdJobs: () => simClock.holdJobs(),
   releaseJobs: () => simClock.releaseJobs(),
   simPace: () => simClock.pace(),
-  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeTrafficLoops: () => makeTrafficLoops(Infinity) !== null },
+  sound: { cues: () => sound.requests(), clear: () => sound.clearRequests(), unlocked: () => sound.unlocked, ambience: () => ambience.report(), layersCost: (seconds) => layersCost(seconds), makeLoops: () => makeTrafficLoops(Infinity) !== null && streetLoops.make(Infinity) !== null },
   cars: carsState,
   buses: () => ({ ...buses.report(), drawn: drawnBuses(), buses: buses.buses() }),
   walkers: walkersState,

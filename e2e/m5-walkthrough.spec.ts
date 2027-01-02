@@ -128,7 +128,7 @@ declare const window: {
     holdClock(): Promise<number>;
     advance(steps: number): Promise<number>;
     releaseClock(): Promise<number>;
-    sound: { unlocked(): boolean; ambience(): AmbienceReport; makeTrafficLoops(): boolean };
+    sound: { unlocked(): boolean; ambience(): AmbienceReport; makeLoops(): boolean };
     mirror: {
       playerId: string;
       state: MirrorState | null;
@@ -938,7 +938,7 @@ for (const variant of [
       // work a frame, so on software WebGPU's slow frames they would take far
       // longer than a poll. Made now, as the ambience spec does, the step does
       // not wait on the runner's frame rate.
-      expect(await sp.evaluate(() => window.cityCouncil.sound.makeTrafficLoops())).toBe(true);
+      expect(await sp.evaluate(() => window.cityCouncil.sound.makeLoops())).toBe(true);
       await expect.poll(async () => (await ambience()).traffic.playing).toBe(true);
       const street = await ambience();
       expect(street.traffic.level).toBeGreaterThan(0);

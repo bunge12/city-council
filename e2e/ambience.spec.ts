@@ -4,7 +4,10 @@ import { ZONING_BALANCE, buildingCount, createState, serialize, type SimState } 
 import { CONSTRUCTION } from "../packages/client/src/render/config";
 import { buildEverySide, zoneSides } from "./building-fixtures";
 import { SEED, buildRoads, groundAt } from "./road-fixtures";
-import { frames, openCity, openSettings } from "./helpers";
+import { frames, holdDrawing, openCity, openSettings, settle } from "./helpers";
+import { BUS_TOWN, busTown } from "../packages/client/test/bus-town";
+import { SHOP_STREET, walkersTown } from "../packages/client/test/walkers-town";
+import { lookAt, setSpeed } from "./cars-steps";
 import { AVENUE, FACTORIES, carsTown } from "./cars-town";
 
 // Issue M3-19: ambient sound. The wind plays everywhere and grows louder as
@@ -20,6 +23,10 @@ import { AVENUE, FACTORIES, carsTown } from "./cars-town";
 // industry over the factories, and the hum in the district band; muted,
 // all three are at zero. The page holds the sim's clock (`?heldclock`), so
 // the town does not change while the spec reads it.
+//
+// Issue M6-20: a bus's engine and its hiss at a stop, in the bus town, and
+// street life on a street of shops, each with its source in view and not
+// without.
 
 type Vec3 = readonly [number, number, number];
 interface CityLayer {
@@ -34,6 +41,8 @@ interface AmbienceReport {
   traffic: CityLayer & { cars: number; load: number };
   industry: CityLayer & { factories: number; filled: number };
   hum: CityLayer & { density: number };
+  buses: CityLayer & { buses: number; standing: number; revs: number; hisses: number; last: string | null };
+  street: CityLayer & { people: number };
   voices: number;
   blocked: string | null;
 }
@@ -46,9 +55,11 @@ declare const window: {
   cityCouncil: {
     sendCommand(type: string, payload?: unknown): Promise<{ ok: boolean; reason?: string }>;
     mirror: { state: { tick: number } | null };
-    sound: { unlocked(): boolean; ambience(): AmbienceReport; layersCost(seconds?: number): Promise<LayersCost>; makeTrafficLoops(): boolean };
+    sound: { unlocked(): boolean; ambience(): AmbienceReport; layersCost(seconds?: number): Promise<LayersCost>; makeLoops(): boolean };
     camera: Promise<{ rig: { setPose(position: Vec3, target: Vec3): void } }>;
     driveCars(seconds: number): void;
+    freezeClock(at?: number): void;
+    walkers(): { filled: boolean; drawn: number };
   };
 };
 declare const document: { body: { dataset: Record<string, string | undefined> } };
@@ -199,7 +210,7 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
   await openCity(page, serialize(town), { query: "webgl&heldclock", name: "City sounds" });
   await startSound(page);
   // Play makes the traffic's loops a little each frame (#620); made now, the traffic does not wait on the runner's frame rate.
-  expect(await page.evaluate(() => window.cityCouncil.sound.makeTrafficLoops())).toBe(true);
+  expect(await page.evaluate(() => window.cityCouncil.sound.makeLoops())).toBe(true);
   const readings: Record<string, AmbienceReport> = {};
 
   await test.step("traffic over the avenue at street zoom, from the cars drawn there", async () => {
@@ -281,4 +292,73 @@ test("traffic over a busy avenue, industry over factories and the hum in the dis
     keepEvidence("city-sounds-cost.json", cost);
   });
   keepEvidence("city-sounds-readings.json", readings);
+});
+
+/** Ends the settings menu opened to start audio, makes the loops play makes a little each frame, and stands the motion clock. */
+async function soundReady(page: Page): Promise<void> {
+  await startSound(page);
+  await page.locator("#settings-toggle").click();
+  expect(await page.evaluate(() => window.cityCouncil.sound.makeLoops())).toBe(true);
+  await page.evaluate(() => window.cityCouncil.freezeClock());
+}
+
+test("a bus is heard while one is in view, hisses as it pulls up at a stop, and is silent without one (M6-20)", async ({ page }, testInfo) => {
+  await openCity(page, serialize(busTown()), { query: "webgl&heldclock&preset=low", name: "Bus sounds" });
+  await soundReady(page);
+  const [x, z] = [BUS_TOWN.x[1], BUS_TOWN.z[1]];
+  await lookAt(page, x, z, 330);
+  await settle(page);
+  // Paused, the buses stand still and make no sound.
+  await expect.poll(async () => (await ambience(page)).buses.buses).toBeGreaterThan(0);
+  expect((await ambience(page)).buses).toMatchObject({ playing: false, level: 0, hisses: 0 });
+
+  await setSpeed(page, 1);
+  await expect.poll(async () => (await ambience(page)).buses.playing).toBe(true);
+  const r = await ambience(page);
+  expect(r.buses.level).toBeGreaterThan(0);
+  expect(Math.abs(r.buses.pan)).toBeLessThanOrEqual(1);
+  await attach(page, testInfo, `street life 1 buses, level ${r.buses.level.toFixed(2)} from ${r.buses.buses}`);
+  // Driven half a second a poll, one of them soon pulls up at a stop in view.
+  await expect
+    .poll(
+      async () => {
+        await page.evaluate(() => window.cityCouncil.driveCars(0.5));
+        await frames(page, 2);
+        return (await ambience(page)).buses.hisses;
+      },
+      { timeout: 60_000 },
+    )
+    .toBeGreaterThan(0);
+  expect((await ambience(page)).buses.last).toBe("played");
+  keepEvidence("bus-readings.json", await ambience(page));
+
+  // In the district band the buses are bars, and not heard; nor are they off over empty ground.
+  await lookAt(page, x, z, 900);
+  await expect.poll(async () => (await ambience(page)).buses).toMatchObject({ playing: false, level: 0, buses: 0 });
+  await lookAt(page, x, z + 1500, 150);
+  await expect.poll(async () => (await ambience(page)).buses).toMatchObject({ playing: false, level: 0, buses: 0 });
+});
+
+test("street life is heard where people walk, and not over empty ground or higher up (M6-20)", async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
+  // People are placed over many frames, and none has to be drawn to be heard (walkers.spec.ts).
+  await page.setViewportSize({ width: 320, height: 180 });
+  await openCity(page, serialize(walkersTown()), { query: "webgl&heldclock&preset=high", name: "Street life" });
+  await soundReady(page);
+  await holdDrawing(page, true);
+  await lookAt(page, SHOP_STREET.x, SHOP_STREET.z, 200);
+  await settle(page);
+  await expect.poll(() => page.evaluate(() => window.cityCouncil.walkers().filled), { timeout: 60_000 }).toBe(true);
+  await setSpeed(page, 1);
+  await expect.poll(async () => (await ambience(page)).street.playing).toBe(true);
+  const r = await ambience(page);
+  expect(r.street.people).toBeGreaterThan(0);
+  expect(r.street.level).toBeGreaterThan(0);
+  await testInfo.attach("street life", { body: JSON.stringify(r, null, 2), contentType: "application/json" });
+  keepEvidence("street-life-readings.json", r);
+
+  await lookAt(page, SHOP_STREET.x, SHOP_STREET.z, 900);
+  await expect.poll(async () => (await ambience(page)).street).toMatchObject({ playing: false, level: 0, people: 0 });
+  await lookAt(page, SHOP_STREET.x, SHOP_STREET.z + 2000, 150);
+  await expect.poll(async () => (await ambience(page)).street).toMatchObject({ playing: false, level: 0, people: 0 });
 });

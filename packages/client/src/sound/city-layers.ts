@@ -1,17 +1,18 @@
-// Traffic, industry and the city hum (M5-20). What each layer's level is from
+// Traffic, industry and the city hum (M5-20), buses and street life (M6-20). What each layer's level is from
 // what is in view, and the one looped source each plays. The view counts
 // the cars drawn on screen, the factories on screen and the people round the
 // point the camera looks at (main.ts); nothing here asks the sim.
 //
 // Each layer is a fixed set of sources whose gain and pan follow the view
-// (one each for industry and the hum, a few looped copies for traffic),
-// never one sound per car or factory, so their cost on the audio thread
+// (one each for industry, the hum and the buses, a few looped copies for
+// traffic and street life), never one sound per car, bus, person or factory, so their cost on the audio thread
 // stays flat however busy the city is.
 
 import { ZOOM_BANDS } from "../camera/config";
-import { HUM, INDUSTRY_SOUND, STREET_BLEND, TRAFFIC_SOUND } from "./config";
+import { BUS_SOUND, HUM, INDUSTRY_SOUND, STREET_BLEND, STREET_LIFE, TRAFFIC_SOUND } from "./config";
 import { levelEnds, panAt } from "./ambience";
 import type { SoundContext } from "./engine";
+import { streetLoops, streetMix, type StreetMix } from "./street-synth";
 import { makeTrafficLoops, trafficMix, type TrafficMix } from "./traffic-synth";
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
@@ -124,23 +125,67 @@ function stopper(ctx: SoundContext, fade: GainNode, sources: readonly AudioSched
   };
 }
 
-/** The traffic's two loops (#620) as audio buffers, made once per audio context from the loops made once a page. */
-const trafficLoops = new WeakMap<SoundContext, { flow: AudioBuffer; jam: AudioBuffer }>();
+/** The loops made in code (#620, M6-20) as audio buffers, made once per audio context from the samples made once a page. */
+const madeBuffers = new WeakMap<SoundContext, WeakMap<Float32Array, AudioBuffer>>();
 
-function trafficBuffers(ctx: SoundContext): { flow: AudioBuffer; jam: AudioBuffer } {
-  const kept = trafficLoops.get(ctx);
-  if (kept) return kept;
-  // In play the ambience has made the loops a little each frame before it starts the traffic; anything else makes them now.
-  const loops = makeTrafficLoops(Infinity);
-  if (!loops) throw new Error("the traffic's loops were not made");
-  const buffer = (data: Float32Array): AudioBuffer => {
-    const b = ctx.createBuffer(1, data.length, TRAFFIC_SOUND.renderRate);
-    b.getChannelData(0).set(data);
-    return b;
+function bufferOf(ctx: SoundContext, data: Float32Array, rate: number): AudioBuffer {
+  let kept = madeBuffers.get(ctx);
+  if (!kept) madeBuffers.set(ctx, (kept = new WeakMap()));
+  let buffer = kept.get(data);
+  if (!buffer) {
+    buffer = ctx.createBuffer(1, data.length, rate);
+    buffer.getChannelData(0).set(data);
+    kept.set(data, buffer);
+  }
+  return buffer;
+}
+
+/** One looped buffer of a source: played from `offset` of the way through at `rate` times its speed, at `gain` of the mix. */
+interface LoopPart {
+  buffer: AudioBuffer;
+  rate: number;
+  offset: number;
+  gain: number;
+}
+
+/** Loops playing together: what stops them, and what changes the mix. */
+interface Loops {
+  sources: readonly AudioBufferSourceNode[];
+  stop(): void;
+  setGains(gains: readonly number[], smoothing: number): void;
+}
+
+/**
+ * Starts `parts` together, each through its own gain, at `gain` under the
+ * layer's level. Loops start part way through a sound, so they fade in over
+ * `fadeIn` seconds rather than start on a step.
+ */
+function startLoops(ctx: SoundContext, out: AudioNode, gain: number, fadeIn: number, parts: readonly LoopPart[]): Loops {
+  const level = gainAt(ctx, gain);
+  const fade = gainAt(ctx, 0);
+  fade.gain.linearRampToValueAtTime(1, ctx.currentTime + fadeIn);
+  level.connect(fade);
+  fade.connect(out);
+  const now = ctx.currentTime;
+  const loops = parts.map((part) => {
+    const source = ctx.createBufferSource();
+    source.buffer = part.buffer;
+    source.loop = true;
+    source.playbackRate.setValueAtTime(part.rate, now);
+    const g = gainAt(ctx, part.gain);
+    source.connect(g);
+    g.connect(level);
+    source.start(now, part.offset * part.buffer.duration);
+    return { source, gain: g };
+  });
+  const sources = loops.map((l) => l.source);
+  return {
+    sources,
+    stop: stopper(ctx, fade, sources),
+    setGains(gains, smoothing) {
+      loops.forEach((l, i) => l.gain.gain.setTargetAtTime(gains[i] ?? 0, ctx.currentTime, smoothing / 3));
+    },
   };
-  const made = { flow: buffer(loops.flow), jam: buffer(loops.jam) };
-  trafficLoops.set(ctx, made);
-  return made;
 }
 
 /** A running traffic source: what stops it, and what changes its mix of loops as the view changes. */
@@ -155,36 +200,118 @@ export interface TrafficSource {
  * However many cars are on screen, it is these few sources.
  */
 export function startTraffic(ctx: SoundContext, out: AudioNode, mix: TrafficMix = trafficMix(0, 0)): TrafficSource {
-  const { flow, jam } = trafficBuffers(ctx);
-  const level = gainAt(ctx, TRAFFIC_SOUND.gain);
-  // The loops start part way through a car, so the traffic fades in rather than start on a step.
-  const fade = gainAt(ctx, 0);
-  fade.gain.linearRampToValueAtTime(1, ctx.currentTime + TRAFFIC_SOUND.fadeIn);
-  level.connect(fade);
-  fade.connect(out);
-  const now = ctx.currentTime;
-  const loop = (buffer: AudioBuffer, rate: number, offset: number, gain: number): { source: AudioBufferSourceNode; gain: GainNode } => {
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.loop = true;
-    source.playbackRate.setValueAtTime(rate, now);
-    const g = gainAt(ctx, gain);
-    source.connect(g);
-    g.connect(level);
-    source.start(now, offset);
-    return { source, gain: g };
-  };
-  const copies = TRAFFIC_SOUND.flow.copies.map((c, i) => loop(flow, c.rate, c.offset * TRAFFIC_SOUND.flow.loopSeconds, mix.copies[i] ?? 0));
-  const jammed = loop(jam, 1, 0, mix.jam);
-  const set = (g: GainNode, v: number): void => {
-    g.gain.setTargetAtTime(v, ctx.currentTime, TRAFFIC_SOUND.mixSmoothing / 3);
-  };
+  // In play the ambience has made the loops a little each frame before it starts the traffic; anything else makes them now.
+  const made = makeTrafficLoops(Infinity);
+  if (!made) throw new Error("the traffic's loops were not made");
+  const flow = bufferOf(ctx, made.flow, TRAFFIC_SOUND.renderRate);
+  const jam = bufferOf(ctx, made.jam, TRAFFIC_SOUND.renderRate);
+  const loops = startLoops(ctx, out, TRAFFIC_SOUND.gain, TRAFFIC_SOUND.fadeIn, [
+    ...TRAFFIC_SOUND.flow.copies.map((c, i) => ({ buffer: flow, rate: c.rate, offset: c.offset, gain: mix.copies[i] ?? 0 })),
+    { buffer: jam, rate: 1, offset: 0, gain: mix.jam },
+  ]);
   return {
-    stop: stopper(ctx, fade, [...copies.map((c) => c.source), jammed.source]),
-    setMix(next) {
-      copies.forEach((c, i) => set(c.gain, next.copies[i] ?? 0));
-      set(jammed.gain, next.jam);
+    stop: loops.stop,
+    setMix: (next) => loops.setGains([...next.copies, next.jam], TRAFFIC_SOUND.mixSmoothing),
+  };
+}
+
+/** A bus drawn on screen, as the ambience hears it (M6-20). */
+export interface BusHeard {
+  id: number;
+  /** How far across the screen it is, in pixels. */
+  x: number;
+  /** How far it is from the middle of the screen: 0 there, 1 at an edge. */
+  off: number;
+  /** Real metres a second it drives at. */
+  speed: number;
+  /** Whether it stands at a stop. */
+  standing: boolean;
+}
+
+/** An engine's revs, a share of full, on a bus driving at `speed`: they climb to full in each gear and drop as the next picks up. */
+export function busRevs(speed: number): number {
+  const { gears, gearRevs, idleRevs } = BUS_SOUND;
+  let from = 0;
+  for (const [i, top] of gears.entries()) {
+    const least = i === 0 ? idleRevs : gearRevs;
+    if (speed < top) return least + (1 - least) * Math.max(0, (speed - from) / (top - from));
+    from = top;
+  }
+  return 1;
+}
+
+/** What `bus` counts for among the buses heard: 1 driving in the middle of the screen, less toward its edge and standing at a stop. */
+export function busWeight(bus: Pick<BusHeard, "off" | "standing">): number {
+  const { edge, idle } = BUS_SOUND;
+  return (edge + (1 - edge) * (1 - clamp01(bus.off))) * (bus.standing ? idle : 1);
+}
+
+/** The bus layer over `buses` on screen, at camera `height`: its level, where it is placed on a screen `width` wide, and its engine's revs. */
+export function busLayer(buses: readonly BusHeard[], height: number, width: number): { level: number; pan: number; revs: number } {
+  const weights = buses.map(busWeight);
+  let sum = 0;
+  let revs = 0;
+  buses.forEach((b, i) => {
+    const w = weights[i] as number;
+    sum += w;
+    revs += w * busRevs(b.standing ? 0 : b.speed);
+  });
+  if (sum <= 0) return { level: 0, pan: 0, revs: BUS_SOUND.idleRevs };
+  return {
+    level: BUS_SOUND.level * Math.sqrt(clamp01(sum / BUS_SOUND.fullBuses)) * streetShare(height),
+    pan: panOf(
+      buses.map((b) => b.x),
+      width,
+      BUS_SOUND.panSpread,
+      weights,
+    ),
+    revs: revs / sum,
+  };
+}
+
+/** The street life layer's level with `people` drawn on screen, at camera `height`. */
+export function streetLifeLevel(people: number, height: number): number {
+  if (people <= 0) return 0;
+  return STREET_LIFE.level * Math.sqrt(clamp01(people / STREET_LIFE.fullPeople)) * streetShare(height);
+}
+
+/** A running engine: what stops it, and what changes its revs, a share of full. */
+export interface BusSource {
+  stop(): void;
+  setRevs(revs: number): void;
+}
+
+/** Starts the buses' engine (M6-20): one loop however many buses are on screen, played faster with their revs. */
+export function startBuses(ctx: SoundContext, out: AudioNode, revs: number = BUS_SOUND.idleRevs): BusSource {
+  const buffer = bufferOf(ctx, streetLoops.now().engine, BUS_SOUND.renderRate);
+  const loops = startLoops(ctx, out, BUS_SOUND.gain, BUS_SOUND.fadeIn, [{ buffer, rate: revs, offset: 0, gain: 1 }]);
+  return {
+    stop: loops.stop,
+    setRevs(next) {
+      for (const s of loops.sources) s.playbackRate.setTargetAtTime(next, ctx.currentTime, BUS_SOUND.revSmoothing / 3);
     },
+  };
+}
+
+/** A running street life source: what stops it, and what changes its mix of footsteps and voices. */
+export interface StreetSource {
+  stop(): void;
+  setMix(mix: StreetMix): void;
+}
+
+/** Starts the street life (M6-20): copies of the footsteps' loop and of the murmur's, mixed by `mix`. */
+export function startStreetLife(ctx: SoundContext, out: AudioNode, mix: StreetMix = streetMix(0)): StreetSource {
+  const made = streetLoops.now();
+  const { steps, murmur } = STREET_LIFE;
+  const walk = bufferOf(ctx, made.steps, steps.renderRate);
+  const talk = bufferOf(ctx, made.murmur, murmur.renderRate);
+  const loops = startLoops(ctx, out, STREET_LIFE.gain, STREET_LIFE.fadeIn, [
+    ...steps.copies.map((c, i) => ({ buffer: walk, rate: c.rate, offset: c.offset, gain: mix.steps[i] ?? 0 })),
+    ...murmur.copies.map((c, i) => ({ buffer: talk, rate: c.rate, offset: c.offset, gain: mix.murmur[i] ?? 0 })),
+  ]);
+  return {
+    stop: loops.stop,
+    setMix: (next) => loops.setGains([...next.steps, ...next.murmur], STREET_LIFE.mixSmoothing),
   };
 }
 
