@@ -12,10 +12,13 @@ import {
 } from "@city-council/sim";
 import {
   CHARGE_SLIDERS,
+  FARE_SLIDER,
+  FARE_STEP,
   TAX_SLIDERS,
   TAX_STEP,
   budgetTable,
   formatCharge,
+  formatFare,
   formatRate,
   moneyMonths,
   moneyTicks,
@@ -32,7 +35,7 @@ import { toggleBudget, usePanelOrder, useUi } from "./store";
 
 // The budget panel (issue M4-15, PRD "M4 Economy"): where the money comes
 // from and where it goes, last month and this month so far, a year of it
-// on a graph, the tax and development charge sliders, and the loans, each
+// on a graph, the tax, fare and development charge sliders, and the loans, each
 // on a tab of its own so the panel stays short. It reads the mirror and
 // sends commands. Every figure is the sim's: a ledger line, the history,
 // or one of the sim's own functions over the copy.
@@ -417,6 +420,28 @@ function TaxSliders() {
   );
 }
 
+/** The city's one bus fare (M6-12), under the taxes. */
+function FareSlider() {
+  const { sendCommand } = useServices();
+  const fare = useSim((s) => s?.budget.fare ?? null);
+  if (fare === null) return null;
+  return (
+    <section className="budget-section" aria-label="Bus fare">
+      <Slider
+        id="bus-fare"
+        label={FARE_SLIDER.label}
+        note={FARE_SLIDER.note}
+        min={FARE_SLIDER.min}
+        max={FARE_SLIDER.max}
+        step={FARE_STEP}
+        value={fare}
+        format={formatFare}
+        send={(v) => sendCommand("SetFare", { cents: Math.round(v) })}
+      />
+    </section>
+  );
+}
+
 function ChargeSliders() {
   const { sendCommand } = useServices();
   const rates = useSim((s) => s?.budget.chargeRates ?? null);
@@ -585,7 +610,7 @@ const TABS = [
   { key: "budget", label: "Budget" },
   { key: "charts", label: "Charts" },
   { key: "loans", label: "Loans" },
-  { key: "taxes", label: "Taxes" },
+  { key: "taxes", label: "Taxes & fare" },
   { key: "charges", label: "Dev charges" },
 ] as const;
 type BudgetTab = (typeof TABS)[number]["key"];
@@ -650,7 +675,12 @@ function BudgetBody({ tab, setTab }: { tab: BudgetTab; setTab(tab: BudgetTab): v
           {tab === "budget" && <Ledger s={s} />}
           {tab === "charts" && <MoneyGraph />}
           {tab === "loans" && <Loans />}
-          {tab === "taxes" && <TaxSliders />}
+          {tab === "taxes" && (
+            <>
+              <TaxSliders />
+              <FareSlider />
+            </>
+          )}
           {tab === "charges" && <ChargeSliders />}
         </div>
       ) : null}
