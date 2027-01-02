@@ -1119,7 +1119,7 @@ export function createTrafficCars(host: CarsHost, seed = 483): TrafficCars {
   /** The junction at `node` on the mirror's roads, worked out once until the roads change. */
   function junctionOf(net: RoadNet, node: number): Junction | null {
     if (node < 0) return null;
-    if (!junctions.has(node)) junctions.set(node, junctionAt(net, node));
+    if (!junctions.has(node)) junctions.set(node, junctionAt(net, node, (n) => junctionOf(net, n)));
     return junctions.get(node) ?? null;
   }
 
