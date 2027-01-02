@@ -16,7 +16,7 @@
 // zoned cells only, no lines or hatch, and one quad per straight run of
 // cells of one colour along a road.
 
-import { CELL_OPEN, DENSITY_NONE, LAND_VALUE_MAX, ZONE_NONE, ZONING_BALANCE, type ChunkCellShapes } from "@city-council/sim";
+import { CELL_OPEN, DENSITY_NONE, LAND_VALUE_MAX, ZONE_NONE, ZONING_BALANCE, trafficZoneAt, type ChunkCellShapes } from "@city-council/sim";
 import { BUDGET_SCALE, CELLS, CYCLING_SCALE, LAND_VALUE_SCALE, type BudgetStop, type CyclingStop, type LandValueStop } from "./config";
 
 /** Typed arrays for one chunk's cells, ready for a BufferGeometry. Empty when no cell is drawn. */
@@ -154,6 +154,14 @@ export interface CityCellArrays {
   cells: number;
 }
 
+/** The traffic zone the middle of cell `k` of `corners` is in, 8 numbers a cell, as the cycling overlay colours it (M6-16). */
+export function cellTrafficZone(corners: ArrayLike<number>, k: number): number {
+  const at = k * 8;
+  const x = ((corners[at] ?? 0) + (corners[at + 2] ?? 0) + (corners[at + 4] ?? 0) + (corners[at + 6] ?? 0)) / 4;
+  const z = ((corners[at + 1] ?? 0) + (corners[at + 3] ?? 0) + (corners[at + 5] ?? 0) + (corners[at + 7] ?? 0)) / 4;
+  return trafficZoneAt(x, z);
+}
+
 /**
  * The city band's mesh for one chunk's cells (issue #133). Only zoned open
  * cells with no building are drawn, as `buildCellChunk` fills them, with
@@ -164,7 +172,8 @@ export interface CityCellArrays {
  * stay straight to within `turn`, the sine of the angle between the run's
  * first cell and each one after. A run is at most `maxCells` long, and the
  * ground under each joint inside it may stand at most `sag` metres above
- * the quad.
+ * the quad. With `byTrafficZone` a run also ends where the traffic zone
+ * does, for the cycling overlay, which colours a run by its zone (M6-16).
  */
 export function buildCityCells(
   shapes: ChunkCellShapes,
@@ -173,6 +182,7 @@ export function buildCityCells(
   height: (x: number, z: number) => number,
   built: ArrayLike<number> | null = null,
   limits: { turn: number; maxCells: number; sag: number } = { turn: CELLS.runTurn, maxCells: CELLS.runMaxCells, sag: CELLS.runSag },
+  byTrafficZone = false,
 ): CityCellArrays {
   const { slots, statuses, corners } = shapes;
   const densities = ZONING_BALANCE.densities.length;
@@ -207,6 +217,7 @@ export function buildCityCells(
     if ((colour[k] ?? -1) < 0) continue;
     const j = byStart.get(key(at(k, 1)));
     if (j === undefined || j === k || colour[j] !== colour[k]) continue;
+    if (byTrafficZone && cellTrafficZone(corners, j) !== cellTrafficZone(corners, k)) continue;
     const outer = at(k, 2);
     const start = at(j, 3);
     if (outer[0] !== start[0] || outer[1] !== start[1]) continue;
@@ -524,6 +535,7 @@ export function paintCity(
       p = budgetRgb(values?.[run.firsts[r] ?? 0] ?? BUDGET_STEPS);
       rgb = BUDGET_RGB;
     } else if (colouring === "cycling") {
+      // Its first cell's zone is the run's: built for this colouring, it ends where the zone does.
       p = cyclingRgb(values?.[run.firsts[r] ?? 0] ?? 0);
       rgb = CYCLING_RGB;
     } else {

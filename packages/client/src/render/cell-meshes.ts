@@ -130,9 +130,9 @@ export interface CellLayer {
    */
   setColouring(colouring: CellColouring): void;
   /**
-   * The land values, budget figures or bike trips of these chunks may have changed, or
-   * of every chunk with no list, though their cells did not. While the
-   * overlay colours by land value or budget, they are coloured again in
+   * The land values, budget figures or bike trips of these chunks may have
+   * changed, or of every chunk with no list, though their cells did not.
+   * While the overlay colours by one of those, they are coloured again in
    * place; otherwise nothing.
    */
   revalue(chunks?: readonly number[]): void;
@@ -314,6 +314,8 @@ interface ChunkMesh {
   hasMarks: boolean;
   /** Whether it draws the cells under buildings too, as the budget and cycling colourings do (issue M4-18, M6-16). */
   underBuildings: boolean;
+  /** Whether its city band runs end at the traffic zones, as the cycling colouring needs (M6-16). */
+  byTrafficZone: boolean;
   zoned: number;
   unzoned: number;
   marked: number;
@@ -397,7 +399,7 @@ export function createCellLayer(parent: Object3D, source: CellSource, height: (x
     // The budget and cycling overlays colour a block's ground under its buildings too, so a built-up block shows (issue M4-18).
     const underBuildings = drawsUnderBuildings(colouring);
     const built = underBuildings ? null : (source.built?.(shapes) ?? null);
-    const runs = buildCityCells(shapes, cells.zone, cells.density, height, built);
+    const runs = buildCityCells(shapes, cells.zone, cells.density, height, built, undefined, colouring === "cycling");
     if (runs.runs > 0) {
       cityParts[c] = runs;
       cityDirty.add(cityGroupOf(c));
@@ -424,7 +426,7 @@ export function createCellLayer(parent: Object3D, source: CellSource, height: (x
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     detail.add(mesh);
-    chunks[c] = { mesh, shapes, cells: arrays.cells, hasMarks, underBuildings, zoned: arrays.zoned, unzoned: arrays.unzoned, marked: arrays.marked, reserved: arrays.reserved };
+    chunks[c] = { mesh, shapes, cells: arrays.cells, hasMarks, underBuildings, byTrafficZone: colouring === "cycling", zoned: arrays.zoned, unzoned: arrays.unzoned, marked: arrays.marked, reserved: arrays.reserved };
     if (colouring !== "zoning") paint(c);
   }
 
@@ -557,8 +559,8 @@ export function createCellLayer(parent: Object3D, source: CellSource, height: (x
   function restale(c: number): void {
     const m = chunks[c];
     if (!m || dirty.has(c)) return;
-    // A chunk built with or without the ground under buildings is built again for a colouring that wants the other.
-    if ((colouring === "zoning" && !m.hasMarks) || m.underBuildings !== drawsUnderBuildings(colouring)) {
+    // A chunk built with or without the ground under buildings, or with its city band runs cut at the traffic zones or not, is built again for a colouring that wants the other.
+    if ((colouring === "zoning" && !m.hasMarks) || m.underBuildings !== drawsUnderBuildings(colouring) || m.byTrafficZone !== (colouring === "cycling")) {
       dirty.add(c);
       stale.delete(c);
     } else stale.add(c);

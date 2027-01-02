@@ -2324,7 +2324,7 @@ export interface CyclingStop {
  * The cycling overlay's colours (M6-16). `stops` is one sequential scale,
  * green as the bike lanes are, light for a traffic zone with one bike trip
  * a day and dark for one with 10,000 or more, placed by the log of the
- * trips: half the zones of a scale city have under 20 and the busiest over
+ * trips: half the zones of a scale city have under 20 and the busiest about
  * 1,000. A zone nobody rides from or to takes `none`, a grey. The roads
  * with a bike lane are drawn over it in `lanes`, two steps of blue, the
  * protected lane darker, and every other road keeps its own colour, so the

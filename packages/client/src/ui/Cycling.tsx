@@ -68,7 +68,7 @@ export function CyclingLegend() {
       </ul>
       <p className="hint">
         {landed
-          ? "Each 250 m square is coloured by the bike trips that start or end in it. A road that keeps its own colour has no bike lane. Point at either to read it."
+          ? "Each 250 m square is coloured by the bike trips that start or end in it. A road that keeps its own colour has no bike lane. Point at a road or a coloured square to read it."
           : "No trips worked out yet."}
       </p>
     </section>

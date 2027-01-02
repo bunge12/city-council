@@ -5,8 +5,8 @@
 // roads. The roads with a bike lane are coloured over the zones in the
 // traffic overlay's texels (road-meshes.ts), a direction at a time.
 
-import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_ZONES, isRoadSegment, roadTypeOf, trafficZoneAt, type BikeLane, type BikeTripState, type ChunkCellShapes, type SimState } from "@city-council/sim";
-import { cyclingByte } from "../render/cell-geometry";
+import { BACKWARD, FORWARD, TRAFFIC_DIRECTIONS, TRAFFIC_ZONES, isRoadSegment, rideableLevel, roadTypeOf, type BikeLane, type BikeTripState, type ChunkCellShapes, type SimState } from "@city-council/sim";
+import { cellTrafficZone, cyclingByte } from "../render/cell-geometry";
 import { CYCLING_SCALE } from "../render/config";
 import { linearRgb } from "../render/road-geometry";
 
@@ -39,20 +39,16 @@ export function zoneBikeTrips(trips: Readonly<BikeTripState>): ZoneBikeTrips {
 /** By the order of `shapes`: each cell's cycling byte, by the trips of the zone its middle is in. */
 export function cyclingBytesOfShapes(trips: ZoneBikeTrips, shapes: ChunkCellShapes): Uint8Array {
   const out = new Uint8Array(shapes.slots.length);
-  const c = shapes.corners;
-  for (let k = 0; k < out.length; k++) {
-    const at = k * 8;
-    const x = ((c[at] ?? 0) + (c[at + 2] ?? 0) + (c[at + 4] ?? 0) + (c[at + 6] ?? 0)) / 4;
-    const z = ((c[at + 1] ?? 0) + (c[at + 3] ?? 0) + (c[at + 5] ?? 0) + (c[at + 7] ?? 0)) / 4;
-    out[k] = cyclingByte(trips.all[trafficZoneAt(x, z)] ?? 0);
-  }
+  for (let k = 0; k < out.length; k++) out[k] = cyclingByte(trips.all[cellTrafficZone(shapes.corners, k)] ?? 0);
   return out;
 }
 
-/** The bike lane each way segment `seg` is driven, A to B first: two for a two-way road, one for a one-way, none for no road. */
+/** The bike lane each way segment `seg` is driven, A to B first: two for a two-way road, one for a one-way, none for no road. "none" in a tunnel, whatever its type: the sim lets no bike through one. */
 export function bikeLanesOf(state: Pick<SimState, "roads">, seg: number): BikeLane[] {
   const type = isRoadSegment(state.roads, seg) ? roadTypeOf(state.roads, state.roads.segType[seg] ?? 0) : null;
   if (!type) return [];
+  const { segLevelA, segLevelB } = state.roads;
+  if (!rideableLevel(segLevelA[seg] ?? 0) || !rideableLevel(segLevelB[seg] ?? 0)) return type.oneWay ? ["none"] : ["none", "none"];
   return type.oneWay ? [type.bikeLaneForward] : [type.bikeLaneForward, type.bikeLaneBackward];
 }
 

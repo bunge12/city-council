@@ -2,9 +2,9 @@
 // list, the zones' bike trips it colours the cells by, and the roads it
 // colours by their bike lanes.
 import { describe, expect, it } from "vitest";
-import { TRAFFIC_ZONES, TRAFFIC_ZONE_SIZE, createBikeTrips, createState, roadTypeIndex, type BikeTripState, type ChunkCellShapes } from "@city-council/sim";
+import { CELL_OPEN, LEVEL_TUNNEL, TRAFFIC_ZONES, TRAFFIC_ZONE_SIZE, createBikeTrips, createState, roadTypeIndex, type BikeTripState, type ChunkCellShapes } from "@city-council/sim";
 import { bikeLaneColours, bikeLanesOf, cyclingBytesOfShapes, zoneBikeTrips } from "../src/protocol/bike-trips";
-import { CYCLING_STEPS, cyclingByte, cyclingColour, cyclingPlace, drawsUnderBuildings, paintCells } from "../src/render/cell-geometry";
+import { CYCLING_STEPS, cyclingByte, cyclingColour, cyclingPlace, buildCityCells, drawsUnderBuildings, paintCells } from "../src/render/cell-geometry";
 import { CYCLING_SCALE } from "../src/render/config";
 import { linearRgb } from "../src/render/road-geometry";
 import { bikeLaneLine, formatBikeTrips } from "../src/ui/Cycling";
@@ -81,23 +81,41 @@ describe("the zones' bike trips", () => {
   });
 });
 
+describe("the city band's runs", () => {
+  it("end where the traffic zone does, so each is one zone's colour", () => {
+    // Ten cells of 8 m in a row along x, the fifth's middle the last before the border between zones 5 and 6.
+    const border = 6 * TRAFFIC_ZONE_SIZE;
+    const corners = new Float64Array(Array.from({ length: 10 }, (_, k) => border - 40 + k * 8).flatMap((x) => [x, 20, x + 8, 20, x + 8, 28, x, 28]));
+    const shapes = { slots: Int32Array.from({ length: 10 }, (_, k) => k), statuses: new Uint8Array(10).fill(CELL_OPEN), corners } as ChunkCellShapes;
+    const ones = new Uint8Array(10).fill(1);
+    expect(buildCityCells(shapes, ones, ones, () => 0).runs).toBe(1);
+    const run = buildCityCells(shapes, ones, ones, () => 0, null, undefined, true);
+    expect(run.runs).toBe(2);
+    expect([...run.firsts].sort((a, b) => a - b)).toEqual([0, 5]);
+  });
+});
+
 describe("the roads with bike lanes", () => {
   it("colours each direction that has one by its kind, and leaves the others their own colour", () => {
     const state = createState(1);
     // Only the columns read: a street, a street with painted lanes and an avenue with protected ones.
     state.roads.segFlags = new Uint8Array(3).fill(1);
     state.roads.segType = Uint8Array.from(["street", "streetBike", "avenueBike"].map(roadTypeIndex));
-    expect(bikeLanesOf(state, 0)).toEqual(["none", "none"]);
+    for (const column of ["segNetwork", "segLevelA", "segLevelB"] as const) state.roads[column] = new Uint8Array(3);
+    expect([0, 1, 2].map((seg) => bikeLanesOf(state, seg))).toEqual([["none", "none"], ["painted", "painted"], ["protected", "protected"]]);
     const { colours, segments } = bikeLaneColours(state);
     expect(segments).toBe(3);
     expect([...colours.subarray(0, 8)]).toEqual(new Array(8).fill(0));
     for (const seg of [1, 2]) {
       for (const [dir, lane] of bikeLanesOf(state, seg).entries()) {
-        expect(lane, `segment ${seg}`).not.toBe("none");
         const want = [...linearRgb(CYCLING_SCALE.lanes[lane as "painted" | "protected"]), 1];
         want.forEach((v, c) => expect(colours[(seg * 2 + dir) * 4 + c]).toBeCloseTo(v, 6));
       }
     }
+    // A tunnel's lanes are no part of the network: no bike rides one.
+    state.roads.segLevelA = Uint8Array.of(0, 0, LEVEL_TUNNEL);
+    state.roads.segLevelB = Uint8Array.of(0, 0, LEVEL_TUNNEL);
+    expect(bikeLanesOf(state, 2)).toEqual(["none", "none"]);
     // An array large enough is written again, its old figures cleared.
     const old = new Float32Array(64).fill(7);
     expect(bikeLaneColours(state, old).colours).toBe(old);
