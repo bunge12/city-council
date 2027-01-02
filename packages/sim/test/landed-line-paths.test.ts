@@ -46,6 +46,7 @@ function stopsOf(gone: number[] = []): StopState {
   for (const s of gone) {
     stops.flags[s] = 0;
     stops.seg[s] = NONE;
+    stops.along[s] = 0;
   }
   return stops;
 }
@@ -118,6 +119,12 @@ describe("a job's line figures landing (#1014)", () => {
       { made: 6, stops: [8, 9] },
       // A loop that takes the job's.
       { made: 8, stops: [3, 4, 5, 3] },
+      // Its stop was removed before the job copied it: the job's, placed nowhere as now.
+      { made: 10, stops: [8, 9] },
+      // Made again under its id since the job started, while the old figures are its own: keeps those.
+      { made: 11, stops: [0, 1] },
+      // Out and back on two of its three stops, a hop broken: takes the job's.
+      { made: 12, stops: [0, 1, 2] },
     ]);
     const moved = stopsOf();
     moved.along[7] = 99;
@@ -129,12 +136,15 @@ describe("a job's line figures landing (#1014)", () => {
       row(5, 500, 5, [6, 7], 5, moved),
       row(6, 500, 6, [8, 9], 6),
       row(7, 500, 8, [3, 4, 5, 3], 7),
+      row(8, 500, 10, [8, 9], 8, stopsOf([9])),
+      row(9, 500, 99, [0, 1], 9),
+      { ...row(10, 500, 12, [0, 1, 2], 10), served: 2, hops: row(10, 500, 12, [0, 1], 10).hops },
     ]);
-    const old = linePathsFrom([row(0, 400, 1, [0, 1], 11), row(1, 400, 2, [1, 2], 12), row(2, 400, 3, [2, 3, 4, 2], 13), row(3, 400, 4, [4, 5], 14), row(5, 400, 5, [6, 7], 15), row(6, 400, 6, [8, 9], 16)]);
+    const old = linePathsFrom([row(0, 400, 1, [0, 1], 11), row(1, 400, 2, [1, 2], 12), row(2, 400, 3, [2, 3, 4, 2], 13), row(3, 400, 4, [4, 5], 14), row(5, 400, 5, [6, 7], 15), row(6, 400, 6, [8, 9], 16), row(9, 400, 11, [0, 1], 19)]);
     const landed = landedLinePaths(lines, stops, old, routed);
     expectSame(landed, byRows(lines, stops, old, routed));
-    expect(Array.from(landed.from)).toEqual([500, -1, 400, -1, -1, 400, 400, 500]);
-    expect(Array.from(landed.riders)).toEqual([5001, 0, 0, 0, 0, 0, 0, 5007]);
+    expect(Array.from(landed.from)).toEqual([500, -1, 400, -1, -1, 400, 400, 500, 500, 400, 500]);
+    expect(Array.from(landed.riders)).toEqual([5001, 0, 0, 0, 0, 0, 0, 5007, 5008, 0, 5010]);
   });
 
   it("ends the table at the last line that holds figures", () => {
