@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { canvasShot, openCity, settle } from "./helpers";
-import { BACKENDS, LAB_PAGE, NOISE_PIXELS, OUT, carsStand, differingPixels, query } from "./look-lab";
+import { BACKENDS, LAB_PAGE, NOISE_PIXELS, OUT, carsStand, differingPixels, query, walkersStand } from "./look-lab";
 import { labCityFile } from "./look-lab-city";
 import { labCityScenes, type Vec3 } from "./look-lab-scenes";
 
@@ -79,6 +79,8 @@ for (const backend of BACKENDS) {
           );
           await settle(page);
           await carsStand(page);
+          // And the people on the sidewalks, who come in over frames whatever the clock (#1130, #851).
+          await walkersStand(page);
           await settle(page);
           if (name === "factories") {
             const smoke = await page.evaluate(async () => (await window.cityCouncil.view).smoke());

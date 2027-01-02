@@ -88,14 +88,13 @@ export async function frameBudgetsAt(page: Page, testInfo: TestInfo, preset: Pre
     if (!pose) throw new Error(`no ${band} band pose`);
     await poseAndSettle(page, pose.position, pose.target);
     expect(await page.evaluate(() => document.body.dataset["zoomBand"])).toBe(band);
+    // Small, as the rest of the wait is, and with no frame drawn: the buses' paths and the people come in a few a
+    // frame, and a software frame at 1080p takes seconds, longer than the limit for all of them (#851).
+    await page.setViewportSize(WAIT_VIEWPORT);
+    await holdDrawing(page, true);
     await page.waitForFunction(() => window.cityCouncil.buses().waiting === 0, null, { timeout: 120_000 });
-    if (band === "street" && preset !== "low") {
-      // Small, as the rest of the wait is, and with no frame drawn: they come in a few a frame.
-      await page.setViewportSize(WAIT_VIEWPORT);
-      await holdDrawing(page, true);
-      await page.waitForFunction(() => window.cityCouncil.walkers().filled, null, { timeout: 120_000 });
-      await holdDrawing(page, false);
-    }
+    if (band === "street" && preset !== "low") await page.waitForFunction(() => window.cityCouncil.walkers().filled, null, { timeout: 120_000 });
+    await holdDrawing(page, false);
     measured[band] = await figuresAt1080p(page);
     drawnWalkers[band] = await page.evaluate(() => window.cityCouncil.walkers().drawn);
     drawnBuses[band] = await page.evaluate(() => window.cityCouncil.buses().drawn);
