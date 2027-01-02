@@ -12,6 +12,12 @@ export function stopLinesText(names: readonly string[]): string {
   return names.length === 0 ? "No bus line stops here yet" : `Lines: ${names.join(", ")}`;
 }
 
+/** How many more lines a bus station with `calling` of its `most` can take (M6-24). */
+export function stationRoomText(calling: number, most: number): string {
+  const more = most - calling;
+  return more <= 0 ? `Full: it takes ${most} lines` : `Takes ${more} more ${more === 1 ? "line" : "lines"}`;
+}
+
 /** The people using a stop a day, in words (M6-17): "1,240 get on and 1,190 get off a day", and those changing lines there where any do. */
 export function stopDayText(day: { on: number; off: number; change: number }): string {
   const text = `${formatPeople(day.on)} get on and ${formatPeople(day.off)} get off a day`;
@@ -67,19 +73,32 @@ export function StopToolReadout() {
   );
 }
 
-/** Next to the cursor over a bus stop while no tool is on (M6-05): the road it serves, which ways, its lines and its riders (M6-17). */
+/** Next to the cursor over a bus stop while no tool is on (M6-05): the road it serves, which ways, its lines and its riders (M6-17). Over a bus station, its size and how many more lines it can take (M6-24). */
 export function StopReadout() {
   const hover = useStopHover((s) => s.hover);
   if (!hover) return null;
   return (
-    <div className="road-readout stop-readout" id="stop-readout" role="status" data-stop={String(hover.stop)} data-segment={String(hover.segment)} style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}>
-      <div className="what">Bus stop</div>
+    <div className="road-readout stop-readout" id="stop-readout" role="status" data-stop={String(hover.stop)} data-station={hover.station?.kind ?? ""} data-segment={String(hover.segment)} style={{ left: hover.x + OFFSET, top: hover.y + OFFSET }}>
+      <div className="what">{hover.station?.name ?? "Bus stop"}</div>
       <div className="detail">
-        {roadName(hover.road.type)} · {hover.road.oneWay ? "one direction" : "both directions"}
+        {hover.station ? (
+          <>
+            {hover.station.width} × {hover.station.depth} lot · room for {hover.station.most} lines
+          </>
+        ) : (
+          <>
+            {roadName(hover.road.type)} · {hover.road.oneWay ? "one direction" : "both directions"}
+          </>
+        )}
       </div>
       <div className="lines" id="stop-lines">
         {stopLinesText(hover.lines)}
       </div>
+      {hover.station && (
+        <div className="lines" id="station-room">
+          {stationRoomText(hover.lines.length, hover.station.most)}
+        </div>
+      )}
       {hover.day && (
         <div className="riders" id="stop-riders" data-on={String(hover.day.on)} data-off={String(hover.day.off)} data-change={String(hover.day.change)}>
           {stopDayText(hover.day)}

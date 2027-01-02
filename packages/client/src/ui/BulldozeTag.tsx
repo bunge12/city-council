@@ -22,6 +22,7 @@ export function bulldozeTitle(p: BulldozePreview): string {
     return `Bulldoze ${plural(n, "road", "road segments")}`;
   }
   if (p.kind === "stop") return n === 1 ? "Bulldoze this bus stop" : `Bulldoze ${plural(n, "bus stop", "bus stops")}`;
+  if (p.kind === "station" && n > 1) return `Bulldoze ${plural(n, "bus station", "bus stations")}`;
   if (n === 1 && p.building) return buildingLines(p.building, { people: p.residents }).title;
   return `Bulldoze ${plural(n, "building", "buildings")}`;
 }
@@ -29,8 +30,8 @@ export function bulldozeTitle(p: BulldozePreview): string {
 /**
  * The bulldozer's price tag (issue 116), above whatever the pointer picked:
  * what a click removes, what it costs, and for a building that it cannot be
- * undone. A road lists the buildings and the bus stops that go with it, and
- * a bus stop its lines (M6-05). The price comes from
+ * undone. A road lists the buildings, the bus stops and the bus stations that
+ * go with it, and a bus stop or a station its lines (M6-05, M6-24). The price comes from
  * the target's plan, never from arithmetic here, part by part, then the
  * total (M4-16, price-lines.ts). When the treasury cannot pay, the price
  * stays, in the warning colour, with the sim's reason. The numbers are on
@@ -40,9 +41,9 @@ export function BulldozeTag() {
   const hover = useBulldozeHover((s) => s.hover);
   if (!hover) return null;
   const p = hover.preview;
-  const clears = p.kind === "road" ? formatClears({ ids: [...p.buildings], residents: p.residents }, "Takes") : null;
+  const clears = p.kind === "road" ? formatClears({ ids: p.buildings.slice(p.stations), residents: p.residents }, "Takes") : null;
   // A building's residents are the people living there, whom a click displaces (M3-12).
-  const one = p.kind === "building" && p.ids.length === 1 && p.building ? buildingLines(p.building, { people: p.residents }) : null;
+  const one = (p.kind === "building" || p.kind === "station") && p.ids.length === 1 && p.building ? buildingLines(p.building, { people: p.residents }) : null;
   const residents = p.kind === "building" && !one && p.residents > 0 ? `, ${plural(p.residents, "resident", "residents")}` : "";
   const lines = bulldozeLines(p);
   const reason = p.ok ? p.refusal : p.reason;
@@ -66,6 +67,7 @@ export function BulldozeTag() {
       data-split={String(p.split)}
       data-buildings={String(p.buildings.length)}
       data-stops={String(p.stops.length)}
+      data-stations={String(p.stations)}
       data-residents={String(p.residents)}
       data-undoable={String(p.undoable)}
       data-use={p.kind === "building" && p.ids.length === 1 && p.building ? useName(p.building) : ""}
@@ -76,7 +78,7 @@ export function BulldozeTag() {
         {residents}
       </div>
       {one && <div className="detail">{one.detail}</div>}
-      {p.kind === "stop" && p.ids.length === 1 && (
+      {(p.kind === "stop" || p.kind === "station") && p.ids.length === 1 && (
         <div className="detail" id="bulldoze-stop-lines">
           {stopLinesText(p.stopLines)}
         </div>
@@ -104,6 +106,11 @@ export function BulldozeTag() {
       {p.kind === "road" && p.stops.length > 0 && (
         <div className="clears" id="bulldoze-stops">
           Takes {plural(p.stops.length, "bus stop", "bus stops")}
+        </div>
+      )}
+      {p.kind === "road" && p.stations > 0 && (
+        <div className="clears" id="bulldoze-stations">
+          Takes {plural(p.stations, "bus station", "bus stations")}
         </div>
       )}
       {/* Each part is charged its own plan, and pops the first part moves can land in the next (M4-09). */}

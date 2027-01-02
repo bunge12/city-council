@@ -3,7 +3,7 @@
 // flat ground of seed 2026. Line 0 runs out and back over four stops, turning
 // back at both ends. Line 1 runs one way round a block. Stepped on until an
 // assignment has landed their paths, then paused.
-import { createState, creditMilestones, fundCity, linePathOf, planPlaceStop, step, type SimState } from "@city-council/sim";
+import { busStationKind, cellAt, createState, creditMilestones, fundCity, linePathOf, planPlaceBusStation, planPlaceStop, step, type SimState } from "@city-council/sim";
 import { command, withAssignment } from "./traffic-town";
 
 export const BUS_TOWN = { x: [5300, 5540, 5780], z: [1300, 1540, 1780] } as const;
@@ -50,4 +50,19 @@ export function busTown({ buses = [4, 3], before }: BusTownOptions = {}): SimSta
     send("SetSpeed", { speed: 0 });
     return state;
   });
+}
+
+/** The `PlaceBusStation` payload for a station of kind `station` with the middle of its lot near (x, z), a point beside a road, or null where no road is. Worked out from the sim's cells alone: the browser specs cannot load the station tool. */
+export function stationPayload(state: SimState, station: string, x: number, z: number): { station: string; segment: number; side: number; place: number } | null {
+  const cell = cellAt(state, x, z);
+  return cell && { station, segment: cell.segment, side: cell.side, place: Math.max(0, cell.place - Math.floor((busStationKind(station)?.width ?? 0) / 2)) };
+}
+
+/** Places a bus station of kind `station` with the middle of its lot near (x, z), a point beside a road (M6-24). Returns its stop. */
+export function placeStation(state: SimState, send: (type: string, payload: unknown) => void, station: string, x: number, z: number): number {
+  const payload = stationPayload(state, station, x, z);
+  const plan = planPlaceBusStation(state, payload);
+  if (!plan.ok) throw new Error(`station at ${x}, ${z}: ${plan.reason}`);
+  send("PlaceBusStation", payload);
+  return plan.plan.stop.id;
 }
