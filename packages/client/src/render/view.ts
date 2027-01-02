@@ -193,7 +193,7 @@ export interface View {
   /** How many building chunks within `radius` metres of the camera, across the ground, wait to be read (#327). */
   buildingsPendingNear(radius: number): number;
   /** The building whose drawn box the ray enters first, or -1 (issue 116). */
-  pickBuilding(ray: Ray, limit?: number): number;
+  pickBuilding(ray: Ray, limit?: number, skip?: (id: number) => boolean): number;
   /** Changes whenever a chunk's buildings change form, so a pick made before is stale. */
   buildingFormVersion(): number;
   /** The middle of the top of building `id` as drawn, or null. */
@@ -1004,7 +1004,7 @@ export async function createView(canvas: HTMLCanvasElement, forceWebGL: boolean,
     forceBuildingForm: (form) => terrainRoot?.buildings?.forceForm(form),
     buildingTint: (id) => terrainRoot?.buildings?.tintOf(id) ?? null,
     buildingUse: (id) => terrainRoot?.buildings?.useOf(id) ?? null,
-    pickBuilding: (ray, limit) => terrainRoot?.buildings?.pick(ray, limit) ?? -1,
+    pickBuilding: (ray, limit, skip) => terrainRoot?.buildings?.pick(ray, limit, skip) ?? -1,
     buildingFormVersion: () => terrainRoot?.buildings?.formVersion() ?? 0,
     buildingTop: (id) => terrainRoot?.buildings?.topOf(id) ?? null,
     forEachRising: (fn) => terrainRoot?.buildings?.forEachRising(fn),

@@ -4,10 +4,11 @@
 // else from the sim.
 
 import { CITY_BUS } from "./bus";
-import { BUILDING_TYPES, LANDMARKS, ZONING_BALANCE } from "@city-council/sim";
+import { BUILDING_TYPES, BUS_STATIONS, LANDMARKS, ZONING_BALANCE } from "@city-council/sim";
 import { SURFACE, type ModelArrays } from "../model";
-import { MATERIAL_FINISHES, ROOF_KINDS, ROOF_MATERIALS, WALL_MATERIALS, landmarkTypeId, type CarPaint, type Finish, type MaterialFinish, type Palette, type PaletteMaterials, type RoofFinish, type Theme } from "../theme";
+import { MATERIAL_FINISHES, ROOF_KINDS, ROOF_MATERIALS, WALL_MATERIALS, landmarkTypeId, stationTypeId, type CarPaint, type Finish, type MaterialFinish, type Palette, type PaletteMaterials, type RoofFinish, type Theme } from "../theme";
 import { GENERATORS, LANDMARK_GENERATORS } from "./generators";
+import { STATION_GENERATORS, stationYard } from "./bus-station";
 import palettes from "./palettes.json" with { type: "json" };
 
 function hex(value: string): number {
@@ -138,10 +139,10 @@ const KITS = (() => {
 
 const FAMILIES = new Map(Object.keys(palettes.families).map((name) => [name, palette(name)]));
 const TYPES = new Map(BUILDING_TYPES.map((t) => [t.id, t]));
-/** The landmarks' lots, by `landmarkTypeId` of their ids (M4-17). */
-const LANDMARK_LOTS = new Map(LANDMARKS.map((l) => [landmarkTypeId(l.id), l]));
-/** Every generator, the building types' and the landmarks'. */
-const ALL_GENERATORS = { ...GENERATORS, ...LANDMARK_GENERATORS };
+/** The landmarks' lots and the bus stations', by `landmarkTypeId` and `stationTypeId` of their ids (M4-17, M6-24). */
+const CITY_LOTS = new Map([...LANDMARKS.map((l) => [landmarkTypeId(l.id), l] as const), ...BUS_STATIONS.map((k) => [stationTypeId(k.id), k] as const)]);
+/** Every generator, the building types', the landmarks' and the bus stations'. */
+const ALL_GENERATORS = { ...GENERATORS, ...LANDMARK_GENERATORS, ...STATION_GENERATORS };
 
 // Every type the sim knows has a generator and a palette, checked when the
 // theme loads, so a type added to buildings.json without a model fails at
@@ -159,6 +160,14 @@ for (const l of LANDMARKS) {
   if (!family || !FAMILIES.has(family)) throw new Error(`the North American theme has no palette for the ${l.name}`);
 }
 
+// And every bus station, whose yard has a bay for each line it takes.
+for (const k of BUS_STATIONS) {
+  const id = stationTypeId(k.id);
+  if (!STATION_GENERATORS[id] || (stationYard(id)?.bays.length ?? 0) < k.lines) throw new Error(`the North American theme has no generator with ${k.lines} bays for the ${k.name}`);
+  const family = (palettes.types as Record<string, string | undefined>)[id];
+  if (!family || !FAMILIES.has(family)) throw new Error(`the North American theme has no palette for the ${k.name}`);
+}
+
 const FALLBACK: Palette = { wall: [0xcccccc], roof: [0x777777], trim: [0xeeeeee], glass: [0] };
 
 export const NORTH_AMERICAN: Theme = {
@@ -171,8 +180,8 @@ export const NORTH_AMERICAN: Theme = {
     return gen.generate({ w: widthCells * cell, d: depthCells * cell }, model);
   },
   modelDepth(typeId) {
-    const landmark = LANDMARK_LOTS.get(typeId);
-    if (landmark) return landmark.depth;
+    const own = CITY_LOTS.get(typeId);
+    if (own) return own.depth;
     const t = TYPES.get(typeId);
     return t ? Math.round((t.depth[0] + t.depth[1]) / 2) : 2;
   },
@@ -203,6 +212,7 @@ export const NORTH_AMERICAN: Theme = {
   },
   kits: KITS,
   carPaints: CAR_PAINTS,
+  stationYard,
   bus: CITY_BUS,
   people: {
     tops: [0xc8443a, 0x2f5d9b, 0xe4e0d6, 0x2c2f36, 0xd9a23b, 0x4f8a5b, 0x8c97a6, 0x7a4b8f, 0x3d8f9e, 0xd97b5a, 0xf0efe9, 0x5a6b7d],

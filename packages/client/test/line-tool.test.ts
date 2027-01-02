@@ -10,6 +10,7 @@ import {
   fundCity,
   leastUsedColour,
   lineRows,
+  linesAtStop,
   lineWait,
   planPlaceStop,
   runAssignment,
@@ -22,8 +23,9 @@ import {
 } from "@city-council/sim";
 import { segPath, type RoadNet } from "../src/render/road-geometry";
 import { LineRoutes, hopCentreLine, linePoints, openStops } from "../src/tools/line-routes";
-import { INITIAL_LINE_TOOL, LineToolController, TOO_FEW_STOPS, clickOnStop, draftColour, nearestStop, type LineHover, type LineToolState } from "../src/tools/line-tool";
+import { INITIAL_LINE_TOOL, LineToolController, TOO_FEW_STOPS, clickOnStop, draftColour, nearestStop, stopFull, type LineDraft, type LineHover, type LineToolState } from "../src/tools/line-tool";
 import { INITIAL_ROAD_TOOL, type RoadToolState } from "../src/tools/road-tool";
+import { placeStation } from "./bus-town";
 import { LINE_COLOURS, brokenText, dropIndex, lineEntries, lineFigures, lineToolLines, moved, stopsToSend, turnsBackText, whyNotRunning } from "../src/ui/line-rows";
 
 // Seed 2026 has a dry, nearly flat square from (4100, 4400) to (4700, 5000) (road-geometry.test.ts).
@@ -577,5 +579,45 @@ describe("the line panel", () => {
     expect(lines.title).toBe("Add stop 3");
     expect(lines.detail).toMatch(/^2 stops · 1\.23 km · Enter makes the line, first bus \$/);
     expect(lineToolLines(draft, 500, [1, 2], null).reason).toBe("No road leads from stop 1 to stop 2");
+  });
+});
+
+describe("a stop with no room for another line (M6-24)", () => {
+  /** The block with a small bus station on its north side, and `lines` lines that end there. */
+  const withStation = (lines: number) => {
+    const state = block();
+    const station = placeStation(state, (type, payload) => must(state, type, payload), "busStation6", 4260, 4480);
+    for (let k = 0; k < lines; k++) must(state, "CreateLine", { stops: [station, 1 + (k % 3)] });
+    return { state, station };
+  };
+
+  it("takes a station as a stop, its sixth line and not its seventh", async () => {
+    const { state, station } = withStation(5);
+    const t = toolOn(state);
+    t.tool.toggle();
+    expect(t.tool.preview(over(station))).toMatchObject({ does: "add", reason: null });
+    t.tool.click(over(station));
+    t.tool.click(over(2));
+    t.tool.finish();
+    await t.flush();
+    expect(linesAtStop(state.lines, station)).toBe(6);
+    t.tool.begin();
+    expect(t.tool.preview(over(station))).toMatchObject({ does: "refused", reason: "This bus station is full: it takes 6 lines" });
+    t.tool.click(over(station));
+    expect(t.ui().lineNote).toBe("This bus station is full: it takes 6 lines");
+    expect(t.ui().lineDraft?.stops ?? []).toEqual([]);
+  });
+
+  it("is refused at a kerb stop's cap too, and a line that calls there already may call again", () => {
+    const { state, station } = withStation(6);
+    const calling = { line: { id: 0 }, stops: [] } as unknown as LineDraft;
+    expect(stopFull(state, calling, station)).toBeNull();
+    const fresh = { line: null, stops: [] } as unknown as LineDraft;
+    expect(stopFull(state, fresh, station)).not.toBeNull();
+    // Two of the six call at stop 1; two more fill it.
+    expect(stopFull(state, fresh, 1)).toBeNull();
+    must(state, "CreateLine", { stops: [1, 2] });
+    must(state, "CreateLine", { stops: [1, 0] });
+    expect(stopFull(state, fresh, 1)).toBe("This stop is full: it takes 4 lines. A bus station takes more");
   });
 });

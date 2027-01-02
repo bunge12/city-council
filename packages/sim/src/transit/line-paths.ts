@@ -45,7 +45,7 @@ import type { SimState } from "../state";
 import { TRAFFIC_BALANCE } from "../traffic/balance";
 import { factorAt } from "../traffic/junction-load";
 import { BACKWARD, FORWARD, MORNING_PEAK, SPILL_STEPS, TRAFFIC_FIGURES, TRAFFIC_PERIODS, trafficIndex } from "../traffic/traffic";
-import { LINES_BALANCE, LINE_IN_USE, isLine, lineIsLoop, lineStops, type LineState } from "./lines";
+import { LINES_BALANCE, LINE_IN_USE, isLine, lineIsLoop, type LineState } from "./lines";
 import { STOP_IN_USE, isStop, type StopState } from "./stops";
 import { lineExtraWaits, type LineCrowdState } from "./crowding";
 
@@ -655,25 +655,117 @@ export function segmentSeconds(roads: LineRoads, seg: number, period: number, di
  * between; those of a line changed or deleted since are left out.
  */
 export function landedLinePaths(lines: LineState, stops: StopState, old: LinePathState, routed: LinePathState): LinePathState {
-  const rows: LinePathRow[] = [];
+  // Which table each line in use takes its figures from, then one copy of
+  // their runs into a packed table, as `linePathsFrom` would pack their rows.
+  // Straight from the arrays: rows of every line's paths, built and packed
+  // again on the step that lands the job's last part, were a quarter of it
+  // on the city of 200,000 (#1014).
+  const source = new Uint8Array(lines.flags.length);
+  let length = 0;
+  let stopTotal = 0;
+  let hopTotal = 0;
+  let pathTotal = 0;
   for (let id = 0; id < lines.flags.length; id++) {
     if (!isLine(lines, id)) continue;
     const made = lines.made[id] ?? 0;
-    const list = lineStops(lines, id);
-    const now = { stops: list, placeSeg: list.map((s) => (isStop(stops, s) ? (stops.seg[s] ?? NONE) : NONE)), placeAlong: list.map((s) => (isStop(stops, s) ? (stops.along[s] ?? 0) : 0)) };
-    if ((routed.from[id] ?? -1) >= 0 && routed.made[id] === made && samePlaces(readLinePath(routed, id), now)) rows.push(readLinePath(routed, id));
-    else if ((old.from[id] ?? -1) >= 0 && old.made[id] === made) {
-      const kept = readLinePath(old, id);
-      rows.push({ ...kept, riders: 0, hops: kept.hops.map((hop) => ({ ...hop, riders: NO_RIDERS.slice() })) });
+    let from: LinePathState | null = null;
+    if ((routed.from[id] ?? -1) >= 0 && routed.made[id] === made && routedWhereStopsStand(lines, stops, routed, id)) {
+      source[id] = FROM_ROUTED;
+      from = routed;
+    } else if ((old.from[id] ?? -1) >= 0 && old.made[id] === made) {
+      source[id] = FROM_OLD;
+      from = old;
+    }
+    if (from === null) continue;
+    length = id + 1;
+    stopTotal += from.stopCount[id] ?? 0;
+    const hopFirst = from.hopFirst[id] ?? 0;
+    const hops = from.hopCount[id] ?? 0;
+    hopTotal += hops;
+    for (let h = hopFirst; h < hopFirst + hops; h++) pathTotal += from.pathCount[h] ?? 0;
+  }
+  const out: LinePathState = {
+    from: new Float64Array(length).fill(-1),
+    made: new Float64Array(length),
+    stopFirst: new Int32Array(length),
+    stopCount: new Uint8Array(length),
+    stops: new Int32Array(stopTotal),
+    placeSeg: new Int32Array(stopTotal),
+    placeAlong: new Int32Array(stopTotal),
+    served: new Uint8Array(length),
+    loop: new Uint8Array(length),
+    hopFirst: new Int32Array(length),
+    hopCount: new Uint8Array(length),
+    hopTime: new Float64Array(hopTotal * P),
+    pathFirst: new Int32Array(hopTotal),
+    pathCount: new Int32Array(hopTotal),
+    path: new Int32Array(pathTotal),
+    hopRiders: new Float64Array(hopTotal * P),
+    riders: new Float64Array(length),
+  };
+  let stopAt = 0;
+  let hopAt = 0;
+  let pathAt = 0;
+  for (let id = 0; id < length; id++) {
+    out.stopFirst[id] = stopAt;
+    out.hopFirst[id] = hopAt;
+    const kind = source[id] ?? 0;
+    if (kind === 0) continue;
+    const from = kind === FROM_ROUTED ? routed : old;
+    out.from[id] = from.from[id] ?? -1;
+    out.made[id] = from.made[id] ?? 0;
+    const stopFirst = from.stopFirst[id] ?? 0;
+    const count = from.stopCount[id] ?? 0;
+    out.stopCount[id] = count;
+    out.stops.set(from.stops.subarray(stopFirst, stopFirst + count), stopAt);
+    out.placeSeg.set(from.placeSeg.subarray(stopFirst, stopFirst + count), stopAt);
+    out.placeAlong.set(from.placeAlong.subarray(stopFirst, stopFirst + count), stopAt);
+    stopAt += count;
+    out.served[id] = from.served[id] ?? 0;
+    out.loop[id] = (from.loop[id] ?? 0) === 1 ? 1 : 0;
+    // A line that keeps what it held keeps no riders: they were counted on the lines as the job copied them.
+    if (kind === FROM_ROUTED) out.riders[id] = from.riders[id] ?? 0;
+    const hopFirst = from.hopFirst[id] ?? 0;
+    const hops = from.hopCount[id] ?? 0;
+    out.hopCount[id] = hops;
+    for (let h = hopFirst; h < hopFirst + hops; h++) {
+      out.hopTime.set(from.hopTime.subarray(h * P, h * P + P), hopAt * P);
+      if (kind === FROM_ROUTED) out.hopRiders.set(from.hopRiders.subarray(h * P, h * P + P), hopAt * P);
+      const at = from.pathFirst[h] ?? 0;
+      const edges = from.pathCount[h] ?? 0;
+      out.pathFirst[hopAt] = pathAt;
+      out.pathCount[hopAt] = edges;
+      out.path.set(from.path.subarray(at, at + edges), pathAt);
+      pathAt += edges;
+      hopAt++;
     }
   }
-  return linePathsFrom(rows);
+  return out;
 }
-
 
 /** Whether two rows name the same stops, each standing where it stood. */
 function samePlaces(p: Pick<LinePathRow, "stops" | "placeSeg" | "placeAlong">, q: Pick<LinePathRow, "stops" | "placeSeg" | "placeAlong">): boolean {
   return p.stops.length === q.stops.length && p.stops.every((s, i) => s === q.stops[i] && p.placeSeg[i] === q.placeSeg[i] && p.placeAlong[i] === q.placeAlong[i]);
+}
+
+/** Where `landedLinePaths` takes a line's figures from. */
+const FROM_ROUTED = 1;
+const FROM_OLD = 2;
+
+/** Whether line `id` of `paths` was routed for the stops the line lists now, each standing where it stands now. */
+function routedWhereStopsStand(lines: LineState, stops: StopState, paths: LinePathState, id: number): boolean {
+  const first = lines.first[id] ?? 0;
+  const count = lines.count[id] ?? 0;
+  if ((paths.stopCount[id] ?? 0) !== count) return false;
+  const at = paths.stopFirst[id] ?? 0;
+  for (let i = 0; i < count; i++) {
+    const s = lines.stops[first + i] ?? 0;
+    const stands = isStop(stops, s);
+    if (paths.stops[at + i] !== s) return false;
+    if (paths.placeSeg[at + i] !== (stands ? (stops.seg[s] ?? NONE) : NONE)) return false;
+    if (paths.placeAlong[at + i] !== (stands ? (stops.along[s] ?? 0) : 0)) return false;
+  }
+  return true;
 }
 
 // ---- Checking ----

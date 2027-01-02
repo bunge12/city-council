@@ -18,6 +18,39 @@ export function landmarkTypeId(id: string): string {
   return `landmark:${id}`;
 }
 
+/** The type id a theme files a bus station's model and palette under (M6-24): `station:` and its kind's id in the sim's economy.json. */
+export function stationTypeId(id: string): string {
+  return `station:${id}`;
+}
+
+/**
+ * One bay of a bus station (M6-24): a lane along the road that one bus stands in, nose toward -x and its doors on a
+ * platform on the lane's -z side. Metres in the station's model frame, +z at the road.
+ */
+export interface StationBay {
+  /** The middle of a bus standing in it. */
+  x: number;
+  z: number;
+  /** The x of the lanes a bus comes in from the road by and goes out to it by. */
+  inX: number;
+  outX: number;
+  /** Metres a bus comes in and goes out on a slant, each side of those lanes: a bay beside the road leaves no room to turn square to it. */
+  slant: number;
+}
+
+/** Where buses and people move on a bus station's lot (M6-24), in its model's frame: the model and what is drawn on it agree on it. */
+export interface StationYard {
+  /** The lot it is laid out for, metres: the model and the yard stretch to a lot together. */
+  width: number;
+  depth: number;
+  /** One for each line the station takes. */
+  bays: readonly StationBay[];
+  /** Height of its asphalt over the lot's ground. */
+  top: number;
+  /** The hall's door, which people come from and go to along a marked way straight from the sidewalk. */
+  door: { x: number; z: number };
+}
+
 /** The colours a building type's buildings are tinted from, as sRGB hex. */
 export interface Palette {
   wall: readonly number[];
@@ -136,6 +169,8 @@ export interface Theme {
    * which the car paint at Balanced and High draws with a flop and a little more metal (render/car-meshes.ts).
    */
   carPaints: readonly CarPaint[];
+  /** Where the buses stand and turn on a bus station's lot, by its type id, or null for any other type (M6-24). */
+  stationYard(typeId: string): StationYard | null;
   /** The bus every line runs (M6-14). */
   bus: BusLook;
   /** The colours people on the sidewalks (M6-15) and on bikes (M6-16) are dressed and drawn in, as sRGB hex: each takes one of each at random. */

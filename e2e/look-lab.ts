@@ -248,6 +248,9 @@ function features(page: Page): Promise<Record<string, string>> {
  * differs. Returns the figures of each.
  */
 export async function drawScenes(page: Page, testInfo: TestInfo, backend: string, scenes: LabScene[], presets: readonly string[] = PRESETS): Promise<FigureEntry[]> {
+  // In a headed browser the screen's own pointer lies over the middle of the map, where it lights up a bus station (M6-24). The map takes no pointer here, and the move off it ends what one lit before.
+  await page.addStyleTag({ content: "canvas { pointer-events: none !important; }" });
+  await page.mouse.move(1, 1);
   const entries: FigureEntry[] = [];
   for (const preset of presets) {
     await usePreset(page, preset);
