@@ -14,7 +14,7 @@ import { TRAFFIC_BALANCE } from "../src/traffic/balance";
 import { ECONOMY } from "../src/economy/balance";
 import { applyAssignment, assignmentInput, passOf, prepareAssignment, runAssignment } from "../src/traffic/assign";
 import { CAR_UNITS, TRIP_CLASSES, tripZonesOf, type ClassTrips } from "../src/traffic/trips";
-import { segmentTrips, tripPops } from "../src/traffic/routes";
+import { busRidesBetween, segmentTrips, tripPops } from "../src/traffic/routes";
 import { TRAFFIC_ZONES } from "../src/traffic/zones";
 import { BusSearch, busNetworkOf, checkBusTrips, legHops } from "../src/transit/bus-trips";
 import { runJob, type JobData, type JobRunner } from "../src/jobs/jobs";
@@ -132,6 +132,34 @@ describe("the bus in the split (M6-09)", () => {
     const shared = s[3] ?? -1;
     expect(daily(state.busTrips.stopChange, shared)).toBeGreaterThan(0);
     expect(sum(state.busTrips.stopChange)).toBe(daily(state.busTrips.stopChange, shared));
+  });
+
+  it("tells the buses a rider takes between the stops they board first and leave last (M6-18)", () => {
+    const state = cloneState(jammed.state);
+    const s = jammed.stops;
+    const near = place(state, GATE.x, (STOP_Z[3] ?? 0) + 100);
+    const north = line(state, s.slice(0, 4));
+    const south = line(state, [near, ...s.slice(4)]);
+    expect(busRidesBetween(state)).toBeNull();
+    days(state, 3);
+    const between = busRidesBetween(state) ?? expect.fail("no line runs");
+    const [home, shared, work] = [s[1] ?? -1, s[3] ?? -1, s[5] ?? -1];
+    // One line, out and back: the hops of the way out, and those of the way home.
+    expect(between(home, shared)).toEqual([{ line: north, first: 1, last: 2, board: home, leave: shared }]);
+    expect(between(shared, home)).toEqual([{ line: north, first: 3, last: 4, board: shared, leave: home }]);
+    // Two lines, with a walk between the stops they meet at.
+    expect(between(home, work)).toEqual([
+      { line: north, first: 1, last: 2, board: home, leave: shared },
+      { line: south, first: 0, last: 1, board: near, leave: work },
+    ]);
+    expect(between(home, home)).toEqual([]);
+    expect(between(home, 999)).toEqual([]);
+    // Every pair the landing put on the buses has a way between its own stops.
+    const trips = state.busTrips;
+    for (let k = 0; k < trips.to.length; k++) {
+      const rides = between(trips.board[k] ?? -1, trips.leave[k] ?? -1);
+      expect([rides[0]?.board, rides[rides.length - 1]?.leave]).toEqual([trips.board[k], trips.leave[k]]);
+    }
   });
 
   it("takes riders from one line to another whose stop is 100 m away, walking between them, with no station", () => {

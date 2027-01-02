@@ -2705,7 +2705,16 @@ Placing and drawing them came in #1080, in the client alone but for the large lo
 - **Where they are.** A new view fills with people anywhere along their ways. When the camera moves on a little, the people still in view stay and only the ground new to it fills. After that each comes out of a building or away from a stop in view, or in at the view's edge, as another arrives. Many walks start and end on a street of shops, so it is the busier: 50 seen there to 13 on a quiet street of houses in the test town.
 - **Crossing among the cars** (#1119, `cars/give-way.ts`). At a junction with lights a person steps out only while the road they cross has red, for long enough to get over or in its first four seconds on a road too wide for that. Everywhere they wait while a car is on the crossing or too close to stop. Those waiting stand one behind another at the kerb. A car that can stop waits for anyone on the crossing who has not yet passed its lane, turning cars included, and for anyone waiting to step out. After five seconds of that the car takes its turn and those at the kerb let it by, so neither side waits for good. Someone part way over stops short of a lane a car is driving through. Like the cars' gaps and lights, this is a rule for drawing: a held car or person arrives later on screen and nothing goes back to the sim. A bus keeps its time and waits for nobody, so people let it by: no one steps out who would be in its lane as it passes, whatever the light shows.
 - **The figure** is 140 triangles in two poses, legs apart and legs together, in the theme's colours, two draw calls for everyone.
-- **Clicking one** opens the car's panel titled Pedestrian, with a row for how long the walk takes at the sim's walking speed. Follow, the route line and the pins work as for a car. A bus rider's walk ends at the stop, where the figure goes; following them onto the bus is M6-18.
+- **Clicking one** opens the car's panel titled Pedestrian, with a row for how long the walk takes at the sim's walking speed. Follow, the route line and the pins work as for a car. For a bus rider it follows the whole trip, below.
+
+#### Following a bus rider as built
+
+- **The legs.** `zoneWalks` gives the stop a rider boards at first and the one they leave at last. The client works out the buses between the two itself (M6-18, `cars/bus-rides.ts`), on its copy of the lines, with the search the split uses, run from stop to stop (`busRidesBetween`). So a figure changes lines where the riders counted on them do. A full line's extra wait is the one it has now, so on a full line the way may be the next landing's. No question goes to the sim and no protocol version changed. The trip is a walk, a ride for each line, and a walk, with one more walk where a change is between two stops or across the road.
+- **The stop.** People walk to the side of the road their bus calls at, and stand in a row back from the sign, facing the road. This goes for everyone on their way to a stop, not only the one followed. They wait until a drawn bus of their line, going their way, stands there. At most 12 wait at one side of a stop, and they stand besides the people walking, within the preset's cap.
+- **The ride.** Someone followed, or whose card is open, is hidden while aboard and is where their bus is. Their bus is drawn whatever the preset's cap on buses. Anyone else is taken off as they board, and those seen leaving a stop are drawn from the trips that end there, as before.
+- **The card** says which leg the rider is on, the line with its colour, and what they are doing: walking to the stop, waiting, riding, or walking from the stop. Progress is the leg's, in stops while aboard. The route line shows the walk, or the bus's way to its next stop. Follow moves the camera to the bus over 0.7 s, and back as they get off.
+- **When the line changes.** The buses still to ride are worked out again when a landing, a stop or a line changes. A rider whose line is deleted or sold its buses, or stops calling where they get off, is taken off, and the card says Gone. One still on the way to the stop walks there first.
+- **Trips that board and leave at one stop.** The split counts a few people who ride a whole circle of a line back to where they got on, because their home and their destination are nearest the same stop. They are not drawn riding: they walk to the stop, and their card says Arrived.
 
 #### Fares and running cost (M6-12)
 
@@ -2768,7 +2777,7 @@ The bike joined the split in #1065 (M6-11).
 - [x] Pedestrians at street zoom
 - [ ] The cycling overlay and cyclists drawn
 - [x] The transit overlay and the readouts of a stop and a line
-- [ ] Following a rider onto a bus and off
+- [x] Following a rider onto a bus and off
 - [x] Mode share in the statistics panel
 - [ ] Sound: buses and street life
 - [ ] Balance runs, sources, and M5's traffic checks done again

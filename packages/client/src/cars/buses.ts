@@ -339,6 +339,12 @@ export interface Buses {
   bus(id: number): Bus | null;
   /** Keeps bus `id` worked out wherever the camera goes and past the preset's cap, or none. */
   keep(id: number | null): void;
+  /** Whether bus `id`'s line runs it now, drawn or not. */
+  runs(id: number): boolean;
+  /** The bus that stands soonest at the end of hop `hop` of `line`'s round, or stands there now (M6-18), drawn or not. Null where none gets there. */
+  next(line: number, hop: number): number | null;
+  /** The path bus `id` drives to its next stop and how far into it it is, in the path's seconds, or null where it is not drawn. */
+  way(id: number): { path: CarPath; seconds: number } | null;
   /** What the cars keep their gap behind. */
   obstacles(): readonly RoadObstacle[];
   /** The ways those drive, for the people who cross them (#1119). */
@@ -359,6 +365,8 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
   let list: Bus[] = [];
   let near: RoadObstacle[] = [];
   let ways: BusOnWay[] = [];
+  /** Each drawn bus's hop and the seconds into it, beside `list`. */
+  let drives: { run: Run; hop: number; seconds: number }[] = [];
   let waiting = 0;
   /** What the rounds were worked out from: a landing, a line or a road that changed gives new ones. */
   let seen: readonly unknown[] = [];
@@ -584,6 +592,14 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
     return dx * dx + dz * dz;
   }
 
+  /** The path of a bus `seconds` into hop `hop` of `run`, and where on it it is. */
+  function wayOf({ run, hop, seconds }: { run: Run; hop: number; seconds: number }): { path: CarPath; seconds: number; pace: number } {
+    const path = run.laid[hop]?.path as CarPath;
+    const { drive } = run.hops[hop] as HopRun;
+    const pace = drive > 0 ? path.duration / drive : 1;
+    return { path, seconds: Math.min(path.duration, seconds * pace), pace };
+  }
+
   return {
     update(view) {
       const state = host.state();
@@ -650,18 +666,38 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       // The kept bus is first, and drawn past the cap.
       const taken = drawn.filter((f, i) => i < cap || f.held);
       list = taken.map((f) => place(f.run, f.index, f.hop, f.seconds, f.run.laid[f.hop]?.path as CarPath));
-      ways = band !== "street" ? [] : taken.map((f) => {
-        const path = f.run.laid[f.hop]?.path as CarPath;
-        const { drive } = f.run.hops[f.hop] as HopRun;
-        const pace = drive > 0 ? path.duration / drive : 1;
-        return { path, seconds: Math.min(path.duration, f.seconds * pace), pace, half: busLength / 2 };
-      });
+      drives = taken;
+      ways = band !== "street" ? [] : taken.map((f) => ({ ...wayOf(f), half: busLength / 2 }));
       near = band === "city" ? [] : list.map((b) => ({ x: b.x, y: b.y, z: b.z, heading: b.heading, half: busLength / 2, speed: b.speed }));
     },
     buses: () => list,
     bus: (id) => list.find((b) => b.id === id) ?? null,
     keep(id) {
       kept = id;
+    },
+    runs(id) {
+      const run = runs.get(Math.floor(id / IDS_PER_LINE));
+      return run !== undefined && id % IDS_PER_LINE < run.buses;
+    },
+    next(line, hop) {
+      const run = runs.get(line);
+      const end = run?.hops[hop];
+      if (!run || !end || end.drawn < end.total) return null;
+      let best = -1;
+      let soonest = Infinity;
+      for (let k = 0; k < run.buses; k++) {
+        const at = busAt(run.hops, run.round, clock + run.offset + (run.slip[k] ?? 0), k, run.buses);
+        const wait = at.hop === hop && at.seconds >= end.drive ? 0 : (end.start + end.drive - (run.hops[at.hop]?.start ?? 0) - at.seconds + run.round) % run.round;
+        if (wait < soonest) {
+          soonest = wait;
+          best = k;
+        }
+      }
+      return best < 0 ? null : busId(line, best);
+    },
+    way(id) {
+      const k = list.findIndex((b) => b.id === id);
+      return k < 0 ? null : wayOf(drives[k] as (typeof drives)[number]);
     },
     obstacles: () => near,
     ways: () => ways,
@@ -680,6 +716,7 @@ export function createBuses(host: BusesHost, busLength: number): Buses {
       list = [];
       near = [];
       ways = [];
+      drives = [];
       kept = null;
       seen = [];
       seenSpeeds = [];

@@ -49,7 +49,7 @@
 import { NONE } from "../roads/network";
 import { TRAFFIC_BALANCE } from "../traffic/balance";
 import { MORNING_PEAK, TRAFFIC_PERIODS } from "../traffic/traffic";
-import { TRAFFIC_ZONES, type TrafficZones } from "../traffic/zones";
+import { TRAFFIC_ZONES } from "../traffic/zones";
 import type { JobData } from "../jobs/jobs";
 import type { LinePathState, LinesInput } from "./line-paths";
 import { STOP_IN_USE, STOP_STATION } from "./stops";
@@ -127,7 +127,7 @@ function walkSeconds(metres: number): number {
  * zones. A line with no hop, or no bus, runs nowhere. Null where no line
  * runs, so a city with no bus pays nothing.
  */
-export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFlags" | "lineBuses" | "lineExtraWait">, paths: LinePathState, zones: TrafficZones): BusNetwork | null {
+export function busNetworkOf(input: Pick<LinesInput, "stopX" | "stopZ" | "stopFlags" | "lineBuses" | "lineExtraWait">, paths: LinePathState, zones: { [K in "buildings" | "centreX" | "centreZ"]: ArrayLike<number> }): BusNetwork | null {
   const M = modes();
   const W = M.perceivedWeight.values;
   const lines = paths.from.length;
@@ -267,6 +267,8 @@ export class BusSearch {
   private mark = 0;
   /** The zone the last search ran from, NONE for none. */
   origin = NONE;
+  /** The stop it ran from instead (`fromStop`), NONE for none. */
+  private stop = NONE;
 
   constructor(net: BusNetwork) {
     this.net = net;
@@ -286,7 +288,42 @@ export class BusSearch {
   /** Runs the search from zone `o`, unless it was the last one run. */
   from(o: number): void {
     if (this.origin === o) return;
+    this.clear();
     this.origin = o;
+    const access = this.net.zoneStops;
+    const [a, b] = [access.first[o] ?? 0, access.first[o + 1] ?? 0];
+    for (let k = a; k < b; k++) this.startAt(access.id[k] ?? 0, access.seconds[k] ?? 0);
+    if (a !== b) this.reachZones(o, this.ride());
+  }
+
+  /** Runs the search from someone standing at stop `s` (M6-18), for `legsBetween`. It reaches stops only, no zone. */
+  private fromStop(s: number): void {
+    if (this.stop === s) return;
+    this.clear();
+    this.stop = s;
+    this.startAt(s, 0);
+    this.ride();
+  }
+
+  /** The lines ridden for least from stop `board` to stop `leave`, first to last, boarding at the one and leaving at the other: none where no bus goes between them. */
+  legsBetween(board: number, leave: number): BusLeg[] {
+    this.fromStop(board);
+    let base = Infinity;
+    let round = 0;
+    for (let k = 1; k <= this.rounds; k++) {
+      const c = this.arrive[k * this.net.stops + leave] ?? Infinity;
+      if (c < base) {
+        base = c;
+        round = k;
+      }
+    }
+    return round === 0 ? [] : this.legsAt(leave, round);
+  }
+
+  /** Forgets what the last search wrote. */
+  private clear(): void {
+    this.origin = NONE;
+    this.stop = NONE;
     for (const i of this.touchedSlots) {
       this.ready[i] = Infinity;
       this.readyFrom[i] = NONE;
@@ -301,19 +338,22 @@ export class BusSearch {
       this.destRound[z] = 0;
     }
     this.touchedZones.length = 0;
+  }
+
+  /** Puts the rider at stop `s` ready to board, `seconds` into the trip. */
+  private startAt(s: number, seconds: number): void {
+    this.ready[s] = seconds;
+    this.readyFrom[s] = NONE;
+    this.touchedSlots.push(s);
+  }
+
+  /** Runs the rounds from the stops started at, and returns how many it took. */
+  private ride(): number {
     const net = this.net;
     const S = net.stops;
     const { ready, readyFrom, arrive, arriveBoard, arriveLast, touchedSlots } = this;
-    const access = net.zoneStops;
     const served = net.served;
     const lineCount = net.hopFirst.length;
-    for (let k = access.first[o] ?? 0; k < (access.first[o + 1] ?? 0); k++) {
-      const s = access.id[k] ?? 0;
-      ready[s] = access.seconds[k] ?? 0;
-      readyFrom[s] = NONE;
-      touchedSlots.push(s);
-    }
-    if ((access.first[o] ?? 0) === (access.first[o + 1] ?? 0)) return;
     // Each round scans the served stops in ascending order where a sort would order them: the same order, without the sort.
     let rounds = 0;
     for (let k = 1; k <= this.rounds; k++) {
@@ -395,10 +435,14 @@ export class BusSearch {
         }
       }
     }
-    // Each destination by the stop and round that reach it for least, the walk from the stop included; the lower stop, then round, on a tie.
+    return rounds;
+  }
+
+  /** Each destination by the stop and round that reach it for least, the walk from the stop included; the lower stop, then round, on a tie. */
+  private reachZones(o: number, rounds: number): void {
     // A stop's walks are the same whatever the round, so only its least arrival, the lowest round on a tie, can win a zone.
-    const { cost, destStop, destRound, touchedZones } = this;
-    const egress = net.stopZones;
+    const { arrive, cost, destStop, destRound, touchedZones } = this;
+    const { served, stopZones: egress, stops: S } = this.net;
     for (let j = 0; j < served.length; j++) {
       const s = served[j] ?? 0;
       let base = Infinity;
@@ -442,9 +486,12 @@ export class BusSearch {
 
   /** The lines ridden from the last search's origin to zone `d`, first to last: none where no bus reaches it. */
   legsTo(d: number): BusLeg[] {
+    return this.legsAt(this.destStop[d] ?? NONE, this.destRound[d] ?? 0);
+  }
+
+  /** The lines ridden to stop `s`, left by bus in round `k`. */
+  private legsAt(s: number, k: number): BusLeg[] {
     const legs: BusLeg[] = [];
-    let s = this.destStop[d] ?? NONE;
-    let k = this.destRound[d] ?? 0;
     const S = this.net.stops;
     while (s !== NONE && k >= 1) {
       const at = k * S + s;
@@ -470,6 +517,33 @@ export function legHops(net: BusNetwork, leg: BusLeg): number[] {
     if (h === leg.last || hops.length >= count) break;
   }
   return hops;
+}
+
+/** One bus ridden on a trip (M6-18), for the client to draw: the line, its hops ridden as `LinePathRow.hops` orders them, `first` round to `last`, and the stops it is boarded and left at. */
+export interface BusRide {
+  line: number;
+  first: number;
+  last: number;
+  board: number;
+  leave: number;
+}
+
+/** What a client asks about rides between stops (M6-18): the least costly way from stop `board` to stop `leave`, as the split's riders take it, or none where no bus goes. */
+export type BusRidesBetween = (board: number, leave: number) => BusRide[];
+
+/** `BusRidesBetween` on `net`. A way from stop to stop, so it boards and leaves where `zoneWalks` says a trip does. */
+export function busRidesOn(net: BusNetwork): BusRidesBetween {
+  const search = new BusSearch(net);
+  const known = (s: number): boolean => Number.isInteger(s) && s >= 0 && s < net.stops;
+  return (board, leave) => {
+    if (!known(board) || !known(leave) || board === leave) return [];
+    return search.legsBetween(board, leave).map((leg) => {
+      const line = net.hopLine[leg.board] ?? 0;
+      const at = net.hopFirst[line] ?? 0;
+      const [first, last] = [leg.board - at, leg.last - at];
+      return { line, first, last, board: net.hopStop[leg.board] ?? NONE, leave: net.hopStop[at + ((last + 1) % (net.hopCount[line] ?? 1))] ?? NONE };
+    });
+  };
 }
 
 // ---- Riders ----

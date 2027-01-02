@@ -934,6 +934,16 @@ export interface CarCard {
   freight: FreightCard | null;
   /** Someone on foot (M6-15): all of their trip, or the walk to the bus stop or from it at the end of a trip by bus, and the minutes the walk takes. */
   walk?: { part: WalkPart; minutes: number };
+  /** For someone on a trip by bus (M6-18): what they are doing, and which leg of the trip it is, from 1. */
+  rider?: RiderCard;
+}
+
+/** What the card says of a bus rider's trip (M6-18). `line` is the one they wait for, ride or walk to, null on the walk from the last stop. */
+export interface RiderCard {
+  stage: "walk" | "wait" | "ride";
+  leg: number;
+  legs: number;
+  line: { name: string; colour: number } | null;
 }
 
 export type WalkPart = "all" | "toStop" | "fromStop";
@@ -956,6 +966,8 @@ export interface FreightCard {
 export interface CarProgress {
   done: number;
   length: number;
+  /** For a bus rider (M6-18): on the way to a stop, waiting there, or aboard, when `done` and `length` count the stops to ride, the part of the way to the next included. */
+  rider?: "toStop" | "wait" | "ride";
 }
 
 export const useCarPanel = create<{ car: CarCard | null; following: boolean; arrived: boolean; progress: CarProgress | null }>(() => ({ car: null, following: false, arrived: false, progress: null }));

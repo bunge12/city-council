@@ -104,7 +104,7 @@ import { crossingDirection, routeCentreLine, type RouteLine } from "./render/rou
 import { createSnapMarkLayer } from "./render/snap-marks";
 import { cellColour } from "./render/cell-geometry";
 import { junctionUnder } from "./protocol/junction-hover";
-import { BOTTLENECK_LOOK, BUILDINGS, BUSES, CARS, LANDMARK_PREVIEW, LINE_LOOK, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, ZONE_PREVIEW } from "./render/config";
+import { BOTTLENECK_LOOK, BUILDINGS, BUSES, CARS, LANDMARK_PREVIEW, LINE_LOOK, MAP_PINS, PLAN_OUTLINES, ROAD_CELLS, ROUTE_LINE, TRAFFIC_SCALE, WALKERS, ZONE_PREVIEW } from "./render/config";
 import { createZonePreviewLayer, type ZoneMark } from "./render/zone-preview";
 import { createBuildingMarkLayer } from "./render/building-marks";
 import { createGameClock } from "./render/construction";
@@ -191,6 +191,8 @@ import {
   type LineMark,
   type BusCard,
   type CarCard,
+  type CarProgress,
+  type RiderCard,
   type CyclingHover,
   type StopRoad,
 } from "./ui/store";
@@ -203,9 +205,10 @@ import { zoneModesText } from "./ui/mode-share";
 import type { LoadStageTime } from "./ui/loading";
 import { withNeighbours } from "./render/cell-meshes";
 import { NORTH_AMERICAN } from "./theme/north-american";
+import { createBusRides } from "./cars/bus-rides";
 import { createBuses, pickBus, ridersAboard, type Bus, type BusesReport } from "./cars/buses";
 import { createTrafficCars, type Car, type CarsReport, type Stretch, type TruckTrip } from "./cars/traffic-cars";
-import { WALKER_IDS, WALK_ALL, WALK_TO_STOP, createWalkers, type Walker, type WalkersReport } from "./cars/walkers";
+import { WALKER_IDS, WALK_ALL, WALK_FROM_STOP, WALK_TO_STOP, createWalkers, type Walker, type WalkersReport } from "./cars/walkers";
 import { WALKING_SPEED } from "./cars/walk-path";
 import { stationSite } from "./cars/station-bays";
 import { createStopSpots } from "./cars/stop-spots";
@@ -214,7 +217,7 @@ import { createMapPinLayer, pinMetres, type MapPin } from "./render/map-pins";
 import { createGpsRouteLayer } from "./render/gps-route";
 import { buildingLines } from "./ui/BuildingReadout";
 import { chainRole, supplyOf } from "./ui/trade-lines";
-import { goingLabel, walkGoingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
+import { goingLabel, riderGoingLabel, walkGoingLabel, loadLabel, mapEdgeName, truckGoingLabel, tripEnds, type TripEnd } from "./ui/CarPanel";
 
 /** The city this tab runs, kept for the tab's life so a reload comes back to it. */
 const TAB_CITY_KEY = "city-council:city";
@@ -573,6 +576,13 @@ const walkers = createWalkers({
   cars: () => trafficCars.cars(),
   buses: () => buses.ways(),
   light: (node, seg, ahead) => trafficCars.light(node, seg, ahead),
+  transit: {
+    rides: createBusRides(() => mirror.state),
+    buses: () => buses.buses(),
+    bus: (id) => buses.bus(id),
+    runs: (id) => buses.runs(id),
+    next: (line, hop) => buses.next(line, hop),
+  },
 });
 // The cars drive in the period the traffic overlay's picker shows (#482), the morning peak until the player picks another.
 trafficCars.setPeriod(useUi.getState().trafficPeriod);
@@ -679,14 +689,42 @@ function busCard(bus: Bus): BusCard | null {
   return { id: bus.id, line: bus.line, made: line.made, name: line.name, colour: line.colour, number: bus.index + 1, buses: line.buses, stop: place + 1, stops: stops.length, standing: bus.standing, riders: ridersAboard(state as unknown as Parameters<typeof ridersAboard>[0], bus.line, bus.hop, useUi.getState().trafficPeriod), at: at ? { x: at.x, z: at.z } : null };
 }
 
+/** What the card says of a bus rider's trip now (M6-18), or null for someone on foot all the way, or to a stop no bus takes them on from. */
+function riderCard(w: Walker): RiderCard | null {
+  const lines = mirror.state?.lines as LineState | undefined;
+  const ride = w.rides[0];
+  if (w.legs < 3 || !lines || (!ride && w.part !== WALK_FROM_STOP)) return null;
+  const line = ride && isLine(lines, ride.line) ? readLine(lines, ride.line) : null;
+  return { stage: w.stage, leg: w.leg, legs: w.legs, line: line && { name: line.name, colour: line.colour } };
+}
+
+/** How far `m` is, as the panel's progress bar shows it: along its path, or for someone on a bus in stops. */
+function progressOf(m: Car | Walker): CarProgress {
+  const rider = "stage" in m && m.rides.length > 0 ? m : null;
+  const ride = rider?.rides[0];
+  if (rider?.stage === "wait") return { done: 0, length: 1, rider: "wait" };
+  if (rider?.stage === "ride" && ride) {
+    const hops = linePathOf(mirror.state as unknown as Parameters<typeof linePathOf>[0], ride.line)?.hops.length ?? 1;
+    const left = (from: number): number => ((ride.last - from + hops) % hops) + 1;
+    const hop = buses.bus(rider.bus)?.hop ?? ride.last;
+    const length = left(ride.first);
+    const way = buses.way(rider.bus);
+    const into = way && way.path.duration > 0 ? Math.floor((10 * way.seconds) / way.path.duration) / 10 : 0;
+    // Still at the stop they got on at, the bus is on the hop before.
+    return { done: hop === ride.before ? 0 : Math.max(0, length - left(hop)) + into, length, rider: "ride" };
+  }
+  return { done: Math.round(distanceAt(m.path, m.seconds) / 5) * 5, length: Math.round(m.path.length), ...(rider ? { rider: "toStop" as const } : {}) };
+}
+
 /** What the car panel shows of someone on foot (M6-15): the pop and its trip as for its car, and how long the walk takes at the sim's walking pace. */
 function walkerCard(w: Walker): CarCard {
   const name = (id: number): string => {
     const b = mirror.building(id);
     return b ? buildingLines(b).title : "Gone";
   };
+  const rider = riderCard(w);
   const walk = w.part === WALK_ALL ? "all" : w.part === WALK_TO_STOP ? "toStop" : "fromStop";
-  return { id: w.id, pop: w.pop, size: w.size, trip: w.trip, home: w.home, place: w.place, homeDensity: mirror.building(w.home)?.density ?? null, homeName: name(w.home), placeName: name(w.place), going: walkGoingLabel(w.trip, walk), freight: null, walk: { part: walk, minutes: w.path.length / WALKING_SPEED / 60 } };
+  return { id: w.id, pop: w.pop, size: w.size, trip: w.trip, home: w.home, place: w.place, homeDensity: mirror.building(w.home)?.density ?? null, homeName: name(w.home), placeName: name(w.place), going: rider ? riderGoingLabel(w.trip, rider) : walkGoingLabel(w.trip, walk), freight: null, walk: { part: walk, minutes: w.path.length / WALKING_SPEED / 60 }, ...(rider ? { rider } : {}) };
 }
 
 // The Plan switch (M5-04): with it on, the road, grid, upgrade and bulldoze tools send what a click would have done to a plan.
@@ -3072,17 +3110,22 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     }
     const car = panel.car && !panel.arrived ? movers.get(panel.car.id) : null;
     if (car) {
-      pins.push({ x: car.at.x, y: car.at.y + MAP_PINS.carLift, z: car.at.z, colour: MAP_PINS.car });
+      const rider = "stage" in car ? car : null;
+      const aboard = rider?.stage === "ride";
+      // Aboard a bus the line is the bus's way to its next stop.
+      const way = aboard ? buses.way(rider.bus) : car;
+      pins.push({ x: car.at.x, y: car.at.y + (aboard ? NORTH_AMERICAN.bus.height + 0.5 : MAP_PINS.carLift), z: car.at.z, colour: MAP_PINS.car });
       // Metres a pixel covers at the car, with the line's width and the chevrons' spacing in steps, so it is built again only now and then.
       const c = view.camera.position;
       const perPixel = pinMetres(Math.hypot(car.at.x - c.x, car.at.y - c.y, car.at.z - c.z), view.camera.fov, canvas.clientHeight, 1);
       // Someone on foot is far smaller than a car, and the line lies on a sidewalk: half as wide.
-      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel)) * (car.id >= WALKER_IDS ? 0.4 : 1);
+      const wanted = Math.min(ROUTE_LINE.mostWidth, Math.max(ROUTE_LINE.leastWidth, ROUTE_LINE.widthPx * perPixel)) * (rider && !aboard ? 0.4 : 1);
       const step = Math.round(Math.log(wanted) / Math.log(1 + ROUTE_LINE.rebuildScale));
       const width = (1 + ROUTE_LINE.rebuildScale) ** step;
-      // The whole path is built once per car and width step; the part driven is hidden by a uniform, not rebuilt.
-      routePoints = carRouteLayer.show(() => ({ lines: [car.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${step}`);
-      carRouteLayer.hideBefore(distanceAt(car.path, car.seconds));
+      // The whole path is built once per car and width step, and for a rider per leg and hop; the part driven is hidden by a uniform, not rebuilt.
+      const part = rider ? `${rider.moves}|${aboard ? (buses.bus(rider.bus)?.hop ?? -1) : ""}` : "";
+      routePoints = way ? carRouteLayer.show(() => ({ lines: [way.path], styles: [{ width, arrowEvery: (width * ROUTE_LINE.arrowEveryPx) / ROUTE_LINE.widthPx }] }), `${car.id}|${part}|${step}`) : carRouteLayer.show(() => ({ lines: [], styles: [] }), "");
+      if (way) carRouteLayer.hideBefore(distanceAt(way.path, way.seconds));
     } else {
       carRouteLayer.show(() => ({ lines: [], styles: [] }), "");
     }
@@ -3152,7 +3195,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
   const busesFrame = (moved: number): void => {
     const target = rig.pose.target;
     const open = useBusPanel.getState();
-    buses.keep(open.bus?.id ?? null);
+    // The card's bus, or the one the card's rider takes (M6-18): only one of the two cards is open at a time.
+    buses.keep(open.bus?.id ?? walkers.busWanted());
     buses.update({ height: rig.heightAboveGround(), x: target.x, z: target.z, preset: view.lighting().preset, running: (mirror.state?.speed ?? 0) > 0, clock: moved });
     if (open.bus) {
       const lines = mirror.state?.lines;
@@ -3217,6 +3261,8 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       drawTrip();
     }
   };
+  /** The camera's way from a followed rider to the bus they boarded, or back (M6-18): where it set out from them, and the share of the way left. */
+  const glide = { id: -1, moves: 0, x: 0, z: 0, left: 0 };
   const carsFrame = (seconds: number, moved: number): void => {
     const panel = useCarPanel.getState();
     const want = panel.following && panel.car ? panel.car.id : null;
@@ -3239,9 +3285,15 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const shown = useCarPanel.getState();
     if (shown.car && !shown.arrived) {
       const c = movers.get(shown.car.id);
-      const next = c ? { done: Math.round(distanceAt(c.path, c.seconds) / 5) * 5, length: Math.round(c.path.length) } : null;
+      const next = c ? progressOf(c) : null;
       const was = shown.progress;
-      if (next?.done !== was?.done || next?.length !== was?.length) useCarPanel.setState({ progress: next });
+      // A bus rider's card says which leg they are on, and the line.
+      if (c && "stage" in c) {
+        const card = walkerCard(c);
+        const old = shown.car;
+        if (card.going !== old.going || card.rider?.leg !== old.rider?.leg || card.rider?.legs !== old.rider?.legs || card.rider?.stage !== old.rider?.stage || card.rider?.line?.colour !== old.rider?.line?.colour) useCarPanel.setState({ car: card });
+      }
+      if (next?.done !== was?.done || next?.length !== was?.length || next?.rider !== was?.rider) useCarPanel.setState({ progress: next });
     }
     const id = movers.followed();
     if (id === null) followMark = null;
@@ -3252,7 +3304,17 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
       useCarPanel.setState({ following: false });
     } else {
       const car = movers.get(id);
-      if (car) rig.pan(car.at.x - rig.pose.target.x, car.at.z - rig.pose.target.z);
+      if (car) {
+        // Getting on or off a bus, a rider is at once some metres from where they were: the camera goes over there, and does not jump.
+        const moves = "stage" in car ? car.moves : 0;
+        const same = glide.id === id;
+        if (same && glide.moves !== moves) Object.assign(glide, { x: rig.pose.target.x - car.at.x, z: rig.pose.target.z - car.at.z, left: 1 });
+        else if (!same) glide.left = 0;
+        Object.assign(glide, { id, moves });
+        glide.left = Math.max(0, glide.left - moved / WALKERS.boardSeconds);
+        const u = glide.left * glide.left * (3 - 2 * glide.left);
+        rig.pan(car.at.x + glide.x * u - rig.pose.target.x, car.at.z + glide.z * u - rig.pose.target.z);
+      }
       markFollow();
     }
     view.setCars(trafficCars.draws());
@@ -3787,13 +3849,13 @@ interface BusesState extends BusesReport {
 /** The people on foot for tests (M6-15): who is on screen, what they stand for and where they are, and how many the last frame drew. */
 interface WalkersState extends WalkersReport {
   drawn: number;
-  walkers: { id: number; pop: number; size: number; trip: number; home: number; place: number; part: number; stop: number; x: number; y: number; z: number; seg: number; heading: number; length: number; done: number; crossings: number }[];
+  walkers: { id: number; pop: number; size: number; trip: number; home: number; place: number; part: number; stop: number; board: number; leave: number; stage: string; leg: number; legs: number; bus: number; rides: number; x: number; y: number; z: number; seg: number; heading: number; length: number; done: number; crossings: number }[];
 }
 function walkersState(): WalkersState {
   return {
     ...walkers.report(),
     drawn: drawnWalkers(),
-    walkers: walkers.walkers().map(({ id, pop, size, trip, home, place, part, stop, at, path, seconds }) => ({ id, pop, size, trip, home, place, part, stop, x: at.x, y: at.y, z: at.z, seg: at.seg, heading: at.heading, length: path.length, done: distanceAt(path, seconds), crossings: path.crossings.length })),
+    walkers: walkers.walkers().map(({ id, pop, size, trip, home, place, part, stop, board, leave, stage, leg, legs, bus, rides, at, path, seconds }) => ({ id, pop, size, trip, home, place, part, stop, board, leave, stage, leg, legs, bus, rides: rides.length, x: at.x, y: at.y, z: at.z, seg: at.seg, heading: at.heading, length: path.length, done: distanceAt(path, seconds), crossings: path.crossings.length })),
   };
 }
 
