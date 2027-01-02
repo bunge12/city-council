@@ -12,7 +12,7 @@ import { ZOOM_BANDS } from "../camera/config";
 import { BUS_SOUND, HUM, INDUSTRY_SOUND, STREET_BLEND, STREET_LIFE, TRAFFIC_SOUND } from "./config";
 import { levelEnds, panAt } from "./ambience";
 import type { SoundContext } from "./engine";
-import { streetLoops, streetMix, type StreetMix } from "./street-synth";
+import { streetLoops, streetMix } from "./street-synth";
 import { makeTrafficLoops, trafficMix, type TrafficMix } from "./traffic-synth";
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
@@ -293,25 +293,21 @@ export function startBuses(ctx: SoundContext, out: AudioNode, revs: number = BUS
   };
 }
 
-/** A running street life source: what stops it, and what changes its mix of footsteps and voices. */
+/** A running street life source: what stops it, and what changes how loud each copy of the footsteps plays. */
 export interface StreetSource {
   stop(): void;
-  setMix(mix: StreetMix): void;
+  setMix(mix: readonly number[]): void;
 }
 
-/** Starts the street life (M6-20): copies of the footsteps' loop and of the murmur's, mixed by `mix`. */
-export function startStreetLife(ctx: SoundContext, out: AudioNode, mix: StreetMix = streetMix(0)): StreetSource {
-  const made = streetLoops.now();
-  const { steps, murmur } = STREET_LIFE;
-  const walk = bufferOf(ctx, made.steps, steps.renderRate);
-  const talk = bufferOf(ctx, made.murmur, murmur.renderRate);
-  const loops = startLoops(ctx, out, STREET_LIFE.gain, STREET_LIFE.fadeIn, [
-    ...steps.copies.map((c, i) => ({ buffer: walk, rate: c.rate, offset: c.offset, gain: mix.steps[i] ?? 0 })),
-    ...murmur.copies.map((c, i) => ({ buffer: talk, rate: c.rate, offset: c.offset, gain: mix.murmur[i] ?? 0 })),
-  ]);
+/** Starts the street life (M6-20): copies of the footsteps' loop, mixed by `mix`. */
+export function startStreetLife(ctx: SoundContext, out: AudioNode, mix: readonly number[] = streetMix(0)): StreetSource {
+  const { steps } = STREET_LIFE;
+  const buffer = bufferOf(ctx, streetLoops.now().steps, steps.renderRate);
+  const parts = steps.copies.map((c, i) => ({ buffer, rate: c.rate, offset: c.offset, gain: mix[i] ?? 0 }));
+  const loops = startLoops(ctx, out, STREET_LIFE.gain, STREET_LIFE.fadeIn, parts);
   return {
     stop: loops.stop,
-    setMix: (next) => loops.setGains([...next.steps, ...next.murmur], STREET_LIFE.mixSmoothing),
+    setMix: (next) => loops.setGains(next, STREET_LIFE.mixSmoothing),
   };
 }
 

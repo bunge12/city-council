@@ -26,7 +26,7 @@ import {
   type StreetSource,
   type TrafficSource,
 } from "./city-layers";
-import { streetLoops, streetMix, type StreetMix } from "./street-synth";
+import { streetLoops, streetMix } from "./street-synth";
 import { makeTrafficLoops, trafficMix, type TrafficMix } from "./traffic-synth";
 import type { AmbienceBlock, CueOutcome, SoundContext, SoundEngine } from "./engine";
 
@@ -181,8 +181,8 @@ export class Ambience {
   private driving = new Set<number>();
   /** Seconds since the last hiss. */
   private sinceHiss = Infinity;
-  /** The mix of footsteps and voices from the people in view (M6-20), and the running source it is set on. */
-  private crowd: StreetMix = streetMix(0);
+  /** How loud each copy of the footsteps plays, from the people in view (M6-20), and the running source it is set on. */
+  private crowd: readonly number[] = streetMix(0);
   private streetSource: StreetSource | null = null;
   private readonly startStreetHeld = (ctx: SoundContext, out: AudioNode): (() => void) => {
     const source = startStreetLife(ctx, out, this.crowd);
@@ -299,7 +299,7 @@ export class Ambience {
     this.street.setLevel(street);
     this.street.setPan(streetPan);
     const crowd = streetMix(people.length);
-    if (gainsMoved([...this.crowd.steps, ...this.crowd.murmur], [...crowd.steps, ...crowd.murmur])) {
+    if (gainsMoved(this.crowd, crowd)) {
       this.crowd = crowd;
       this.streetSource?.setMix(crowd);
     }

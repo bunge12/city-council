@@ -443,11 +443,11 @@ export const BUS_SOUND = {
 } as const satisfies { hiss: CueRecipe } & Record<string, unknown>;
 
 /**
- * Street life (M6-20): footsteps, and the murmur of people talking, louder
- * with the people drawn on screen in the street band and placed where they
- * are on average. Both are loops made once in code (street-synth.ts). More
- * people play more copies of each. Voices are hard to make in code, so
- * `murmur.level` at 0 leaves the footsteps alone.
+ * Street life (M6-20): footsteps, louder with the people drawn on screen in
+ * the street band and placed where they are on average. They are a loop made
+ * once in code (street-synth.ts), and more people play more copies of it.
+ * There are no voices: a murmur made in code was turned down as sounding
+ * wrong, and recordings are an open question in the PRD.
  */
 export const STREET_LIFE = {
   /** The layer's level, 0 to 1, with `fullPeople` on screen: it grows with the square root of their number up to here. */
@@ -476,7 +476,7 @@ export const STREET_LIFE = {
       { rate: 1.06, offset: 0.73, from: 16, most: 0.5 },
     ],
     ramp: 10,
-    /** As loud as the loop goes: a tap is all peak, so its RMS is low. The murmur's is the same, so the two mix as set. */
+    /** As loud as the loop goes: a tap is all peak, so its RMS is low. */
     rms: 0.033,
     loopSeconds: 12,
     people: 2,
@@ -500,63 +500,6 @@ export const STREET_LIFE = {
       { after: 0, lasts: 0.034, grains: 5, hz: [315, 2040], q: 1.2, decay: [0.002, 0.0145], level: 1 },
       { after: 0.086, lasts: 0.11, grains: 9, hz: [1100, 2565], q: 1.6, decay: [0.002, 0.0135], level: 0.39 },
     ],
-  },
-  murmur: {
-    seed: 1070,
-    /** Beside the footsteps, 0 to 1. At 0 none is heard. */
-    level: 1,
-    /** As the footsteps': voices are heard once a few people are on screen. More than these two together are heard as a chord. */
-    copies: [
-      { rate: 1, offset: 0, from: 3, most: 1 },
-      { rate: 0.95, offset: 0.43, from: 25, most: 0.6 },
-    ],
-    ramp: 20,
-    renderRate: 16_000,
-    rms: 0.033,
-    loopSeconds: 14,
-    people: 4,
-    /** Each voice's pitch, Hz, low ones and high ones by turns. */
-    lowHz: [95, 135],
-    highHz: [170, 225],
-    near: [0.35, 1],
-    harmonics: 30,
-    syllables: [4, 11],
-    syllableSeconds: [0.11, 0.2],
-    pauseSeconds: [1.15, 2.7],
-    stressed: 0.3,
-    asks: 0.2,
-    /** How a phrase is tuned, as shares of the voice's pitch: how far it falls from start to end, how far a stressed syllable lifts, how much one syllable differs from the next, and how far each slides as it is said. Voices that held a note would be a choir. */
-    fall: 0.38,
-    lift: 0.17,
-    spread: 0.16,
-    bend: 0.6,
-    unstressed: [0.3, 0.7],
-    /** How far a voice's pitch wanders, and the breath in it. */
-    waver: 0.05,
-    breath: 1,
-    /** What a syllable may open with: an "s" or "sh", a "t" or "k", or (the empty ones) a soft consonant that is only the dip between two vowels. */
-    consonants: [
-      { hz: 2600, q: 1.5, decay: 0.03, level: 0.5, rise: 0.04, lead: 0.05 },
-      { hz: 2000, q: 1.2, decay: 0.008, level: 0.9, rise: 0.001, lead: 0.01 },
-      { hz: 1300, q: 1.2, decay: 0.008, level: 0.9, rise: 0.001, lead: 0.01 },
-      null,
-      null,
-    ],
-    /** Seconds the mouth and the pitch take to move on to the next syllable's. */
-    glideSeconds: 0.035,
-    /** Each vowel's three formants, Hz. */
-    vowels: [
-      [700, 1200, 2500],
-      [530, 1800, 2500],
-      [320, 2200, 2900],
-      [480, 900, 2500],
-      [340, 950, 2300],
-      [500, 1450, 2450],
-    ],
-    bandwidths: [90, 120, 180],
-    formantLevels: [1, 1.5, 1.5],
-    /** Low-pass cut-off, Hz: people talking a little way off. */
-    cutoff: 3000,
   },
   fadeIn: 0.05,
   mixSmoothing: 0.4,

@@ -10,7 +10,7 @@ import { zoomBand } from "../src/camera/zoom-band";
 import { Ambience, type AmbientView, type CityHeard } from "../src/sound/ambience";
 import { busLayer, busRevs, busWeight, streetLifeLevel, type BusHeard } from "../src/sound/city-layers";
 import { BUS_SOUND, DEFAULT_SOUND, HELD_VOICES, HUM, MAX_VOICES, STREET_LIFE, TRAFFIC_SOUND } from "../src/sound/config";
-import { renderEngine, renderMurmur, renderSteps, streetLoops, streetMix } from "../src/sound/street-synth";
+import { renderEngine, renderSteps, streetLoops, streetMix } from "../src/sound/street-synth";
 import { firingHz, forgetTrafficLoops, makeTrafficLoops } from "../src/sound/traffic-synth";
 import { engineWith, first, type FakeContext } from "./fake-audio";
 
@@ -88,14 +88,10 @@ describe("the street life layer", () => {
     expect(streetLifeLevel(1000, STREET)).toBeCloseTo(STREET_LIFE.level);
   });
 
-  it("is footsteps alone for a person or two, with voices as a crowd gathers, always as loud together", () => {
-    expect(streetMix(1).murmur.every((g) => g === 0)).toBe(true);
-    expect(streetMix(1).steps[0]).toBe(1);
-    expect(streetMix(20).murmur[0]).toBeGreaterThan(0);
-    for (const people of [0, 1, 5, 12, 40, 200]) {
-      const mix = streetMix(people);
-      expect([...mix.steps, ...mix.murmur].reduce((s, g) => s + g * g, 0)).toBeCloseTo(1);
-    }
+  it("is one copy of the footsteps for a person or two, more as a crowd gathers, always as loud together", () => {
+    expect(streetMix(1)).toEqual([1, 0, 0]);
+    expect(streetMix(40).every((g) => g > 0)).toBe(true);
+    for (const people of [0, 1, 5, 12, 40, 200]) expect(streetMix(people).reduce((s, g) => s + g * g, 0)).toBeCloseTo(1);
   });
 });
 
@@ -115,7 +111,6 @@ describe("the loops", () => {
   const loops = [
     ["engine", renderEngine, BUS_SOUND.renderRate, TRAFFIC_SOUND.rms],
     ["steps", renderSteps, STREET_LIFE.steps.renderRate, STREET_LIFE.steps.rms],
-    ["murmur", renderMurmur, STREET_LIFE.murmur.renderRate, STREET_LIFE.murmur.rms],
   ] as const;
 
   it.each(loops)("%s comes out the same each time, loud enough, unclipped and without a seam", (_name, render, _rate, rms) => {
@@ -166,12 +161,10 @@ describe("the loops", () => {
     expect(like(Math.round(firing))).toBeGreaterThan(like(Math.round(firing / 2)) + 0.3);
   });
 
-  it("has footsteps that are short taps with quiet between them, and voices that start and stop", () => {
+  it("has footsteps that are short taps with quiet between them", () => {
     const steps = levels(renderSteps(), STREET_LIFE.steps.renderRate, 0.02);
     const middle = steps[Math.floor(steps.length / 2)] ?? 1;
     expect((steps[Math.floor(steps.length * 0.98)] ?? 0) / middle).toBeGreaterThan(5);
-    const voices = levels(renderMurmur(), STREET_LIFE.murmur.renderRate, 0.05);
-    expect((voices[Math.floor(voices.length * 0.9)] ?? 0) / (voices[Math.floor(voices.length * 0.2)] ?? 1)).toBeGreaterThan(2);
   });
 
   it("are made a slice at a time, and come out as made at once", () => {
@@ -183,11 +176,10 @@ describe("the loops", () => {
       made = streetLoops.make(1);
       slices++;
     }
-    // Some 90 ms of work in all, so a slice is a small part of a frame's 2 ms.
-    expect(slices).toBeGreaterThan(1000);
+    // Some 40 ms of work in all, so a slice is a small part of a frame's 2 ms.
+    expect(slices).toBeGreaterThan(300);
     expect(made.engine).toEqual(renderEngine());
     expect(made.steps).toEqual(renderSteps());
-    expect(made.murmur).toEqual(renderMurmur());
   });
 });
 
