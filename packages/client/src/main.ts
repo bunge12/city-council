@@ -3220,6 +3220,7 @@ function startCamera(view: View, canvas: HTMLCanvasElement, terrain: Terrain): C
     const band = rig.zoomBand();
     document.body.dataset["zoomBand"] = band;
     view.setZoomBand(band, rig.heightAboveGround());
+    view.setRunning((mirror.state?.speed ?? 0) > 0);
     moveCars(seconds, moved);
     // The construction layer is heard in the street band only, so only there are the buildings going up looked for.
     sites.length = 0;
