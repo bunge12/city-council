@@ -23,7 +23,7 @@ import { LINE_OUTPUT_KEYS, createLinePaths, noLineOutput } from "./transit/line-
 import { BUS_OUTPUT_KEYS, busOutputOf, createBusTrips } from "./transit/bus-trips";
 import { createLineCrowds } from "./transit/crowding";
 import { BIKE_OUTPUT_KEYS, bikeOutputOf, createBikeTrips } from "./traffic/cycling";
-import { NO_ROUTE_SECONDS } from "./travel-times";
+import { NO_ROUTE_SECONDS, TRAVEL_ZONES } from "./travel-times";
 
 type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
 
@@ -445,13 +445,14 @@ const MIGRATIONS: Readonly<Record<number, Migration>> = {
   // between zones, last. A city saved before has none until its first
   // landing. An assignment in flight, whose output a save stores, found
   // none and lands none.
+  // A new state stamped with an old version keeps what it has: its trips by bike, last, and its bike rows.
   69: (old) => ({
     ...withoutKeys(old, ["bikeTrips"]),
     version: 70,
     jobs: jobsWithBikeOutput(old["jobs"]),
     travelLast: travelLastWithBikes(old["travelLast"]),
     travelGraph: travelGraphWithBikes(old["travelGraph"]),
-    bikeTrips: createBikeTrips(),
+    bikeTrips: typeof old["bikeTrips"] === "object" && old["bikeTrips"] !== null ? old["bikeTrips"] : createBikeTrips(),
   }),
 };
 
@@ -490,6 +491,8 @@ export function travelLastWithBikes(value: unknown): unknown {
   if (typeof value !== "object" || value === null) return value;
   const last = value as { table?: unknown; sources?: unknown };
   if (!(last.table instanceof Uint16Array) || !(last.sources instanceof Int32Array)) return value;
+  // A table that has its bike rows already, in a new state stamped with an old version, stays as it is.
+  if (last.sources.length !== TRAVEL_ZONES) return value;
   const table = new Uint16Array(2 * last.table.length).fill(NO_ROUTE_SECONDS);
   table.set(last.table);
   const sources = new Int32Array(2 * last.sources.length).fill(NONE);
@@ -506,6 +509,7 @@ export function travelGraphWithBikes(value: unknown): unknown {
   if (typeof value !== "object" || value === null) return value;
   const g = value as { time?: unknown; zoneOf?: unknown; sources?: unknown; compactSources?: unknown };
   if (!(g.time instanceof Float64Array) || !(g.zoneOf instanceof Int32Array) || !(g.sources instanceof Int32Array) || !(g.compactSources instanceof Int32Array)) return value;
+  if ("bikeTime" in g) return value;
   const sources = new Int32Array(2 * g.sources.length).fill(NONE);
   sources.set(g.sources);
   return {
@@ -524,6 +528,7 @@ export function jobsWithBikeOutput(value: unknown): unknown {
   const flight = jobs.flight.map((job: unknown) => {
     const j = job as { kind?: unknown; output?: unknown };
     if (j.kind !== "assignment" || typeof j.output !== "object" || j.output === null) return job;
+    if (Object.keys(BIKE_OUTPUT_KEYS).every((key) => key in (j.output as object))) return job;
     return { ...j, output: { ...withoutKeys(j.output, Object.keys(BIKE_OUTPUT_KEYS)), ...bikeOutputOf(createBikeTrips()) } };
   });
   return { ...jobs, flight };

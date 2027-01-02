@@ -510,6 +510,22 @@ describe("the version 70 migration (M6-11, #1065)", () => {
     expect(state.bikeTrips).toEqual(createBikeTrips());
   });
 
+  it("leaves a state that already has its bikes as it is, so a new state stamped with an old version keeps its bike rows and trips", () => {
+    const Z = TRAVEL_ZONES;
+    const table = new Uint16Array(2 * Z * Z).fill(7);
+    const sources = new Int32Array(2 * Z).fill(3);
+    const bikeTrips = { ...createBikeTrips(), from: 5 };
+    const state = migrateState({ ...createState(3), version: 69, tick: 10, travelLast: { table, sources, tick: 9 }, bikeTrips } as never);
+    expect(state.version).toBe(70);
+    expect(state.travelLast).toEqual({ table, sources, tick: 9 });
+    expect(state.bikeTrips).toEqual(bikeTrips);
+    expect(Object.keys(state).at(-1)).toBe("bikeTrips");
+    // And from further back, as the scale cities' bench opens a new city stamped version 50.
+    const fresh = createState(3);
+    const older = migrateState({ ...fresh, version: 50, travelLast: { table, sources, tick: 0 } } as never);
+    expect(older.travelLast).toEqual({ table, sources, tick: 0 });
+  });
+
   it("gives a dirty rebuild's graph no edge a bike rides and no bike source", () => {
     const Z = TRAVEL_ZONES;
     const travelGraph = {
